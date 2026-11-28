@@ -369,13 +369,6 @@ export class AugmentErrorService {
   }
 
   /**
-   * Formats a primitive (non-object, non-null) value as a message string.
-   */
-  private static formatPrimitiveMessage(error: unknown): string {
-    return String(error);
-  }
-
-  /**
    * Reads Error-like properties from an object via Reflect.get.
    * Covers cross-realm Errors (workers/iframes), DOMExceptions, and proxy-wrapped
    * errors that are not instanceof Error in this realm.
@@ -427,7 +420,7 @@ export class AugmentErrorService {
     if (error === null || error === undefined) {
       message = 'An unknown error occurred';
     } else if (typeof error !== 'object') {
-      message = this.formatPrimitiveMessage(error);
+      message = String(error);
     } else {
       const props = this.readErrorLikeProps(error);
 
