@@ -369,58 +369,76 @@ export class AugmentErrorService {
   }
 
   /**
+   * Formats a primitive (non-object, non-null) value as a message string.
+   */
+  private static formatPrimitiveMessage(error: unknown): string {
+    return String(error);
+  }
+
+  /**
+   * Reads Error-like properties from an object via Reflect.get.
+   * Covers cross-realm Errors (workers/iframes), DOMExceptions, and proxy-wrapped
+   * errors that are not instanceof Error in this realm.
+   * Returns empty strings for any property that is missing or whose access throws.
+   */
+  private static readErrorLikeProps(error: object): { name: string; message: string; stack: string } {
+    try {
+      const nameValue: unknown = Reflect.get(error, 'name');
+      const messageValue: unknown = Reflect.get(error, 'message');
+      const stackValue: unknown = Reflect.get(error, 'stack');
+
+      return {
+        name: typeof nameValue === 'string' ? nameValue.trim() : '',
+        message: typeof messageValue === 'string' ? messageValue.trim() : '',
+        stack: typeof stackValue === 'string' ? stackValue : '',
+      };
+    } catch {
+      return { name: '', message: '', stack: '' };
+    }
+  }
+
+  /**
+   * Stringifies an object, falling back to Object.prototype.toString when
+   * JSON.stringify fails or returns an empty/uninformative result.
+   */
+  private static stringifyFallback(error: unknown): string {
+    try {
+      const json = JSON.stringify(error);
+
+      // JSON.stringify returns '{}' for objects with no serialisable properties
+      // (e.g. DOMException, cross-realm Error). Fall back to a more useful tag.
+      if (json === '{}' || json === '') {
+        return Object.prototype.toString.call(error);
+      }
+
+      return json;
+    } catch {
+      return Object.prototype.toString.call(error);
+    }
+  }
+
+  /**
    * Augment non-Error objects by creating Error first, then augmenting
    */
   private static augmentUnknownError(error: unknown, failedGoalDescription?: string): AugmentedError {
     let message: string;
     let preservedStack: string | undefined;
 
-    if (typeof error === 'string') {
-      message = error;
-    } else if (error !== null && error !== undefined) {
-      if (typeof error === 'symbol' || typeof error === 'function' ||
-          typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint') {
-        message = error.toString();
-      } else {
-        // Duck-type Error-likes before falling back to JSON.stringify.
-        // Covers cross-realm Errors (workers/iframes), DOMExceptions, and proxy-wrapped
-        // errors that are not instanceof Error in this realm.
-        let nameStr = '';
-        let messageStr = '';
-        let stackStr = '';
-        try {
-          const errorAsObj: object = error;
-          const nameValue: unknown = Reflect.get(errorAsObj, 'name');
-          const messageValue: unknown = Reflect.get(errorAsObj, 'message');
-          const stackValue: unknown = Reflect.get(errorAsObj, 'stack');
-          nameStr = typeof nameValue === 'string' ? nameValue.trim() : '';
-          messageStr = typeof messageValue === 'string' ? messageValue.trim() : '';
-          stackStr = typeof stackValue === 'string' ? stackValue : '';
-        } catch {
-          // Property access threw — skip duck-typing and fall through
-        }
-
-        if (nameStr && messageStr) {
-          message = `${nameStr}: ${messageStr}`;
-          preservedStack = stackStr || undefined;
-        } else {
-          try {
-            message = JSON.stringify(error);
-            // JSON.stringify returns '{}' for objects with no serialisable properties
-            // (e.g. DOMException, cross-realm Error). Fall back to a more useful tag.
-            if (message === '{}' || message === '') {
-              message = Object.prototype.toString.call(error);
-            }
-          } catch {
-            message = Object.prototype.toString.call(error);
-          }
-        }
-      }
-    } else {
+    if (error === null || error === undefined) {
       message = 'An unknown error occurred';
+    } else if (typeof error !== 'object') {
+      message = this.formatPrimitiveMessage(error);
+    } else {
+      const props = this.readErrorLikeProps(error);
+
+      if (props.name && props.message) {
+        message = `${props.name}: ${props.message}`;
+        preservedStack = props.stack || undefined;
+      } else {
+        message = this.stringifyFallback(error);
+      }
     }
 
-    // Create Error first, then augment it
     const createdError = new Error(message);
     if (preservedStack) {
       createdError.stack = preservedStack;
