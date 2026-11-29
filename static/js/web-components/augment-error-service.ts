@@ -419,7 +419,9 @@ export class AugmentErrorService {
 
     if (error === null || error === undefined) {
       message = 'An unknown error occurred';
-    } else if (typeof error !== 'object') {
+    } else if (typeof error === 'string' || typeof error === 'number' ||
+               typeof error === 'boolean' || typeof error === 'symbol' ||
+               typeof error === 'bigint' || typeof error === 'function') {
       message = String(error);
     } else {
       const props = this.readErrorLikeProps(error);
