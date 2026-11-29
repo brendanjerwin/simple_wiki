@@ -1832,6 +1832,16 @@ func applyPageSectionWrite(markdown string, req *apiv1.WritePageSectionRequest) 
 					wholePageRewriteHint,
 				addedLen, snippetReplacementMaxRatio, sectionLen)
 		}
+		const (
+			minSectionSizeBytes    = 1024
+			sectionShrinkThreshold = 10
+		)
+		if sectionLen >= minSectionSizeBytes && addedLen*sectionShrinkThreshold < sectionLen && !req.AllowShrink {
+			return "", status.Errorf(codes.FailedPrecondition,
+				"section shrink circuit breaker: replacement content (%d bytes) is only %.1f%% of the addressed section (%d bytes); "+
+					"this would silently drop most of the section. Re-send with allow_shrink=true if the drastic shrink is intended.",
+				addedLen, float64(addedLen)*100.0/float64(sectionLen), sectionLen)
+		}
 		return wikipage.Markdown(markdown[:start] + req.ContentMarkdown + markdown[end:]), nil
 	case apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_APPEND, apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_PREPEND:
 		if addedLen > writePageSectionMaxAddedBytes {

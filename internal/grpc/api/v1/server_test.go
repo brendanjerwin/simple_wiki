@@ -7434,6 +7434,120 @@ var _ = Describe("Server", func() {
 			})
 		})
 
+		When("mode=replace targets a large section (>= 1 KB) but delivers tiny content on a large page", func() {
+			BeforeEach(func() {
+				bigSection := strings.Repeat("content line\n", 160) // 160*13 = 2080 bytes, >= 1024
+				otherContent := strings.Repeat("filler line\n", 3760)
+				pageMarkdown = "# Header\n\n" + bigSection + "\n# Filler\n\n" + otherContent
+				mockPageReaderMutator.Markdown = wikipage.Markdown(pageMarkdown)
+				req.Mode = apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_REPLACE
+				req.ByteOffset = int64(len("# Header\n\n"))
+				req.ByteLength = int64(len(bigSection))
+				req.ContentMarkdown = "$(cat /dev/null)" // 16 bytes — far under 10% of 2080
+				req.ExpectedVersionHash = computeExpectedPageHash(nil, pageMarkdown)
+			})
+
+			It("should return a failed precondition from the section shrink circuit breaker", func() {
+				Expect(err).To(HaveGrpcStatusWithSubstr(codes.FailedPrecondition, "section shrink circuit breaker"))
+			})
+
+			It("should name the replacement size in the error", func() {
+				Expect(err.Error()).To(ContainSubstring("16 bytes"))
+			})
+
+			It("should name the section size in the error", func() {
+				Expect(err.Error()).To(ContainSubstring("2080"))
+			})
+
+			It("should name allow_shrink=true in the error", func() {
+				Expect(err.Error()).To(ContainSubstring("allow_shrink=true"))
+			})
+
+			It("should not write", func() {
+				Expect(mockPageReaderMutator.WrittenMarkdown).To(BeEmpty())
+			})
+		})
+
+		When("mode=replace targets a large section (>= 1 KB) with tiny content and allow_shrink=true", func() {
+			BeforeEach(func() {
+				bigSection := strings.Repeat("content line\n", 160) // 2080 bytes
+				otherContent := strings.Repeat("filler line\n", 3760)
+				pageMarkdown = "# Header\n\n" + bigSection + "\n# Filler\n\n" + otherContent
+				mockPageReaderMutator.Markdown = wikipage.Markdown(pageMarkdown)
+				req.Mode = apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_REPLACE
+				req.ByteOffset = int64(len("# Header\n\n"))
+				req.ByteLength = int64(len(bigSection))
+				req.ContentMarkdown = "$(cat /dev/null)" // 16 bytes
+				req.AllowShrink = true
+				req.ExpectedVersionHash = computeExpectedPageHash(nil, pageMarkdown)
+			})
+
+			It("should not error (allow_shrink bypasses the section shrink circuit breaker)", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
+
+		When("mode=replace delivers content that is at least 10% of the addressed section", func() {
+			BeforeEach(func() {
+				bigSection := strings.Repeat("content line\n", 160) // 2080 bytes
+				otherContent := strings.Repeat("filler line\n", 3760)
+				pageMarkdown = "# Header\n\n" + bigSection + "\n# Filler\n\n" + otherContent
+				mockPageReaderMutator.Markdown = wikipage.Markdown(pageMarkdown)
+				req.Mode = apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_REPLACE
+				req.ByteOffset = int64(len("# Header\n\n"))
+				req.ByteLength = int64(len(bigSection))
+				req.ContentMarkdown = strings.Repeat("r", 210) // 210 bytes > 10% of 2080
+				req.ExpectedVersionHash = computeExpectedPageHash(nil, pageMarkdown)
+			})
+
+			It("should not error (replacement is not a drastic shrink)", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
+
+		When("mode=replace targets a section under 1 KB with drastic content reduction", func() {
+			BeforeEach(func() {
+				smallSection := strings.Repeat("x", 500) // 500 bytes, < 1024 (below the floor)
+				otherContent := strings.Repeat("filler line\n", 3760)
+				pageMarkdown = "# Header\n\n" + smallSection + "\n# Filler\n\n" + otherContent
+				mockPageReaderMutator.Markdown = wikipage.Markdown(pageMarkdown)
+				req.Mode = apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_REPLACE
+				req.ByteOffset = int64(len("# Header\n\n"))
+				req.ByteLength = int64(len(smallSection))
+				req.ContentMarkdown = "x" // 1 byte — drastically smaller but section < 1 KB
+				req.ExpectedVersionHash = computeExpectedPageHash(nil, pageMarkdown)
+			})
+
+			It("should not error (the 1 KB floor exempts small sections from the range shrink guard)", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
+
+		When("mode=replace targets a section just under 1 KB but the resulting page drops below 10% of original", func() {
+			BeforeEach(func() {
+				// Page = 1040 bytes, section = 950 bytes (< 1024 → range guard floor exempt),
+				// replacement = 10 bytes → candidate = 100 bytes → 100*10=1000 < 1040 → page-scoped guard fires.
+				section := strings.Repeat("x", 950) // 950 bytes, < 1024
+				// header: "# Title\n\n" (10) + 78 "h"s (78) + "\n\n" (2) = 90 bytes
+				header := "# Title\n\n" + strings.Repeat("h", 78) + "\n\n"
+				pageMarkdown = header + section // 90 + 950 = 1040 bytes
+				mockPageReaderMutator.Markdown = wikipage.Markdown(pageMarkdown)
+				req.Mode = apiv1.WritePageSectionMode_WRITE_PAGE_SECTION_MODE_REPLACE
+				req.ByteOffset = int64(len(header))
+				req.ByteLength = int64(len(section))
+				req.ContentMarkdown = strings.Repeat("r", 10) // 10 bytes → candidate = 100 bytes (9.6%)
+				req.ExpectedVersionHash = computeExpectedPageHash(nil, pageMarkdown)
+			})
+
+			It("should return a failed precondition from the page-scoped shrink circuit breaker", func() {
+				Expect(err).To(HaveGrpcStatusWithSubstr(codes.FailedPrecondition, "shrink circuit breaker"))
+			})
+
+			It("should report the resulting page size as a percentage of the original", func() {
+				Expect(err.Error()).To(ContainSubstring("current page size"))
+			})
+		})
+
 		When("an append exceeds the size cap", func() {
 			BeforeEach(func() {
 				req.ContentMarkdown = strings.Repeat("x", 64*1024+1)
