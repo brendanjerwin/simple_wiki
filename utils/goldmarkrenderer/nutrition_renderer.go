@@ -166,6 +166,10 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	}
 
 	badge := nutritionBadges[label.Variant]
+	out.WriteString("<div class=\"nutrition-label-unit\">\n")
+	if label.Title != "" {
+		fmt.Fprintf(&out, "<div class=\"nutrition-label-product\">%s</div>\n", stdhtml.EscapeString(label.Title))
+	}
 	fmt.Fprintf(&out, "<div class=\"nutrition-label nutrition-label-%s\">\n", badge.modifier)
 	out.WriteString("<div class=\"nutrition-label-title\">Nutrition Facts</div>\n")
 	if label.Variant == NutritionPackaged {
@@ -216,6 +220,7 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	if label.Citation != "" {
 		fmt.Fprintf(&out, "<p class=\"nutrition-label-citation\"><em>%s</em></p>\n", stdhtml.EscapeString(label.Citation))
 	}
+	out.WriteString("</div>\n")
 	return out.String()
 }
 

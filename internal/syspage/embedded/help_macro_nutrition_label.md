@@ -13,10 +13,11 @@ A nutrition fence renders a plain markdown table as a USDA-style **Nutrition Fac
 
 ## Syntax
 
-Write a fenced code block whose info string is one of the three provenance variants, containing **one markdown table** and an optional **one italic citation line**:
+Write a fenced code block whose info string is one of the three provenance variants, containing an optional **bold title line**, **one markdown table**, and an optional **one italic citation line**:
 
 ````
 ```nutrition-verified
+**Lightlife Original Tempeh**
 | Nutrient | Amount |
 | --- | --- |
 | Serving size | 3 oz (84 g) |
@@ -58,6 +59,14 @@ The first column is matched case-insensitively against this vocabulary:
 ### `nutrition-packaged` rules
 
 The packaged variant is labelled per-container throughout, **requires** a `Servings per container` row, and never divides or otherwise recomputes a per-serving figure. If both `Serving size` and `Servings per container` are authored, the renderer states them and leaves the numbers alone.
+
+## The title line
+
+One optional bold line before the table — `**Lightlife Original Tempeh**` — renders as the product name above the panel. Like the citation it is decorative: rendered verbatim, never interpreted. A bold line anywhere else in the fence is an error and renders a diagnostic.
+
+## Layout
+
+Each panel renders as a unit (title, panel, badge, citation) that flows inline: place fences one after another and the units sit **side by side**, wrapping at the page width, instead of stacking in one tall column. A fence cannot live inside a markdown table cell — fences are block-level, so a table will swallow the lines as rows and show the raw fence text.
 
 ## The citation line
 

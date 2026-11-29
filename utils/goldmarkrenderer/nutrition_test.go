@@ -203,6 +203,70 @@ var _ = Describe("Nutrition label rendering", func() {
 		})
 	})
 
+	When("rendering a fence with a bold title line", func() {
+		var output string
+
+		BeforeEach(func() {
+			output = render("```nutrition-verified\n" +
+				"**Lightlife Original Tempeh**\n" +
+				"| Nutrient | Amount |\n" +
+				"| --- | --- |\n" +
+				"| Serving size | 3 oz (84 g) |\n" +
+				"| Calories | 150 |\n" +
+				"| Protein | 18 g |\n" +
+				"```\n")
+		})
+
+		It("wraps the unit so consecutive units can flow side by side", func() {
+			Expect(output).To(ContainSubstring(`<div class="nutrition-label-unit">`))
+		})
+
+		It("renders the title as the unit's name above the panel", func() {
+			Expect(output).To(ContainSubstring(
+				`<div class="nutrition-label-product">Lightlife Original Tempeh</div>`))
+		})
+
+		It("keeps the badge derived from the info string", func() {
+			Expect(output).To(ContainSubstring("VERIFIED — READ FROM PANEL"))
+		})
+	})
+
+	When("a fence has no title line", func() {
+		It("renders no name element but still wraps the unit", func() {
+			output := render(verifiedFence)
+			Expect(output).To(ContainSubstring(`<div class="nutrition-label-unit">`))
+			Expect(output).NotTo(ContainSubstring("nutrition-label-product"))
+		})
+	})
+
+	When("a bold line appears after the table", func() {
+		It("diagnoses it instead of reading it as a title or citation", func() {
+			output := render("```nutrition-verified\n" +
+				"| Nutrient | Amount |\n" +
+				"| --- | --- |\n" +
+				"| Serving size | 3 oz (84 g) |\n" +
+				"| Calories | 150 |\n" +
+				"**Not a title**\n" +
+				"```\n")
+			Expect(output).To(ContainSubstring("NutritionLabel: unrecognized content"))
+			Expect(output).NotTo(ContainSubstring("nutrition-label-product"))
+		})
+	})
+
+	When("a title line contains raw HTML", func() {
+		It("escapes it instead of passing it through", func() {
+			output := render("```nutrition-verified\n" +
+				"**<script>alert(1)</script>**\n" +
+				"| Nutrient | Amount |\n" +
+				"| --- | --- |\n" +
+				"| Serving size | 3 oz (84 g) |\n" +
+				"| Calories | 150 |\n" +
+				"```\n")
+			Expect(output).NotTo(ContainSubstring("<script>"))
+			Expect(output).To(ContainSubstring("&lt;script&gt;"))
+		})
+	})
+
 	When("a Nutrient/Amount table appears outside a fence", func() {
 		It("stays a plain table and does not become a panel", func() {
 			output := render("| Nutrient | Amount |\n" +

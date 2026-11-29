@@ -66,6 +66,10 @@ type NutritionRowData struct {
 type NutritionLabelData struct {
 	// Variant is the provenance variant from the fence info string.
 	Variant NutritionVariant
+	// Title is the optional authored product name from a bold line at the
+	// top of the fence, rendered as the label unit's caption. Decorative:
+	// like the citation, it is rendered verbatim and never interpreted.
+	Title string
 	// ServingSize is the authored free-text serving size.
 	ServingSize string
 	// ServingsPerContainer is the authored servings-per-container text.

@@ -107,6 +107,9 @@ const dvColumnCount = 3
 // minCitationLen is the shortest possible italic citation line ("*x*").
 const minCitationLen = 3
 
+// minTitleLen is the shortest possible bold title line ("**x**").
+const minTitleLen = 5
+
 // unitKcal is the canonical unit for calorie rows.
 const unitKcal = "kcal"
 
@@ -239,8 +242,9 @@ func nutritionVariantFor(info string) (NutritionVariant, bool) {
 }
 
 // parseNutritionFence parses one fenced code block's content into label
-// data. The content must be one markdown table plus an optional italic
-// citation line; everything else becomes a visible diagnostic.
+// data. The content must be an optional bold title line, one markdown
+// table, and an optional italic citation line; everything else becomes a
+// visible diagnostic.
 func parseNutritionFence(fence *ast.FencedCodeBlock, source []byte) *NutritionLabelData {
 	info := fenceLanguage(fence, source)
 	variant, _ := nutritionVariantFor(info)
@@ -266,9 +270,9 @@ func parseNutritionFence(fence *ast.FencedCodeBlock, source []byte) *NutritionLa
 	return label
 }
 
-// parseNutritionContent parses the fence body (table + optional citation)
-// into label. Split from parseNutritionFence so the table parser can be
-// unit-tested without a goldmark document.
+// parseNutritionContent parses the fence body (optional title, table,
+// optional citation) into label. Split from parseNutritionFence so the
+// table parser can be unit-tested without a goldmark document.
 func parseNutritionContent(content string, label *NutritionLabelData) {
 	var tableRows [][]string
 	for _, rawLine := range strings.Split(content, "\n") {
@@ -278,6 +282,16 @@ func parseNutritionContent(content string, label *NutritionLabelData) {
 		}
 		if strings.HasPrefix(line, tableDelimiter) {
 			tableRows = append(tableRows, splitTableRow(line))
+			continue
+		}
+		if title, ok := parseTitleLine(line); ok && label.Title == "" && len(tableRows) == 0 {
+			label.Title = title
+			continue
+		}
+		if _, ok := parseTitleLine(line); ok {
+			// A bold line that is not the one title before the table must
+			// diagnose, not fall through and be read as a citation.
+			label.Diagnostics = append(label.Diagnostics, fmt.Sprintf("NutritionLabel: unrecognized content %q", line))
 			continue
 		}
 		if citation, ok := parseCitationLine(line); ok && label.Citation == "" {
@@ -344,6 +358,17 @@ func isSeparatorRow(cells []string) bool {
 func isDVHeader(header string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(header))
 	return normalized == "% dv" || normalized == "% daily value" || normalized == "% daily value*"
+}
+
+// parseTitleLine extracts the text of a single bold line (**...**). The
+// title is the authored product name: like the citation it is decorative,
+// rendered verbatim and never interpreted. It is only accepted before the
+// table; a bold line anywhere else is unrecognized content.
+func parseTitleLine(line string) (string, bool) {
+	if len(line) >= minTitleLen && strings.HasPrefix(line, "**") && strings.HasSuffix(line, "**") {
+		return strings.TrimSpace(line[2 : len(line)-2]), true
+	}
+	return "", false
 }
 
 // parseCitationLine extracts the text of a single italic line (*...* or
