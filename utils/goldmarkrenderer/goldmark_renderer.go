@@ -48,6 +48,12 @@ const alertTransformerPriority = 100
 // alertRendererPriority for the custom alert node renderer.
 const alertRendererPriority = 500
 
+// nutritionTransformerPriority for the nutrition label AST transformer.
+const nutritionTransformerPriority = 100
+
+// nutritionRendererPriority for the nutrition label node renderer.
+const nutritionRendererPriority = 500
+
 const (
 	divElement    = "div"
 	iframeElement = "iframe"
@@ -205,6 +211,7 @@ func newGoldmark() goldmark.Markdown {
 			parser.WithASTTransformers(
 				util.Prioritized(NewCollapsibleSectionTransformer(), collapsibleSectionRendererPriority),
 				util.Prioritized(NewAlertTransformer(), alertTransformerPriority),
+				util.Prioritized(NewNutritionTransformer(), nutritionTransformerPriority),
 			),
 		),
 		goldmark.WithRendererOptions(
@@ -217,6 +224,7 @@ func newGoldmark() goldmark.Markdown {
 				util.Prioritized(NewCollapsibleSectionRenderer(html.WithUnsafe()), collapsibleSectionRendererPriority),
 				util.Prioritized(NewAlertRenderer(html.WithUnsafe()), alertRendererPriority),
 				util.Prioritized(NewHashtagRenderer(html.WithUnsafe()), hashtagRendererPriority),
+				util.Prioritized(NewNutritionRenderer(html.WithUnsafe()), nutritionRendererPriority),
 				util.Prioritized(NewExternalLinkRenderer(html.WithUnsafe()), externalLinkRendererPriority),
 			),
 		),
@@ -282,6 +290,12 @@ func sanitizeWikiHTML(rawHTML []byte) []byte {
 	p.AllowAttrs("referrerpolicy").Matching(regexp.MustCompile(`^(?:no-referrer|no-referrer-when-downgrade|origin|origin-when-cross-origin|same-origin|strict-origin|strict-origin-when-cross-origin|unsafe-url)$`)).OnElements(iframeElement)
 	// Allow the map-embed wrapper div emitted by the GoogleMapsEmbed macro.
 	p.AllowAttrs("class").Matching(regexp.MustCompile(`^map-embed$`)).OnElements(divElement)
+	// Allow the Nutrition Facts panel emitted by the nutrition label
+	// goldmark transformer: plain div/table/span markup whose only styling
+	// hooks are nutrition-label* classes (all presentation lives in
+	// default.css, so no inline styles need to survive sanitization).
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^nutrition-label[-\w]*( nutrition-label[-\w]*)*$`)).OnElements(
+		divElement, "table", "thead", "tbody", "tr", "th", "td", "p")
 	return p.SanitizeBytes(rawHTML)
 }
 

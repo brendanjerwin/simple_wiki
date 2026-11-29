@@ -717,3 +717,171 @@ wiki-hashtag:defined {
   height: 100%;
   border: 0;
 }
+
+/* Nutrition Facts panel rendered by the nutrition-verified /
+   nutrition-estimated / nutrition-packaged goldmark fences. The panel
+   mimics a printed FDA 2020 label: black rules, no radius, sans-serif. */
+.nutrition-label {
+  max-width: 320px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 2px solid #000;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  padding: 6px 10px 8px;
+  margin: 12px 0 4px;
+}
+
+.nutrition-label-title {
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1.1;
+  border-bottom: 10px solid #000;
+  padding-bottom: 2px;
+}
+
+.nutrition-label-per-container {
+  font-weight: 700;
+  font-size: 14px;
+  padding-top: 2px;
+}
+
+.nutrition-label-servings,
+.nutrition-label-serving-size {
+  font-size: 13px;
+}
+
+.nutrition-label-serving-size {
+  border-bottom: 4px solid #000;
+  padding-bottom: 2px;
+}
+
+.nutrition-label-serving-value {
+  font-weight: 700;
+}
+
+.nutrition-label-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.nutrition-label-table th,
+.nutrition-label-table td {
+  padding: 2px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.nutrition-label-dv-head {
+  text-align: right;
+  font-size: 12px;
+}
+
+.nutrition-label-table td.nutrition-label-dv {
+  text-align: right;
+  font-weight: 700;
+  white-space: nowrap;
+  padding-left: 8px;
+}
+
+.nutrition-label-calories td {
+  font-weight: 700;
+  font-size: 16px;
+  border-bottom: 2px solid #000;
+}
+
+.nutrition-label-calories td.nutrition-label-calories-value {
+  text-align: right;
+  font-size: 32px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.nutrition-label-row td {
+  border-bottom: 1px solid #666;
+}
+
+.nutrition-label-indent td:first-child {
+  padding-left: 18px;
+}
+
+.nutrition-label-name-bold {
+  font-weight: 700;
+}
+
+.nutrition-label-vitamins tr:first-child td {
+  border-top: 10px solid #000;
+}
+
+.nutrition-label-vitamins td {
+  border-bottom: 1px solid #666;
+}
+
+.nutrition-label-not-significant {
+  font-size: 13px;
+  border-top: 10px solid #000;
+  padding-top: 4px;
+}
+
+.nutrition-label-footnote {
+  font-size: 11px;
+  border-top: 4px solid #000;
+  padding-top: 4px;
+  margin-top: 4px;
+}
+
+.nutrition-label-badge {
+  display: inline-block;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border: 1px solid;
+  margin: 0 0 4px;
+}
+
+.nutrition-label-badge-verified {
+  color: #14532d;
+  background: #dcfce7;
+  border-color: #14532d;
+}
+
+.nutrition-label-badge-estimated {
+  color: #713f12;
+  background: #fef3c7;
+  border-color: #713f12;
+}
+
+.nutrition-label-citation {
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+
+.nutrition-label-diagnostic {
+  max-width: 320px;
+  box-sizing: border-box;
+  border: 2px dashed #b91c1c;
+  color: #b91c1c;
+  background: #fef2f2;
+  font-family: monospace;
+  font-size: 13px;
+  padding: 6px 10px;
+  margin: 12px 0 4px;
+}
+
+@media print {
+  .nutrition-label {
+    border-color: #000;
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .nutrition-label-badge {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
