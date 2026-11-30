@@ -280,25 +280,7 @@ func parseNutritionContent(content string, label *NutritionLabelData) {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, tableDelimiter) {
-			tableRows = append(tableRows, splitTableRow(line))
-			continue
-		}
-		if title, ok := parseTitleLine(line); ok && label.Title == "" && len(tableRows) == 0 {
-			label.Title = title
-			continue
-		}
-		if _, ok := parseTitleLine(line); ok {
-			// A bold line that is not the one title before the table must
-			// diagnose, not fall through and be read as a citation.
-			label.Diagnostics = append(label.Diagnostics, fmt.Sprintf("NutritionLabel: unrecognized content %q", line))
-			continue
-		}
-		if citation, ok := parseCitationLine(line); ok && label.Citation == "" {
-			label.Citation = citation
-			continue
-		}
-		label.Diagnostics = append(label.Diagnostics, fmt.Sprintf("NutritionLabel: unrecognized content %q", line))
+		classifyNutritionLine(line, label, &tableRows)
 	}
 
 	if len(tableRows) == 0 {
@@ -329,6 +311,37 @@ func parseNutritionContent(content string, label *NutritionLabelData) {
 	}
 
 	validateRequiredRows(label)
+}
+
+// classifyNutritionLine classifies one trimmed non-empty fence line and
+// updates tableRows and label accordingly.
+func classifyNutritionLine(line string, label *NutritionLabelData, tableRows *[][]string) {
+	if strings.HasPrefix(line, tableDelimiter) {
+		*tableRows = append(*tableRows, splitTableRow(line))
+		return
+	}
+	if title, ok := parseTitleLine(line); ok {
+		applyBoldLine(line, title, label, *tableRows)
+		return
+	}
+	if citation, ok := parseCitationLine(line); ok && label.Citation == "" {
+		label.Citation = citation
+		return
+	}
+	label.Diagnostics = append(label.Diagnostics, fmt.Sprintf("NutritionLabel: unrecognized content %q", line))
+}
+
+// applyBoldLine handles a bold (title-candidate) line. The first bold line
+// before any table rows becomes the product title; every other bold line is
+// an unrecognized content diagnostic.
+func applyBoldLine(rawLine, title string, label *NutritionLabelData, tableRows [][]string) {
+	if label.Title == "" && len(tableRows) == 0 {
+		label.Title = title
+		return
+	}
+	// A bold line that is not the one title before the table must
+	// diagnose, not fall through and be read as a citation.
+	label.Diagnostics = append(label.Diagnostics, fmt.Sprintf("NutritionLabel: unrecognized content %q", rawLine))
 }
 
 // splitTableRow splits one markdown table line into trimmed cells.
