@@ -120,6 +120,12 @@ func forceNewTabOnAllLinks(rawHTML []byte) []byte {
 			continue
 		}
 
+		// Same-page fragment links (href="#...") must scroll in place, not open a new tab.
+		if href, ok := getAttributeValue(token, "href"); ok && strings.HasPrefix(href, "#") {
+			_, _ = out.Write(raw)
+			continue
+		}
+
 		attrs := ` target="_blank"`
 		if hasAttribute(token, "rel") {
 			raw = appendRelTokens(raw, "noopener", "noreferrer")
@@ -140,6 +146,15 @@ func hasAttribute(token nethtml.Token, name string) bool {
 		}
 	}
 	return false
+}
+
+func getAttributeValue(token nethtml.Token, name string) (string, bool) {
+	for _, attr := range token.Attr {
+		if strings.EqualFold(attr.Key, name) {
+			return attr.Val, true
+		}
+	}
+	return "", false
 }
 
 // appendRelTokens adds missing tokens to an existing rel attribute value in a raw

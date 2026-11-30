@@ -248,8 +248,17 @@ var _ = Describe("GoldmarkRenderer", func() {
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			It("should open the anchor link in a new tab", func() {
-				Expect(string(output)).To(ContainSubstring(`target="_blank"`))
+			It("should not open the anchor link in a new tab", func() {
+				Expect(string(output)).NotTo(ContainSubstring(`target="_blank"`))
+			})
+
+			It("should not add rel attributes", func() {
+				Expect(string(output)).NotTo(ContainSubstring(`noopener`))
+				Expect(string(output)).NotTo(ContainSubstring(`noreferrer`))
+			})
+
+			It("should preserve the fragment href unchanged", func() {
+				Expect(string(output)).To(ContainSubstring(`href="#section-one"`))
 			})
 
 			It("should not append the external link indicator", func() {
