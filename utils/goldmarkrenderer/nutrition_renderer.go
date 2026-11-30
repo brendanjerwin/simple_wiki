@@ -166,29 +166,51 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	}
 
 	badge := nutritionBadges[label.Variant]
+	renderNutritionHeader(&out, label)
+	renderNutritionRows(&out, label)
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-footnote\">%s</div>\n", nutritionFootnote)
+	out.WriteString("</div>\n")
+
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-badge nutrition-label-badge-%s\">%s</div>\n", badge.modifier, badge.text)
+	if label.Citation != "" {
+		_, _ = fmt.Fprintf(&out, "<p class=\"nutrition-label-citation\"><em>%s</em></p>\n", stdhtml.EscapeString(label.Citation))
+	}
+	out.WriteString("</div>\n")
+	return out.String()
+}
+
+// renderNutritionHeader writes the opening wrapper div, optional product
+// title, panel header, servings, and serving-size lines into out.
+func renderNutritionHeader(out *strings.Builder, label *NutritionLabelData) {
+	badge := nutritionBadges[label.Variant]
 	out.WriteString("<div class=\"nutrition-label-unit\">\n")
 	if label.Title != "" {
-		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-product\">%s</div>\n", stdhtml.EscapeString(label.Title))
+		_, _ = fmt.Fprintf(out, "<div class=\"nutrition-label-product\">%s</div>\n", stdhtml.EscapeString(label.Title))
 	}
-	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label nutrition-label-%s\">\n", badge.modifier)
+	_, _ = fmt.Fprintf(out, "<div class=\"nutrition-label nutrition-label-%s\">\n", badge.modifier)
 	out.WriteString("<div class=\"nutrition-label-title\">Nutrition Facts</div>\n")
 	if label.Variant == NutritionPackaged {
 		out.WriteString("<div class=\"nutrition-label-per-container\">Per-container values</div>\n")
 	}
 	if label.ServingsPerContainer != "" {
-		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-servings\">%s</div>\n",
+		_, _ = fmt.Fprintf(out, "<div class=\"nutrition-label-servings\">%s</div>\n",
 			stdhtml.EscapeString(servingsLine(label.ServingsPerContainer)))
 	}
-	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-serving-size\">Serving size <span class=\"nutrition-label-serving-value\">%s</span></div>\n",
+	_, _ = fmt.Fprintf(out, "<div class=\"nutrition-label-serving-size\">Serving size <span class=\"nutrition-label-serving-value\">%s</span></div>\n",
 		stdhtml.EscapeString(label.ServingSize))
+}
 
+// renderNutritionRows writes the table (calories row, main nutrient rows,
+// vitamins/minerals block) and the not-significant notice when no vitamins
+// are present.
+func renderNutritionRows(out *strings.Builder, label *NutritionLabelData) {
 	out.WriteString("<table class=\"nutrition-label-table\">\n")
 	out.WriteString("<thead><tr><th class=\"nutrition-label-amount-head\"></th><th class=\"nutrition-label-dv-head\">% Daily Value*</th></tr></thead>\n")
 	out.WriteString("<tbody>\n")
-	_, _ = fmt.Fprintf(&out, "<tr class=\"nutrition-label-calories\"><td>Calories</td><td class=\"nutrition-label-calories-value\">%s</td></tr>\n",
+	_, _ = fmt.Fprintf(out, "<tr class=\"nutrition-label-calories\"><td>Calories</td><td class=\"nutrition-label-calories-value\">%s</td></tr>\n",
 		formatRat(label.Calories))
 	if label.CaloriesFromFat != nil {
-		_, _ = fmt.Fprintf(&out, "<tr class=\"nutrition-label-row\"><td>Calories from Fat %s</td><td class=\"nutrition-label-dv\"></td></tr>\n",
+		_, _ = fmt.Fprintf(out, "<tr class=\"nutrition-label-row\"><td>Calories from Fat %s</td><td class=\"nutrition-label-dv\"></td></tr>\n",
 			formatRat(label.CaloriesFromFat))
 	}
 	for _, spec := range nutritionRowSpecs {
@@ -211,17 +233,8 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	}
 	out.WriteString("</table>\n")
 	if len(label.Vitamins) == 0 {
-		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-not-significant\">%s</div>\n", nutritionNotSignificant)
+		_, _ = fmt.Fprintf(out, "<div class=\"nutrition-label-not-significant\">%s</div>\n", nutritionNotSignificant)
 	}
-	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-footnote\">%s</div>\n", nutritionFootnote)
-	out.WriteString("</div>\n")
-
-	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-badge nutrition-label-badge-%s\">%s</div>\n", badge.modifier, badge.text)
-	if label.Citation != "" {
-		_, _ = fmt.Fprintf(&out, "<p class=\"nutrition-label-citation\"><em>%s</em></p>\n", stdhtml.EscapeString(label.Citation))
-	}
-	out.WriteString("</div>\n")
-	return out.String()
 }
 
 // servingsLine renders the servings-per-container line in FDA phrasing. A
