@@ -76,6 +76,10 @@ Renders a responsive Google Maps embed. See [[help-macro-google-maps-embed]].
 {{"{{ GoogleMapsEmbed \"https://www.google.com/maps/embed?pb=...\" }}"}}
 ```
 
+### NutritionLabel
+
+Renders a plain markdown table inside a `nutrition-verified`, `nutrition-estimated`, or `nutrition-packaged` fence as a USDA-style Nutrition Facts panel. See [[help-macro-nutrition-label]].
+
 ### LinkTo
 
 Renders a markdown link to another wiki page, using its title if available.
