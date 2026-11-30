@@ -888,6 +888,68 @@ wiki-hashtag:defined {
   margin: 12px 0 4px;
 }
 
+/* Nutrition panels are printed labels, not themed surfaces: they must look like
+   a light-paper FDA label in every theme. Dark mode's markdown table rules
+   (.markdown-body table tr / tr:nth-child(2n) / th,td border-color) otherwise
+   paint zebra striping and dark borders straight over the white panel, leaving
+   black label text on dark rows. These selectors are scoped under .markdown-body
+   so they outrank the theme rules in light and dark mode alike. */
+.markdown-body .nutrition-label,
+.markdown-body .nutrition-label table,
+.markdown-body .nutrition-label thead,
+.markdown-body .nutrition-label tbody,
+.markdown-body .nutrition-label tr,
+.markdown-body .nutrition-label tr:nth-child(2n),
+.markdown-body .nutrition-label th,
+.markdown-body .nutrition-label td {
+  background-color: #fff;
+  color: #000;
+  border-radius: 0;
+}
+
+.markdown-body .nutrition-label tr {
+  border-top: 0;
+}
+
+.markdown-body .nutrition-label th,
+.markdown-body .nutrition-label td {
+  border-left: 0;
+  border-right: 0;
+}
+
+/* Restore the label's own rule colours after the theme's border-color reset. */
+.markdown-body .nutrition-label .nutrition-label-row td {
+  border-bottom: 1px solid #666;
+}
+
+.markdown-body .nutrition-label .nutrition-label-calories td {
+  border-bottom: 2px solid #000;
+}
+
+.markdown-body .nutrition-label .nutrition-label-vitamins tr:first-child td {
+  border-top: 10px solid #000;
+}
+
+.markdown-body .nutrition-label .nutrition-label-vitamins td {
+  border-bottom: 1px solid #666;
+}
+
+.markdown-body .nutrition-label .nutrition-label-not-significant {
+  border-top: 10px solid #000;
+}
+
+.markdown-body .nutrition-label .nutrition-label-footnote {
+  border-top: 4px solid #000;
+}
+
+.markdown-body .nutrition-label .nutrition-label-title {
+  border-bottom: 10px solid #000;
+}
+
+.markdown-body .nutrition-label .nutrition-label-serving-size {
+  border-bottom: 4px solid #000;
+}
+
 @media print {
   .nutrition-label-unit {
     break-inside: avoid;
