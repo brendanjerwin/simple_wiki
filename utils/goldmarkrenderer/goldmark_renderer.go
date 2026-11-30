@@ -115,13 +115,7 @@ func forceNewTabOnAllLinks(rawHTML []byte) []byte {
 		}
 
 		token := tokenizer.Token()
-		if !strings.EqualFold(token.Data, "a") || !hasAttribute(token, "href") || hasAttribute(token, "target") {
-			_, _ = out.Write(raw)
-			continue
-		}
-
-		// Same-page fragment links (href="#...") must scroll in place, not open a new tab.
-		if href, ok := getAttributeValue(token, "href"); ok && strings.HasPrefix(href, "#") {
+		if !shouldRewriteAnchor(token) {
 			_, _ = out.Write(raw)
 			continue
 		}
@@ -137,6 +131,21 @@ func forceNewTabOnAllLinks(rawHTML []byte) []byte {
 	}
 
 	return out.Bytes()
+}
+
+// shouldRewriteAnchor reports whether token is an anchor that needs a
+// target="_blank" (and rel) attribute added. Anchors that already carry a
+// target, are not anchors, or are same-page fragment links are left alone.
+func shouldRewriteAnchor(token nethtml.Token) bool {
+	if !strings.EqualFold(token.Data, "a") || !hasAttribute(token, "href") {
+		return false
+	}
+	if hasAttribute(token, "target") {
+		return false
+	}
+	// Same-page fragment links (href="#...") must scroll in place, not open a new tab.
+	href, ok := getAttributeValue(token, "href")
+	return !ok || !strings.HasPrefix(href, "#")
 }
 
 func hasAttribute(token nethtml.Token, name string) bool {
