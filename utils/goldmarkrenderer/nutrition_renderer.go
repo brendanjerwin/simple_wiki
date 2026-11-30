@@ -159,7 +159,7 @@ func renderNutritionNode(w util.BufWriter, _ []byte, node ast.Node, entering boo
 func renderNutritionLabel(label *NutritionLabelData) string {
 	var out strings.Builder
 	for _, diag := range label.Diagnostics {
-		fmt.Fprintf(&out, "<div class=\"nutrition-label-diagnostic\">%s</div>\n", stdhtml.EscapeString(diag))
+		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-diagnostic\">%s</div>\n", stdhtml.EscapeString(diag))
 	}
 	if label.Fatal {
 		return out.String()
@@ -168,27 +168,27 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	badge := nutritionBadges[label.Variant]
 	out.WriteString("<div class=\"nutrition-label-unit\">\n")
 	if label.Title != "" {
-		fmt.Fprintf(&out, "<div class=\"nutrition-label-product\">%s</div>\n", stdhtml.EscapeString(label.Title))
+		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-product\">%s</div>\n", stdhtml.EscapeString(label.Title))
 	}
-	fmt.Fprintf(&out, "<div class=\"nutrition-label nutrition-label-%s\">\n", badge.modifier)
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label nutrition-label-%s\">\n", badge.modifier)
 	out.WriteString("<div class=\"nutrition-label-title\">Nutrition Facts</div>\n")
 	if label.Variant == NutritionPackaged {
 		out.WriteString("<div class=\"nutrition-label-per-container\">Per-container values</div>\n")
 	}
 	if label.ServingsPerContainer != "" {
-		fmt.Fprintf(&out, "<div class=\"nutrition-label-servings\">%s</div>\n",
+		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-servings\">%s</div>\n",
 			stdhtml.EscapeString(servingsLine(label.ServingsPerContainer)))
 	}
-	fmt.Fprintf(&out, "<div class=\"nutrition-label-serving-size\">Serving size <span class=\"nutrition-label-serving-value\">%s</span></div>\n",
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-serving-size\">Serving size <span class=\"nutrition-label-serving-value\">%s</span></div>\n",
 		stdhtml.EscapeString(label.ServingSize))
 
 	out.WriteString("<table class=\"nutrition-label-table\">\n")
 	out.WriteString("<thead><tr><th class=\"nutrition-label-amount-head\"></th><th class=\"nutrition-label-dv-head\">% Daily Value*</th></tr></thead>\n")
 	out.WriteString("<tbody>\n")
-	fmt.Fprintf(&out, "<tr class=\"nutrition-label-calories\"><td>Calories</td><td class=\"nutrition-label-calories-value\">%s</td></tr>\n",
+	_, _ = fmt.Fprintf(&out, "<tr class=\"nutrition-label-calories\"><td>Calories</td><td class=\"nutrition-label-calories-value\">%s</td></tr>\n",
 		formatRat(label.Calories))
 	if label.CaloriesFromFat != nil {
-		fmt.Fprintf(&out, "<tr class=\"nutrition-label-row\"><td>Calories from Fat %s</td><td class=\"nutrition-label-dv\"></td></tr>\n",
+		_, _ = fmt.Fprintf(&out, "<tr class=\"nutrition-label-row\"><td>Calories from Fat %s</td><td class=\"nutrition-label-dv\"></td></tr>\n",
 			formatRat(label.CaloriesFromFat))
 	}
 	for _, spec := range nutritionRowSpecs {
@@ -211,14 +211,14 @@ func renderNutritionLabel(label *NutritionLabelData) string {
 	}
 	out.WriteString("</table>\n")
 	if len(label.Vitamins) == 0 {
-		fmt.Fprintf(&out, "<div class=\"nutrition-label-not-significant\">%s</div>\n", nutritionNotSignificant)
+		_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-not-significant\">%s</div>\n", nutritionNotSignificant)
 	}
-	fmt.Fprintf(&out, "<div class=\"nutrition-label-footnote\">%s</div>\n", nutritionFootnote)
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-footnote\">%s</div>\n", nutritionFootnote)
 	out.WriteString("</div>\n")
 
-	fmt.Fprintf(&out, "<div class=\"nutrition-label-badge nutrition-label-badge-%s\">%s</div>\n", badge.modifier, badge.text)
+	_, _ = fmt.Fprintf(&out, "<div class=\"nutrition-label-badge nutrition-label-badge-%s\">%s</div>\n", badge.modifier, badge.text)
 	if label.Citation != "" {
-		fmt.Fprintf(&out, "<p class=\"nutrition-label-citation\"><em>%s</em></p>\n", stdhtml.EscapeString(label.Citation))
+		_, _ = fmt.Fprintf(&out, "<p class=\"nutrition-label-citation\"><em>%s</em></p>\n", stdhtml.EscapeString(label.Citation))
 	}
 	out.WriteString("</div>\n")
 	return out.String()
