@@ -219,7 +219,7 @@ github.com/gin-gonic/gin/render
 # github.com/glycerine/go-unsnap-stream v0.0.0-20181221182339-f9677308dec2
 ## explicit
 github.com/glycerine/go-unsnap-stream
-# github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3
+# github.com/go-json-experiment/json v1.27.2
 ## explicit; go 1.26
 github.com/go-json-experiment/json
 github.com/go-json-experiment/json/internal
