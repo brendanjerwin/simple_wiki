@@ -19,11 +19,11 @@ updates:
         versions:
           - ">= 0.5.0"
 
+  # Directories that can take TypeScript 7+ (no @typescript-eslint dependency)
   - package-ecosystem: "bun"
     directories:
       - "/"
       - "/e2e"
-      - "/static/js"
       - "/extensions/online-order-recorder"
     schedule:
       interval: "weekly"
@@ -33,6 +33,38 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # update-types inside groups only controls group membership — it does NOT
+    # prevent Dependabot from opening individual PRs for versions outside the
+    # range.  Major bumps must be triaged explicitly (see connectrpc.com/vanguard
+    # precedent in the gomod section above); they are not auto-approved here.
+    # Remove a rule below when you have validated the major and are ready to take it.
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["8.x"]
+      - dependency-name: "@types/node"
+        versions: ["27.x"]
+
+  # /static/js is pinned to TypeScript 6.x because @typescript-eslint v8 uses
+  # the classic TypeScript programmatic API, which TypeScript 7 no longer
+  # exports (TS7 is a native rewrite).  The TS team documents this in
+  # https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0
+  # Remove the typescript 7.x ignore below once @typescript-eslint ships support
+  # for the new TS 7 API (tracked at github.com/typescript-eslint/typescript-eslint/issues/10940).
+  - package-ecosystem: "bun"
+    directory: "/static/js"
+    schedule:
+      interval: "weekly"
+    groups:
+      dev-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["7.x", "8.x"]
+      - dependency-name: "@types/node"
+        versions: ["27.x"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
