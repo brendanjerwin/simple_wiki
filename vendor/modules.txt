@@ -685,7 +685,7 @@ golang.org/x/crypto/sha3
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
 golang.org/x/exp/maps
-# golang.org/x/mod v0.42.0
+# golang.org/x/mod v0.43.0
 ## explicit; go 1.26.0
 golang.org/x/mod/semver
 # golang.org/x/net v0.63.0
@@ -901,7 +901,7 @@ gopkg.in/urfave/cli.v1
 # gopkg.in/yaml.v2 v2.4.0
 ## explicit; go 1.15
 gopkg.in/yaml.v2
-# tailscale.com v1.104.7
+# tailscale.com v1.106.1
 ## explicit; go 1.27.4
 tailscale.com
 tailscale.com/atomicfile
@@ -965,6 +965,7 @@ tailscale.com/util/eventbus
 tailscale.com/util/hashx
 tailscale.com/util/lineiter
 tailscale.com/util/mak
+tailscale.com/util/must
 tailscale.com/util/nocasemaps
 tailscale.com/util/rands
 tailscale.com/util/set
