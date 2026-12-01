@@ -667,7 +667,7 @@ go4.org/netipx
 # golang.org/x/arch v0.29.0
 ## explicit; go 1.25.0
 golang.org/x/arch/x86/x86asm
-# golang.org/x/crypto v0.58.0
+# golang.org/x/crypto v0.59.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/argon2
 golang.org/x/crypto/blake2b
@@ -685,7 +685,7 @@ golang.org/x/crypto/sha3
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
 golang.org/x/exp/maps
-# golang.org/x/mod v0.42.0
+# golang.org/x/mod v0.43.0
 ## explicit; go 1.26.0
 golang.org/x/mod/semver
 # golang.org/x/net v0.62.0
@@ -711,7 +711,7 @@ golang.org/x/net/trace
 # golang.org/x/sync v0.25.0
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
-# golang.org/x/sys v0.49.0
+# golang.org/x/sys v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/unix
@@ -901,7 +901,7 @@ gopkg.in/urfave/cli.v1
 # gopkg.in/yaml.v2 v2.4.0
 ## explicit; go 1.15
 gopkg.in/yaml.v2
-# tailscale.com v1.104.7
+# tailscale.com v1.106.1
 ## explicit; go 1.27.4
 tailscale.com
 tailscale.com/atomicfile
@@ -965,6 +965,7 @@ tailscale.com/util/eventbus
 tailscale.com/util/hashx
 tailscale.com/util/lineiter
 tailscale.com/util/mak
+tailscale.com/util/must
 tailscale.com/util/nocasemaps
 tailscale.com/util/rands
 tailscale.com/util/set
