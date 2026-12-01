@@ -36,7 +36,7 @@
     "chai": "^5.2.1",
     "esbuild": "^0.25.6",
     "eslint": "^8.0.0",
-    "eslint-plugin-lit": "^1.0.0",
+    "eslint-plugin-lit": "^2.3.1",
     "eslint-plugin-local": "file:./eslint-rules",
     "eslint-plugin-storybook": "9.0.18",
     "sinon": "^21.0.0",
