@@ -442,19 +442,19 @@ var _ = Describe("Server.serveREPORT calendar-query", func() {
 					capturedPage = page
 					capturedList = list
 					return caldav.CalendarCollection{
-							Page: page, ListName: list, DisplayName: list,
-						}, []caldav.CalendarItem{
-							{
-								UID:       "01HZ8K7Q9X1V2N3R4T5Y6Z7B8C",
-								ETag:      `W/"2026-04-25T12:00:00Z"`,
-								ICalBytes: []byte("BEGIN:VCALENDAR\r\nUID:item-1\r\nEND:VCALENDAR\r\n"),
-							},
-							{
-								UID:       "01HZ8K7Q9X1V2N3R4T5Y6Z7B8D",
-								ETag:      `W/"2026-04-25T13:00:00Z"`,
-								ICalBytes: []byte("BEGIN:VCALENDAR\r\nUID:item-2\r\nEND:VCALENDAR\r\n"),
-							},
-						}, nil
+						Page: page, ListName: list, DisplayName: list,
+					}, []caldav.CalendarItem{
+						{
+							UID:       "01HZ8K7Q9X1V2N3R4T5Y6Z7B8C",
+							ETag:      `W/"2026-04-25T12:00:00Z"`,
+							ICalBytes: []byte("BEGIN:VCALENDAR\r\nUID:item-1\r\nEND:VCALENDAR\r\n"),
+						},
+						{
+							UID:       "01HZ8K7Q9X1V2N3R4T5Y6Z7B8D",
+							ETag:      `W/"2026-04-25T13:00:00Z"`,
+							ICalBytes: []byte("BEGIN:VCALENDAR\r\nUID:item-2\r\nEND:VCALENDAR\r\n"),
+						},
+					}, nil
 				},
 			}
 			server := &caldav.Server{Backend: backend}
