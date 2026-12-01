@@ -19,7 +19,7 @@ updates:
         versions:
           - ">= 0.5.0"
 
-  - package-ecosystem: "npm"
+  - package-ecosystem: "bun"
     directories:
       - "/"
       - "/e2e"
