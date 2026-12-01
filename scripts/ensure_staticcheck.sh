@@ -22,6 +22,18 @@ STATICCHECK_VERSION_FILE="$GOBIN_DIR/.staticcheck_version"
 # Get current Go version
 GO_VERSION=$(go version | awk '{print $3}')
 
+# Minimum Go version required by this staticcheck pin
+STATICCHECK_MIN_GO="1.26.0"
+
+# Validate the installed Go meets the minimum required version before attempting build
+_go_ver_num=$(echo "$GO_VERSION" | sed 's/^go//')
+_go_minor=$(echo "$_go_ver_num" | cut -d. -f2)
+_min_minor=$(echo "$STATICCHECK_MIN_GO" | cut -d. -f2)
+if [ "$(echo "$_go_ver_num" | cut -d. -f1)" -lt 1 ] || [ "$_go_minor" -lt "$_min_minor" ]; then
+    echo "ERROR: staticcheck $STATICCHECK_PIN requires go >= $STATICCHECK_MIN_GO but found $GO_VERSION"
+    exit 1
+fi
+
 # Check if we need to rebuild
 NEED_REBUILD=false
 
