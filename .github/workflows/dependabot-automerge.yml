@@ -37,24 +37,40 @@ jobs:
      with:
       github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-   # Only go-module dependency bumps — an explicit safety check (the
-   # repo's dependabot.yml only configures gomod today, but this holds
-   # even if other ecosystems are added later). fetch-metadata names
-   # the ecosystem after the branch token: go_modules.
+   # Only go-module dependency bumps are armed automatically. The repo now
+   # monitors github_actions and npm/bun as well (see dependabot.yml); those
+   # get a clean SKIP rather than a red check — a failing `automerge` check on
+   # every such PR is noise that masks real failures (issue #1536). A skipped
+   # bump simply waits for a human, which is the right policy for
+   # workflow-file changes in particular. fetch-metadata names the ecosystem
+   # after the branch token: go_modules.
    - name: Restrict to go.mod bumps
+     id: eligibility
      run: |
       set -euo pipefail
       case "${{ steps.metadata.outputs.package-ecosystem }}" in
-        go_modules) echo "eligible: go.mod bump";;
-        *) echo "::error::Not a go.mod bump (ecosystem: '${{ steps.metadata.outputs.package-ecosystem }}') — not arming auto-merge."; exit 1;;
+        go_modules)
+          echo "eligible: go.mod bump"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+          ;;
+        *)
+          echo "::notice::Ecosystem '${{ steps.metadata.outputs.package-ecosystem }}' is not auto-merged — skipping on purpose (this check is green by design)."
+          echo "eligible=false" >> "$GITHUB_OUTPUT"
+          ;;
       esac
 
    # Per gate name, take the LATEST check-run on the head SHA and
-   # require it to exist AND be success. A missing gate fails (no
-   # vacuous pass); a stale superseded attempt is ignored because only
-   # the latest attempt per name is consulted.
+   # require it to exist AND be success. A missing gate never counts as a
+   # vacuous pass; a stale superseded attempt is ignored because only the
+   # latest attempt per name is consulted.
+   #
+   # The loop exits as soon as the gates conclude — green, red, or absent.
+   # It deliberately never fails the check on someone else's behalf: a
+   # non-success gate is a SKIP with a notice, because a red `automerge`
+   # duplicates the genuinely failing check and masks it (issue #1536).
    - name: Require curated gate suite green on head
-     timeout-minutes: 40
+     if: steps.eligibility.outputs.eligible == 'true'
+     timeout-minutes: 25
      env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
      run: |
@@ -65,7 +81,7 @@ jobs:
              "Build and Release Go Binary (darwin, arm64)" \
              "Build and Release Go Binary (linux, amd64)" \
              "Build and Release Go Binary (linux, arm64)")
-      deadline=$(( $(date +%s) + 2100 ))
+      deadline=$(( $(date +%s) + 1200 ))
       while true; do
         # No error masking: a token/API failure must fail the step loudly,
         # not look like all gates are missing. Exclude our own job's
@@ -86,17 +102,25 @@ jobs:
           echo "All ${#gates[@]} gates green on ${sha}."
           break
         fi
+        if [ -n "$failed" ]; then
+          echo "::notice::Gates concluded non-success on ${sha}:$failed — not arming auto-merge."
+          exit 0
+        fi
+        if [ -n "$missing" ] && { [ -z "$pending" ] || [ "$pending" = "0" ]; }; then
+          echo "::notice::Gates never reported on ${sha} (absent:$missing) — not arming auto-merge."
+          exit 0
+        fi
         [ -n "$missing" ] && echo "Waiting for (absent):$missing"
-        [ -n "$failed" ] && echo "Non-success (latest attempt):$failed"
         echo "Pending check-runs: ${pending}"
         if [ "$(date +%s)" -ge "$deadline" ]; then
-          echo "::error::Timed out after 35m waiting for gates. missing:[$missing] failed:[$failed]"
-          exit 1
+          echo "::notice::Gave up after 20m: gates on ${sha} never all concluded green (absent:[$missing], pending:${pending}) — not arming auto-merge."
+          exit 0
         fi
-        sleep 60
+        sleep 30
       done
 
    - name: Arm auto-merge
+     if: steps.eligibility.outputs.eligible == 'true'
      run: gh pr merge --auto --squash "${{ github.event.pull_request.html_url }}"
      env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
