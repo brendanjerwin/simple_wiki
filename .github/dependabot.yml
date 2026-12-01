@@ -18,3 +18,27 @@ updates:
       - dependency-name: "connectrpc.com/vanguard"
         versions:
           - ">= 0.5.0"
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/e2e"
+      - "/static/js"
+      - "/extensions/online-order-recorder"
+    schedule:
+      interval: "weekly"
+    groups:
+      dev-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
