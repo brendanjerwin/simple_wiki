@@ -141,7 +141,11 @@ jobs:
     # Do not deploy from a partial matrix: with fail-fast: false, a single
     # flaky leg (e.g. nix-cache install failure) must block the deploy so
     # production never ships while other platforms' assets are missing.
-    if: github.event_name == 'release' && needs.build.result == 'success'
+    # always() stops an earlier Sign Extension failure (AMO authorization,
+    # issue #1542) from transitively skipping this job: the binaries are
+    # complete, and production must not fall behind the tag waiting for a
+    # human to dispatch deploy.yml by hand.
+    if: always() && !cancelled() && github.event_name == 'release' && needs.build.result == 'success'
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
