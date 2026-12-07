@@ -91,7 +91,7 @@ INTERRUPTED ──┘
 
 - **`TIMEOUT`** — the server-side hard timeout (default 10 min) elapsed before the pool reported a terminal status. The pool process may still be running; work often lands eventually. `last_duration_seconds` is capped at the hard timeout, not the real run time. Response: keep waiting — follow the workarounds in [[help-heartbeat]] and the SKILL notes.
 
-- **`MAX_TURNS`** — the pool actively cancelled the turn because it hit the per-schedule `max_turns` budget. The agent is definitively stopped. `last_duration_seconds` reflects the actual observed run time. `last_error_message` contains the turn count and duration. Response: the run is dead; schedule a recovery run or increase `max_turns`.
+- **`MAX_TURNS`** — the pool actively cancelled the turn because it hit the per-schedule `max_turns` budget. The agent is definitively stopped. `last_duration_seconds` reflects the actual observed run time. `last_error_message` contains the counted-unit total and duration. **The unit is streamed agent chunks, not conversational turns:** the pi ACP client does not populate `messageId` on `AgentMessageChunk`, so the `ToolCall` fallback stays active and every streamed text/thinking delta consumes one unit. Measured on the `ai_assistant` heartbeat: ~10.7 chunks per assistant message, so a budget of 750 is roughly 70 real assistant messages. Size budgets in chunks accordingly (see [#1493](https://github.com/brendanjerwin/simple_wiki/issues/1493)). Response: the run is dead; schedule a recovery run or raise the chunk budget.
 
 ## Background activity log
 
