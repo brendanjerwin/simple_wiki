@@ -33,7 +33,7 @@
     "@web/dev-server-esbuild": "^1.0.4",
     "@web/test-runner": "^0.20.2",
     "@web/test-runner-chrome": "^1.0.2",
-    "chai": "^5.2.1",
+    "chai": "^6.3.0",
     "esbuild": "^0.28.2",
     "eslint": "^8.0.0",
     "eslint-plugin-lit": "^2.3.1",
