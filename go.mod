@@ -50,7 +50,7 @@ require (
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/urfave/cli.v1 v1.20.0
 	gopkg.in/yaml.v2 v2.4.0
-	tailscale.com v1.106.1
+	tailscale.com v1.106.4
 )
 
 require (
