@@ -9,6 +9,34 @@ name: Dependabot Auto-Merge
 # vetted dependency bumps get NO Sonar analysis; if a specific bump needs
 # it, update the branch manually (human actor) to force a full run.
 
+# REQUIRED REPOSITORY POLICY — do not delete this workflow without deleting the
+# policy too, and do not restore it without recreating the policy.
+#
+# Since 2026-12-02, GitHub Actions blocks pull_request_target by default in all
+# public repositories (workflow execution protections). This repo is public, so
+# every run of this workflow is refused (`startup_failure`, zero jobs, no log)
+# unless an Actions event policy explicitly allows the trigger for this file.
+# `startup_failure` with zero jobs means the platform refused the event — it is
+# not a YAML defect, so do not "fix" the workflow below.
+#
+# The policy in use (repository settings, not tracked in git; id 26589 when
+# written) is scoped to this one workflow file:
+#
+#   POST /repos/brendanjerwin/simple_wiki/actions/policies
+#   {
+#     "name": "Allow pull_request_target for dependabot-automerge only",
+#     "enforcement": "active",
+#     "conditions": {"workflow_path": {
+#       "include": [".github/workflows/dependabot-automerge.yml"], "exclude": []}},
+#     "rules": [{"type": "restrict_action_events",
+#                "parameters": {"allowed_events": ["pull_request_target"]}}]
+#   }
+#
+# Allowing the trigger is only defensible because this workflow executes no
+# PR-controlled code: it checks out nothing, reads PR metadata and check-runs
+# through the API with the base repository's token, and only arms auto-merge.
+# If that ever changes, remove the policy instead of widening it.
+
 # Intentionally scoped: only PRs authored by dependabot[bot] on dependabot/*
 # branches. The scan step in sonarcloud.yml is author-gated to skip on
 # dependabot PRs (issue #1189), so "SonarCloud Code Analysis" — emitted by
