@@ -24,6 +24,7 @@
   ],
   "shell": {
     "init_hook": [
+      ". ./scripts/ensure_go_toolchain.sh",
       ". ./scripts/ensure_staticcheck.sh",
       ". ./scripts/ensure_golangci_lint.sh",
       ". ./scripts/ensure_protoc_gen_go_mcp.sh",
