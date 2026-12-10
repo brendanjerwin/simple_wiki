@@ -73,6 +73,7 @@ import {
 } from '../openui-lang/renderer.js';
 import { createToolProvider } from '../openui-lang/toolProvider.js';
 import { ensureAudioUnlocked, playBeepSound } from '../openui-lang/audio.js';
+import { copyToClipboard, speakText } from '../openui-lang/effects.js';
 import {
  wikiPageAppDesignSystem,
 } from '../openui-lang/page-app-design-system.js';
@@ -227,6 +228,7 @@ export class WikiPageAppHost extends LitElement {
   this.removed = false;
   this.renderTick = 0;
   this.hydrated = false;
+  this.hostToast = null;
   const transport = getGrpcWebTransport();
   this.pageAppClient = createClient(this.createPageAppService(), transport);
   this.stateClient = createClient(this.createPageAppStateService(), transport);
@@ -288,6 +290,7 @@ export class WikiPageAppHost extends LitElement {
   for (const unsub of this.unsubs) unsub();
   this.unsubs = [];
   this.cancelRetry();
+  this.clearNotifyTimer();
  }
 
  // ---------------------------------------------------------------------------
@@ -736,13 +739,61 @@ export class WikiPageAppHost extends LitElement {
   if (step.url != null) this.actionContext().openUrl(step.url);
  }
 
- /** Library action steps: play @Beep; anything else is an unknown action. */
+ /** Library action steps: @Beep, @Copy, @Speak, @Notify; anything else surfaces an action error. */
  private runCustomActionStep(step: PlanStep): void {
-  if (step.name !== 'Beep') {
-   this.actionError = new Error(`Unknown page app action: ${step.name ?? '(unnamed)'}`);
-   return;
+  switch (step.name) {
+   case 'Beep':
+    playBeepSound(typeof step.params?.['kind'] === 'string' ? step.params['kind'] : 'beep');
+    return;
+   case 'Copy': {
+    const text = typeof step.params?.['text'] === 'string' ? step.params['text'] : '';
+    void copyToClipboard(text);
+    return;
+   }
+   case 'Speak': {
+    const text = typeof step.params?.['text'] === 'string' ? step.params['text'] : '';
+    const rate = typeof step.params?.['rate'] === 'number' ? step.params['rate'] : undefined;
+    speakText(text, rate);
+    return;
+   }
+   case 'Notify': {
+    const message = typeof step.params?.['message'] === 'string' ? step.params['message'] : '';
+    const rawKind = step.params?.['kind'];
+    const kind = rawKind === 'success' || rawKind === 'warning' || rawKind === 'error' ? rawKind : 'info';
+    if (message !== '') {
+     this.showHostToast(message, kind);
+    }
+    return;
+   }
+   default:
+    this.actionError = new Error(`Unknown page app action: ${step.name ?? '(unnamed)'}`);
   }
-  playBeepSound(typeof step.params?.['kind'] === 'string' ? step.params['kind'] : 'beep');
+ }
+
+ @state()
+ declare private hostToast: { message: string; kind: string } | null;
+
+ private notifyTimerId: ReturnType<typeof window.setTimeout> | undefined = undefined;
+
+ private clearNotifyTimer(): void {
+  if (this.notifyTimerId !== undefined) {
+   clearTimeout(this.notifyTimerId);
+   this.notifyTimerId = undefined;
+  }
+ }
+
+ private showHostToast(message: string, kind: string): void {
+  this.hostToast = { message, kind };
+  this.clearNotifyTimer();
+  this.notifyTimerId = setTimeout(() => {
+   this.hostToast = null;
+   this.notifyTimerId = undefined;
+  }, 3500);
+ }
+
+ private dismissHostToast(): void {
+  this.clearNotifyTimer();
+  this.hostToast = null;
  }
 
  private runRefetchStep(step: PlanStep): void {
@@ -858,7 +909,16 @@ export class WikiPageAppHost extends LitElement {
   return html`<wiki-pwa-install page="${this.page}"></wiki-pwa-install>
       <button class="wiki-page-app-remove" @click=${() => void this.removeApp()}>Remove the app</button>
       <div class="wiki-page-app-body">${rendered.template}</div>
+      ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
+ }
+
+ private renderHostToast(): TemplateResult | typeof nothing {
+  if (this.hostToast == null) return nothing;
+  return html`<div class="wiki-page-app-toast" data-kind=${this.hostToast.kind} role="status">
+      <span class="wiki-page-app-toast-message">${this.hostToast.message}</span>
+      <button class="wiki-page-app-toast-dismiss" aria-label="Dismiss" @click=${() => this.dismissHostToast()}>×</button>
+    </div>`;
  }
 
  private renderParseErrors(): TemplateResult | typeof nothing {

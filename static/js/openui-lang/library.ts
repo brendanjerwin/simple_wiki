@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@6`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@7`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -22,6 +22,10 @@ import {
 } from '@openuidev/lang-core';
 import { asPlan, type PlanLike } from './narrow.js';
 import { ensureAudioUnlocked } from './audio.js';
+import { PAGE_APP_ACTION_EVENT, type PageAppActionEventDetail } from './effects.js';
+import { renderSparkline, renderStreakCalendar } from './visualizations.js';
+import './timers.js';
+import type { IntervalPhase } from './timers.js';
 
 /** The id type of `window.setInterval` handles (`number` in the browser; node typings widen it). */
 type IntervalId = ReturnType<typeof window.setInterval>;
@@ -29,7 +33,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@6';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@7';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -37,19 +41,7 @@ export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
 /** Root component the parser's entry points at. */
 export const WIKI_ROOT_COMPONENT = 'Card' as const;
 
-/**
- * DOM event the interactive components dispatch. Bubbles and crosses shadow
- * boundaries so the host can listen from outside the page app subtree.
- */
-export const PAGE_APP_ACTION_EVENT = 'wiki-page-app-action';
-
-/** Detail carried on `wiki-page-app-action` events. */
-export interface PageAppActionEventDetail {
- /** The evaluated action plan (set/reset/run/continue_conversation/open_url steps). */
- plan: PlanLike | undefined;
- /** The current input/select value when the source was a form control. */
- value?: unknown;
-}
+export { PAGE_APP_ACTION_EVENT, type PageAppActionEventDetail };
 
 /** Dispatch a page app action from an interactive control. */
 export function dispatchArtifactAction(source: Event, detail: PageAppActionEventDetail): void {
@@ -2082,19 +2074,20 @@ function buildLibrary(): Library {
   visible: z.boolean().optional(),
   kind: z.enum(['info', 'success', 'warning', 'error']).optional(),
   onDismiss: action().optional(),
+  durationMs: z.number().optional(),
  });
  markReactive(ToastSchema.shape.visible);
  const Toast = defineComponent({
   name: 'Toast',
   props: ToastSchema,
   description:
-   'A transient notification fixed at the bottom-right of the viewport when `visible` is true. `message` first; bind `$visible = false` and set to true to show it; `kind` tints: "info" (default), "success" (green), "warning" (amber), "error" (red). `onDismiss` fires when the × is clicked — use @Set($visible, false).',
-  component: (({ message, visible, kind, onDismiss }) => {
+   'A transient notification fixed at the bottom-right of the viewport when `visible` is true. `message` first; bind `$visible = false` and set to true to show it; `kind` tints: "info" (default), "success" (green), "warning" (amber), "error" (red). `onDismiss` fires when the × is clicked — use @Set($visible, false). Optional fifth positional `durationMs` auto-dismisses after that many milliseconds.',
+  component: (({ message, visible, kind, onDismiss, durationMs }) => {
    if (visible !== true) return html`${nothing}`;
    const dismiss = (event: Event) => {
     dispatchArtifactAction(event, { plan: asPlan(onDismiss) });
    };
-   return html`<div
+   const inner = html`<div
      class="wiki-page-app-toast"
      data-kind=${typeof kind === 'string' ? kind : 'info'}
      role="status"
@@ -2102,6 +2095,14 @@ function buildLibrary(): Library {
      <span class="wiki-page-app-toast-message">${typeof message === 'string' ? message : ''}</span>
      <button class="wiki-page-app-toast-dismiss" aria-label="Dismiss" @click=${dismiss}>×</button>
    </div>`;
+   if (typeof durationMs === 'number' && durationMs > 0) {
+    return html`<wiki-page-app-auto-toast
+      .visible=${true}
+      .durationMs=${durationMs}
+      .onDismiss=${onDismiss}
+    >${inner}</wiki-page-app-auto-toast>`;
+   }
+   return inner;
   }) as WikiRenderer,
  });
 
@@ -2500,6 +2501,408 @@ function buildLibrary(): Library {
    </details>`) as WikiRenderer,
  });
 
+ const StatSchema = z.object({
+  label: z.string(),
+  value: z.union([z.string(), z.number()]),
+  delta: z.string().optional(),
+  trend: z.enum(['up', 'down', 'neutral']).optional(),
+  caption: z.string().optional(),
+ });
+ markReactive(StatSchema.shape.value);
+ markReactive(StatSchema.shape.delta);
+ const Stat = defineComponent({
+  name: 'Stat',
+  props: StatSchema,
+  description:
+   'A KPI metric tile displaying a prominent `value` under `label`, with optional `delta` pill (`trend`: "up" | "down" | "neutral") and `caption`. Pairs naturally with Grid and @Count/@Sum/@Avg.',
+  component: (({ label, value, delta, trend, caption }) => {
+   const valueText = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+   const trendAttr = trend === 'up' || trend === 'down' || trend === 'neutral' ? trend : 'neutral';
+   return html`<div class="wiki-page-app-stat">
+     <span class="wiki-page-app-stat-label">${typeof label === 'string' ? label : ''}</span>
+     <div class="wiki-page-app-stat-main">
+       <span class="wiki-page-app-stat-value">${valueText}</span>
+       ${typeof delta === 'string' && delta !== ''
+        ? html`<span class="wiki-page-app-stat-delta" data-trend=${trendAttr}>${delta}</span>`
+        : nothing}
+     </div>
+     ${typeof caption === 'string' && caption !== ''
+      ? html`<span class="wiki-page-app-stat-caption">${caption}</span>`
+      : nothing}
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const Sparkline = defineComponent({
+  name: 'Sparkline',
+  props: z.object({
+   values: z.array(z.number()),
+   label: z.string().optional(),
+   kind: z.enum(['line', 'bar']).optional(),
+  }),
+  description:
+   'A compact inline SVG trend sparkline from numeric `values`. Optional `label` and `kind`: "line" (default) or "bar".',
+  component: (({ values, label, kind }) => {
+   const nums = Array.isArray(values) ? values.filter((v): v is number => typeof v === 'number') : [];
+   const sparkKind = kind === 'bar' ? 'bar' : 'line';
+   return renderSparkline(nums, typeof label === 'string' ? label : undefined, sparkKind);
+  }) as WikiRenderer,
+ });
+
+ const StreakCalendar = defineComponent({
+  name: 'StreakCalendar',
+  props: z.object({
+   dates: z.array(z.string()),
+   weeks: z.number().optional(),
+   label: z.string().optional(),
+  }),
+  description:
+   'A GitHub-style habit heatmap calendar built from an array of ISO `YYYY-MM-DD` date strings. Optional `weeks` (default 12, clamped 1..52) and `label`. Displays current streak and total logged entries.',
+  component: (({ dates, weeks, label }) => {
+   const dateList = Array.isArray(dates) ? dates.filter((d): d is string => typeof d === 'string') : [];
+   return renderStreakCalendar(
+    dateList,
+    typeof weeks === 'number' ? weeks : undefined,
+    typeof label === 'string' ? label : undefined,
+   );
+  }) as WikiRenderer,
+ });
+
+ const Callout = defineComponent({
+  name: 'Callout',
+  props: z.object({
+   title: z.string(),
+   message: z.string(),
+   kind: z.enum(['info', 'success', 'warning', 'error']).optional(),
+  }),
+  description:
+   'An inline persistent alert banner inside a card: Callout(title, message, kind?). `kind`: "info" (default), "success", "warning", or "error".',
+  component: (({ title, message, kind }) => {
+   const calloutKind = kind === 'success' || kind === 'warning' || kind === 'error' ? kind : 'info';
+   return html`<div class="wiki-page-app-callout" data-kind=${calloutKind} role="note">
+     <strong class="wiki-page-app-callout-title">${typeof title === 'string' ? title : ''}</strong>
+     <p class="wiki-page-app-callout-message">${typeof message === 'string' ? message : ''}</p>
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const KeyValue = defineComponent({
+  name: 'KeyValue',
+  props: z.object({
+   items: z.array(z.array(z.union([z.string(), z.number(), z.boolean()]))),
+  }),
+  description:
+   'An aligned label/value definition list: KeyValue([["Prep", "10 min"], ["Servings", 4]]).',
+  component: (({ items }) => {
+   const pairs = Array.isArray(items)
+    ? items.filter((entry): entry is (string | number | boolean)[] => Array.isArray(entry) && entry.length >= 2)
+    : [];
+   return html`<dl class="wiki-page-app-kv">
+     ${pairs.map((pair) => html`<div class="wiki-page-app-kv-row">
+       <dt>${String(pair[0])}</dt>
+       <dd>${String(pair[1])}</dd>
+     </div>`)}
+   </dl>`;
+  }) as WikiRenderer,
+ });
+
+ const EmptyState = defineComponent({
+  name: 'EmptyState',
+  props: z.object({
+   title: z.string(),
+   description: z.string().optional(),
+   icon: z.enum(ICON_NAMES).optional(),
+   action: z.lazy(() => Button.ref).optional(),
+  }),
+  description:
+   'A centered zero-state block when a Query returns no rows: EmptyState(title, description?, icon?, actionButton?).',
+  component: (({ title, description, icon, action: actionChild }) => {
+   const iconGlyph = typeof icon === 'string' && isIconName(icon) ? ICON_LIBRARY[icon] : undefined;
+   const hasAction = actionChild != null && actionChild !== nothing;
+   return html`<div class="wiki-page-app-empty-state">
+     ${iconGlyph
+      ? html`<span class="wiki-page-app-icon wiki-page-app-empty-state-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${iconGlyph}</svg></span>`
+      : nothing}
+     <strong class="wiki-page-app-empty-state-title">${typeof title === 'string' ? title : ''}</strong>
+     ${typeof description === 'string' && description !== ''
+      ? html`<p class="wiki-page-app-empty-state-desc">${description}</p>`
+      : nothing}
+     ${hasAction ? html`<div class="wiki-page-app-empty-state-action">${actionChild}</div>` : nothing}
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const SegmentedControlSchema = z.object({
+  options: z.array(z.union([z.string(), z.number()])),
+  selected: z.union([z.string(), z.number()]).optional(),
+  onSelect: action().optional(),
+  label: z.string().optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(SegmentedControlSchema.shape.selected);
+ markReactive(SegmentedControlSchema.shape.disabled);
+ const SegmentedControl = defineComponent({
+  name: 'SegmentedControl',
+  props: SegmentedControlSchema,
+  description:
+   'A compact horizontal pill selector bound to a $variable: SegmentedControl(["7d", "30d", "All"], $range, @Set($range, $value), "Window?", disabled?).',
+  component: (({ options, selected, onSelect, label, disabled }) => {
+   const choices = Array.isArray(options) ? options.filter((o): o is string | number => typeof o === 'string' || typeof o === 'number') : [];
+   const selectedStr = typeof selected === 'string' || typeof selected === 'number' ? String(selected) : '';
+   const isDisabled = disabled === true;
+   return html`<div class="wiki-page-app-segmented-field">
+     ${typeof label === 'string' && label !== '' ? html`<span class="wiki-page-app-field-label">${label}</span>` : nothing}
+     <div class="wiki-page-app-segmented" role="radiogroup" aria-label=${typeof label === 'string' && label !== '' ? label : 'Options'}>
+       ${choices.map((opt) => {
+    const active = String(opt) === selectedStr;
+    return html`<button
+          type="button"
+          class="wiki-page-app-segmented-btn"
+          role="radio"
+          aria-checked=${active ? 'true' : 'false'}
+          data-active=${active ? 'true' : 'false'}
+          ?disabled=${isDisabled}
+          @click=${(event: Event) => {
+      if (isDisabled) return;
+      dispatchArtifactAction(event, { plan: asPlan(onSelect), value: opt });
+     }}
+        >${String(opt)}</button>`;
+   })}
+     </div>
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const RatingSchema = z.object({
+  value: z.number().optional(),
+  max: z.number().optional(),
+  onChange: action().optional(),
+  label: z.string().optional(),
+  kind: z.enum(['star', 'heart', 'scale']).optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(RatingSchema.shape.value);
+ markReactive(RatingSchema.shape.disabled);
+ const Rating = defineComponent({
+  name: 'Rating',
+  props: RatingSchema,
+  description:
+   'A 1..max clickable rating control bound to a numeric $variable: Rating($score, 5, @Set($score, $value), "Difficulty?", "star"|"heart"|"scale", disabled?).',
+  component: (({ value, max, onChange, label, kind, disabled }) => {
+   const maxCount = typeof max === 'number' && Number.isFinite(max) ? Math.min(10, Math.max(1, Math.floor(max))) : 5;
+   const currentVal = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+   const ratingKind = kind === 'heart' || kind === 'scale' ? kind : 'star';
+   const isDisabled = disabled === true;
+   const indices = Array.from({ length: maxCount }, (_, idx) => idx + 1);
+   const glyphFor = (n: number): string => {
+    if (ratingKind === 'scale') return String(n);
+    if (ratingKind === 'heart') return n <= currentVal ? '♥' : '♡';
+    return n <= currentVal ? '★' : '☆';
+   };
+   return html`<div class="wiki-page-app-rating-field">
+     ${typeof label === 'string' && label !== '' ? html`<span class="wiki-page-app-field-label">${label}</span>` : nothing}
+     <div class="wiki-page-app-rating" data-kind=${ratingKind} role="radiogroup" aria-label=${typeof label === 'string' && label !== '' ? label : 'Rating'}>
+       ${indices.map((n) => html`<button
+         type="button"
+         class="wiki-page-app-rating-btn"
+         data-filled=${n <= currentVal ? 'true' : 'false'}
+         aria-label="${n} of ${maxCount}"
+         aria-checked=${n === currentVal ? 'true' : 'false'}
+         ?disabled=${isDisabled}
+         @click=${(event: Event) => {
+     if (isDisabled) return;
+     dispatchArtifactAction(event, { plan: asPlan(onChange), value: n });
+    }}
+       >${glyphFor(n)}</button>`)}
+     </div>
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const StepperSchema = z.object({
+  value: z.number(),
+  onChange: action().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  step: z.number().optional(),
+  label: z.string().optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(StepperSchema.shape.value);
+ markReactive(StepperSchema.shape.disabled);
+ const Stepper = defineComponent({
+  name: 'Stepper',
+  props: StepperSchema,
+  description:
+   'A tactile − / + counter bound to a numeric $variable: Stepper($reps, @Set($reps, $value), min?, max?, step?, label?, disabled?).',
+  component: (({ value, onChange, min, max, step, label, disabled }) => {
+   const current = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+   const stepNum = typeof step === 'number' && step > 0 ? step : 1;
+   const minNum = typeof min === 'number' && Number.isFinite(min) ? min : undefined;
+   const maxNum = typeof max === 'number' && Number.isFinite(max) ? max : undefined;
+   const isDisabled = disabled === true;
+   const atMin = minNum !== undefined && current <= minNum;
+   const atMax = maxNum !== undefined && current >= maxNum;
+   const dec = (event: Event) => {
+    if (isDisabled || atMin) return;
+    const nextVal = minNum !== undefined ? Math.max(minNum, current - stepNum) : current - stepNum;
+    dispatchArtifactAction(event, { plan: asPlan(onChange), value: nextVal });
+   };
+   const inc = (event: Event) => {
+    if (isDisabled || atMax) return;
+    const nextVal = maxNum !== undefined ? Math.min(maxNum, current + stepNum) : current + stepNum;
+    dispatchArtifactAction(event, { plan: asPlan(onChange), value: nextVal });
+   };
+   return html`<div class="wiki-page-app-stepper-field">
+     ${typeof label === 'string' && label !== '' ? html`<span class="wiki-page-app-field-label">${label}</span>` : nothing}
+     <div class="wiki-page-app-stepper">
+       <button type="button" class="wiki-page-app-stepper-dec" aria-label="Decrease" ?disabled=${isDisabled || atMin} @click=${dec}>−</button>
+       <span class="wiki-page-app-stepper-value">${current}</span>
+       <button type="button" class="wiki-page-app-stepper-inc" aria-label="Increase" ?disabled=${isDisabled || atMax} @click=${inc}>+</button>
+     </div>
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const ChipSelectSchema = z.object({
+  options: z.array(z.string()),
+  selected: z.array(z.string()).optional(),
+  onChange: action().optional(),
+  label: z.string().optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(ChipSelectSchema.shape.selected);
+ markReactive(ChipSelectSchema.shape.disabled);
+ const ChipSelect = defineComponent({
+  name: 'ChipSelect',
+  props: ChipSelectSchema,
+  description:
+   'A multi-select toggleable chip group bound to a $string[] array: ChipSelect(["a", "b"], $tags, @Set($tags, $value), "Tags?", disabled?).',
+  component: (({ options, selected, onChange, label, disabled }) => {
+   const choices = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string') : [];
+   const activeList = Array.isArray(selected) ? selected.filter((s): s is string => typeof s === 'string') : [];
+   const activeSet = new Set(activeList);
+   const isDisabled = disabled === true;
+   return html`<div class="wiki-page-app-chips-field">
+     ${typeof label === 'string' && label !== '' ? html`<span class="wiki-page-app-field-label">${label}</span>` : nothing}
+     <div class="wiki-page-app-chips" role="group" aria-label=${typeof label === 'string' && label !== '' ? label : 'Choices'}>
+       ${choices.map((opt) => {
+    const isActive = activeSet.has(opt);
+    return html`<button
+          type="button"
+          class="wiki-page-app-chip"
+          aria-pressed=${isActive ? 'true' : 'false'}
+          data-active=${isActive ? 'true' : 'false'}
+          ?disabled=${isDisabled}
+          @click=${(event: Event) => {
+      if (isDisabled) return;
+      const next = isActive ? activeList.filter((entry) => entry !== opt) : [...activeList, opt];
+      dispatchArtifactAction(event, { plan: asPlan(onChange), value: next });
+     }}
+        >${opt}</button>`;
+   })}
+     </div>
+   </div>`;
+  }) as WikiRenderer,
+ });
+
+ const StopwatchSchema = z.object({
+  label: z.string().optional(),
+  running: z.boolean().optional(),
+  onLap: action().optional(),
+  onStop: action().optional(),
+ });
+ markReactive(StopwatchSchema.shape.running);
+ const Stopwatch = defineComponent({
+  name: 'Stopwatch',
+  props: StopwatchSchema,
+  description:
+   'A count-up stopwatch with Start/Pause, Lap splits, and Reset: Stopwatch(label?, running?, onLap?, onStop?). `onLap` and `onStop` receive elapsed seconds as `$value`.',
+  component: (({ label, running, onLap, onStop }) => html`<wiki-page-app-stopwatch
+    .label=${typeof label === 'string' ? label : ''}
+    .running=${running === true}
+    .onLap=${onLap}
+    .onStop=${onStop}
+  ></wiki-page-app-stopwatch>`) as WikiRenderer,
+ });
+
+ const IntervalPhaseSchema = z.object({
+  label: z.string(),
+  seconds: z.number(),
+ });
+ const IntervalTimerSchema = z.object({
+  phases: z.array(IntervalPhaseSchema),
+  running: z.boolean().optional(),
+  onPhaseComplete: action().optional(),
+  onComplete: action().optional(),
+ });
+ markReactive(IntervalTimerSchema.shape.running);
+ const isIntervalPhase = (value: unknown): value is IntervalPhase => {
+  if (typeof value !== 'object' || value === null) return false;
+  return (
+   'label' in value && typeof value.label === 'string'
+   && 'seconds' in value && typeof value.seconds === 'number'
+  );
+ };
+
+ const IntervalTimer = defineComponent({
+  name: 'IntervalTimer',
+  props: IntervalTimerSchema,
+  description:
+   'A multi-phase routine timer that auto-advances through `{ label, seconds }` phases: IntervalTimer([{ label: "Hold", seconds: 30 }, { label: "Rest", seconds: 10 }], running?, onPhaseComplete?, onComplete?). `onPhaseComplete` receives the finished phase label as `$value`.',
+  component: (({ phases, running, onPhaseComplete, onComplete }) => {
+   const validPhases: IntervalPhase[] = Array.isArray(phases) ? phases.filter(isIntervalPhase) : [];
+   return html`<wiki-page-app-interval-timer
+     .phases=${validPhases}
+     .running=${running === true}
+     .onPhaseComplete=${onPhaseComplete}
+     .onComplete=${onComplete}
+   ></wiki-page-app-interval-timer>`;
+  }) as WikiRenderer,
+ });
+
+ const SAFE_WIKI_PAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+ const WikiLink = defineComponent({
+  name: 'WikiLink',
+  props: z.object({
+   page: z.string(),
+   label: z.string().optional(),
+   variant: z.enum(['link', 'button', 'secondary']).optional(),
+  }),
+  description:
+   'An in-app navigation link to another wiki page (`/<page>/view`) without opening a new tab: WikiLink("hamstring_routine", "Open routine?", "link"|"button"|"secondary"). Unsafe identifiers render as plain text.',
+  component: (({ page, label, variant }) => {
+   const pageStr = typeof page === 'string' ? page.trim() : '';
+   const text = typeof label === 'string' && label !== '' ? label : pageStr;
+   if (!SAFE_WIKI_PAGE_RE.test(pageStr)) {
+    return html`<span class="wiki-page-app-wikilink-invalid">${text}</span>`;
+   }
+   const linkVariant = variant === 'button' || variant === 'secondary' ? variant : 'link';
+   return html`<a
+     class="wiki-page-app-wikilink"
+     data-variant=${linkVariant}
+     href="/${encodeURIComponent(pageStr)}/view"
+   >${text}</a>`;
+  }) as WikiRenderer,
+ });
+
+ const CopyButton = defineComponent({
+  name: 'CopyButton',
+  props: z.object({
+   label: z.string(),
+   text: z.string(),
+   variant: z.enum(['primary', 'secondary', 'ghost']).optional(),
+  }),
+  description:
+   'A one-tap button that copies `text` to the clipboard and flashes "Copied!" confirmation: CopyButton("Copy list", $summary, "secondary"?).',
+  component: (({ label, text, variant }) => html`<wiki-page-app-copy-button
+    .label=${typeof label === 'string' ? label : 'Copy'}
+    .text=${typeof text === 'string' ? text : ''}
+    .variant=${typeof variant === 'string' ? variant : 'secondary'}
+  ></wiki-page-app-copy-button>`) as WikiRenderer,
+ });
+
  childrenUnion.current = z.union([
   Text.ref,
   Button.ref,
@@ -2540,6 +2943,20 @@ function buildLibrary(): Library {
   List.ref,
   Image.ref,
   MicButton.ref,
+  Stat.ref,
+  Sparkline.ref,
+  StreakCalendar.ref,
+  Callout.ref,
+  KeyValue.ref,
+  EmptyState.ref,
+  SegmentedControl.ref,
+  Rating.ref,
+  Stepper.ref,
+  ChipSelect.ref,
+  Stopwatch.ref,
+  IntervalTimer.ref,
+  WikiLink.ref,
+  CopyButton.ref,
  ]);
 
  /**
@@ -2554,6 +2971,32 @@ function buildLibrary(): Library {
   description: 'Play a short synthesized tone for audio feedback, e.g. when a Countdown completes. No external assets.',
   params: z.object({
    kind: z.enum(['beep', 'double', 'low']).optional(),
+  }),
+ });
+
+ const CopyAction = defineAction({
+  name: 'Copy',
+  description: 'Copy text to the system clipboard (e.g. @Copy("groceries: milk, eggs")).',
+  params: z.object({
+   text: z.string(),
+  }),
+ });
+
+ const SpeakAction = defineAction({
+  name: 'Speak',
+  description: 'Speak a short cue aloud via the browser Web Speech Synthesis API for eyes-free routines (e.g. @Speak("Switch to right leg", 1.0)). Degrades silently when unsupported.',
+  params: z.object({
+   text: z.string(),
+   rate: z.number().optional(),
+  }),
+ });
+
+ const NotifyAction = defineAction({
+  name: 'Notify',
+  description: 'Show a transient self-dismissing toast notification without manual $visible state: @Notify("Session saved!", "success"?).',
+  params: z.object({
+   message: z.string(),
+   kind: z.enum(['info', 'success', 'warning', 'error']).optional(),
   }),
  });
 
@@ -2598,8 +3041,22 @@ function buildLibrary(): Library {
    List,
    Image,
    MicButton,
+   Stat,
+   Sparkline,
+   StreakCalendar,
+   Callout,
+   KeyValue,
+   EmptyState,
+   SegmentedControl,
+   Rating,
+   Stepper,
+   ChipSelect,
+   Stopwatch,
+   IntervalTimer,
+   WikiLink,
+   CopyButton,
   ],
-  actions: [Beep],
+  actions: [Beep, CopyAction, SpeakAction, NotifyAction],
   root: WIKI_ROOT_COMPONENT,
   id: WIKI_LIBRARY_VERSION,
  });

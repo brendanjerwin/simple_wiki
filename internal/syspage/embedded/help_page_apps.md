@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, composed **above** the page's markdown content. The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@6`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, composed **above** the page's markdown content. The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -19,7 +19,7 @@ Use `PageAppService` and `PageAppStateService` for authoring and state. Both are
 - **Children are an array argument**: `Stack([Text("hello"), Button("press")])`.
 - **Reactive state is a `$name` declaration**: `$completed = 0`. References interpolate by **string concatenation** — `"sessions: " + $completed` (there is no `{expr}` string interpolation).
 - **Unknown components and invalid statements are dropped, never fatal** — the rest renders. Errors come back structured (`{code, component, statementId, message}`) so you can self-correct.
-- **Missing a component?** If an app needs a component that isn't in `wiki-core@6` (no `Sparkline`, etc.), do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@6`.)
+- **Missing a component?** If an app needs a component that isn't in `wiki-core@7`, do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@7`.)
 
 ## Expressions, conditionals & live aggregations
 
@@ -69,11 +69,27 @@ root = Card("Hamstring routine", Stack([
 
 Each timer's fourth positional argument binds its `$running` gate. Completing a hold tallies, beeps, and sets the gate false, so the next `@Set(..., true)` is a genuine false→true edge and the timer restarts from 30 — press the next button when you're actually ready for that hold.
 
-### Audio feedback: `@Beep`
+### Audio, speech, clipboard & toast actions: `@Beep`, `@Speak`, `@Copy`, `@Notify`
 
-`@Beep(kind?)` is an **action step** (usable anywhere an action runs: a `Button`'s action or a `Countdown`'s `onComplete`; compose with `Action([...])`). It plays a short synthesized tone — no external audio files, no agent round-trip. Kinds: `@Beep()` (single 880 Hz tone), `@Beep("double")` (two quick beeps), `@Beep("low")` (a lower-pitched 440 Hz tone). Use it for eyes-free timing apps — a stretch routine's `onComplete` beeps so you can hold a pose looking away from the screen.
+- **`@Beep(kind?)`** plays a short synthesized tone — no external audio files, no agent round-trip. Kinds: `@Beep()` (880 Hz), `@Beep("double")`, `@Beep("low")` (440 Hz).
+- **`@Speak(text, rate?)`** speaks a short cue aloud via the browser's Web Speech Synthesis API (`rate` clamped to `0.5`–`2.0`, default `1.0`) — ideal for eyes-free routines (`@Speak("Switch to right leg")`). Degrades silently when unsupported.
+- **`@Copy(text)`** copies text directly to the system clipboard (or use `CopyButton(label, text, variant?)` for built-in `"Copied!"` confirmation).
+- **`@Notify(message, kind?)`** displays a self-dismissing toast notification (`kind`: `"info"` | `"success"` | `"warning"` | `"error"`) without wiring manual `$toastVisible` state.
 
-Autoplay policy: the user's first interaction with the page (e.g. pressing the start button) unlocks audio; a `Countdown` the user themselves started with that click then beeps on completion, playing through that unlock. A timer that starts without any prior interaction (e.g. a persisted `$running = true` re-armed by a reload) stays silent — audio is feedback, never control flow.
+Autoplay policy: the user's first interaction with the page (e.g. pressing the start button) unlocks audio; a `Countdown` or `IntervalTimer` the user started with that click then beeps/speaks on completion.
+
+### Count-up & multi-phase timers: `Stopwatch`, `IntervalTimer`
+
+- **`Stopwatch(label?, running?, onLap?, onStop?)`** renders a count-up timer with Start/Pause, Lap splits, and Reset. `onLap` and `onStop` receive elapsed seconds as `$value`.
+- **`IntervalTimer(phases, running?, onPhaseComplete?, onComplete?)`** runs an ordered sequence of `{ label, seconds }` phases with auto-advance, phase progress bar, "Up next" preview, and Skip/Reset controls — ideal for stretch routines, HIIT, or Pomodoro cycles without wiring multiple `Countdown` state machines. `onPhaseComplete` receives the finished phase label as `$value`.
+
+```
+root = Card("Hamstring Routine", IntervalTimer([
+  { label: "Left Hold", seconds: 30 },
+  { label: "Rest", seconds: 10 },
+  { label: "Right Hold", seconds: 30 },
+], false, @Beep(), Action([@Beep("double"), @Speak("Routine complete"), @Notify("Session logged!", "success")])))
+```
 
 ## Voice input: `MicButton`
 
@@ -193,7 +209,7 @@ root = Card("Hamstring Routine", Stack([
 ]))
 ```
 
-**Toast**(message, visible, kind?, onDismiss?) renders a brief notification fixed at the bottom-right of the viewport when `visible` is true. Kinds: `"info"` (default, blue), `"success"` (green), `"warning"` (amber), `"error"` (red). The × button dispatches `onDismiss` — use @Set($visible, false). Toast does not auto-dismiss; pair with a timer if needed.
+**Toast**(message, visible, kind?, onDismiss?, durationMs?) renders a brief notification fixed at the bottom-right of the viewport when `visible` is true. Kinds: `"info"` (default, blue), `"success"` (green), `"warning"` (amber), `"error"` (red). The × button dispatches `onDismiss` — use `@Set($visible, false)`. Pass optional 5th positional `durationMs` (e.g. `3000`) to auto-dismiss, or use `@Notify("Session saved!", "success")` from any action without wiring `$visible` state.
 
 ```
 $toastVisible = false
@@ -318,6 +334,21 @@ root = Card("Routine", Stack([
   Accordion("Workout", [workout]),
 ]))
 ```
+
+## Metrics, callouts & compact controls (`wiki-core@7`)
+
+- **`Stat(label, value, delta?, trend?, caption?)`** — Big KPI metric tile (`trend`: `"up"` | `"down"` | `"neutral"`). Pair with `Grid` and `@Count`/`@Sum`/`@Avg`.
+- **`Sparkline(values, label?, kind?)`** — Compact inline SVG trend (`kind`: `"line"` default or `"bar"`).
+- **`StreakCalendar(dates, weeks?, label?)`** — GitHub-style habit heatmap from ISO `YYYY-MM-DD` dates (`weeks`: 1–52, default 12) with streak and total summary.
+- **`Callout(title, message, kind?)`** — Persistent inline alert banner (`kind`: `"info"` | `"success"` | `"warning"` | `"error"`).
+- **`KeyValue(items)`** — Aligned `Label — Value` summary list: `KeyValue([["Prep", "10 min"], ["Servings", 4]])`.
+- **`EmptyState(title, description?, icon?, action?)`** — Centered zero-state block with optional curated `Icon` name and optional `Button`.
+- **`SegmentedControl(options, selected, onSelect, label?, disabled?)`** — Compact horizontal pill selector (`7d | 30d | All`).
+- **`Rating(value, max?, onChange?, label?, kind?, disabled?)`** — 1–10 clickable `"star"` / `"heart"` / `"scale"` picker.
+- **`Stepper(value, onChange, min?, max?, step?, label?, disabled?)`** — Tactile `−  N  +` counter for reps, servings, or counts.
+- **`ChipSelect(options, selected, onChange, label?, disabled?)`** — Multi-select toggleable chip group bound to a `$string[]`.
+- **`WikiLink(page, label?, variant?)`** — Safe in-app link to another wiki page (`/<page>/view`, `variant`: `"link"` | `"button"` | `"secondary"`) without opening a new tab.
+- **`CopyButton(label, text, variant?)`** — One-tap clipboard copy button with `"Copied!"` feedback.
 
 ## Display: `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`
 
@@ -483,7 +514,7 @@ The single write door. Program source goes in `source`; OCC via `expected_versio
 - Iterating: **send the full updated program** via `SetPageApp` with the hash you read (`GetPageApp`/`WatchPageApp`). (The browser host merges streamed patches itself; your reliable agent loop is read→modify→write with OCC.)
 - Conflict (`Aborted`): the page app changed since you read it. Re-run `GetPageApp`, re-apply your change, retry.
 - Server validation is **conservative** (structural: non-empty, has `root =`, size cap 64 KiB, must not contain a ``` fence terminator — the wiki wraps the source itself). It cannot fully parse the language — that happens in the browser. Gross violations reject with `InvalidArgument`; partial-but-renderable programs accept.
-- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@6"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
+- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@7"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
 
 ### Reading the current app: `api_v1_PageAppService_GetPageApp`
 
@@ -632,7 +663,7 @@ mic = MicButton("Record", "Log: {{transcript}}", "hold", false, @Beep())
 root = Card("Voice log", mic)
 ```
 
-**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@6` doesn't have (no `Sparkline`, …), don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@6` now includes `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton`.)
+**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@7` doesn't have, don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@7` includes `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, `MicButton`, and actions `@Beep`, `@Speak`, `@Copy`, `@Notify`.)
 
 ## See Also
 

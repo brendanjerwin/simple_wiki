@@ -30,7 +30,7 @@ const (
 	// help page teaches and every page app is stamped against.
 	// internal/grpc/api/v1/page_app_test.go pins it to WIKI_LIBRARY_VERSION
 	// in static/js/openui-lang/library.ts so the two cannot drift.
-	PageAppLibrary = "wiki-core@6"
+	PageAppLibrary = "wiki-core@7"
 )
 
 const (
