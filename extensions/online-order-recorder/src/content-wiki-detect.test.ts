@@ -30,7 +30,6 @@ describe('content-wiki-detect', () => {
 
       (globalThis as Record<string, unknown>)['document'] = dom.window.document;
 
-      // @ts-expect-error TS2306: side-effect-only module has no exports
       await import('./content-wiki-detect.js');
     });
 
@@ -59,7 +58,6 @@ describe('content-wiki-detect', () => {
 
       (globalThis as Record<string, unknown>)['document'] = dom.window.document;
 
-      // @ts-expect-error TS2306: side-effect-only module has no exports
       await import('./content-wiki-detect.js');
       // Allow the promise to settle
       await new Promise<void>(resolve => { setTimeout(resolve, 0); });
@@ -79,7 +77,6 @@ describe('content-wiki-detect', () => {
 
       (globalThis as Record<string, unknown>)['document'] = dom.window.document;
 
-      // @ts-expect-error TS2306: side-effect-only module has no exports
       await import('./content-wiki-detect.js');
     });
 
@@ -102,7 +99,6 @@ describe('content-wiki-detect', () => {
 
       (globalThis as Record<string, unknown>)['document'] = dom.window.document;
 
-      // @ts-expect-error TS2306: side-effect-only module has no exports
       await import('./content-wiki-detect.js');
     });
 

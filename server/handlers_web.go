@@ -450,24 +450,26 @@ func serveCLIBinary(c *gin.Context) {
 	http.ServeContent(c.Writer, c.Request, binary, cliBinaryStartTime, content)
 }
 
-// serveExtensionFile serves browser extension files (XPI packages and update
-// manifests). Built by extensions/online-order-recorder/generate.go and
-// embedded in static.StaticContent at build time.
+// serveExtensionFile serves browser extension files (Chrome MV3 zip, unsigned
+// Firefox XPI packages, and Firefox update manifests). Built by
+// extensions/online-order-recorder/generate.go and embedded in
+// static.StaticContent at build time.
 func serveExtensionFile(c *gin.Context) {
+	serveExtensionFileFromFS(c, static.StaticContent)
+}
+
+func serveExtensionFileFromFS(c *gin.Context, fsys fs.ReadFileFS) {
 	file := path.Base(c.Param("file"))
 
 	switch file {
+	case "simple-wiki-companion-chrome.zip":
+		serveExtensionAttachment(c, fsys, file, "application/zip")
+
 	case "simple-wiki-companion.xpi":
-		data, err := static.StaticContent.ReadFile("extensions/" + file)
-		if err != nil {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		c.Header(contentDispositionHeader, fmt.Sprintf(`attachment; filename="%s"`, file))
-		c.Data(http.StatusOK, "application/x-xpinstall", data)
+		serveExtensionAttachment(c, fsys, file, "application/x-xpinstall")
 
 	case "updates.json":
-		versionBytes, err := static.StaticContent.ReadFile("extensions/version.txt")
+		versionBytes, err := fsys.ReadFile("extensions/version.txt")
 		if err != nil {
 			c.Status(http.StatusNotFound)
 			return
@@ -493,6 +495,16 @@ func serveExtensionFile(c *gin.Context) {
 	default:
 		c.Status(http.StatusNotFound)
 	}
+}
+
+func serveExtensionAttachment(c *gin.Context, fsys fs.ReadFileFS, file, contentType string) {
+	data, err := fsys.ReadFile("extensions/" + file)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Header(contentDispositionHeader, fmt.Sprintf(`attachment; filename="%s"`, file))
+	c.Data(http.StatusOK, contentType, data)
 }
 
 func (s *Site) loadTemplate() multitemplate.Render {

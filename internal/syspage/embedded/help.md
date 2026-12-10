@@ -50,6 +50,7 @@ See [[help-hashtags]] and [[help-search]] for the full grammar.
 ## Advanced Features
 
 - [[help-alerts]] — Styled callout boxes (note, tip, warning, caution)
+- [[help-browser-extension]] — Simple Wiki Companion extension for Chrome (MV3) and Firefox (unsigned)
 - [[help-caldav]] — Bidirectional checklist sync with native task apps (Apple Reminders, DAVx5)
 - [[help-chat]] — AI assistant chat panel with live tool-use and plan progress
 - [[help_agent_inventory]] — The available-agents inventory and per-page "who am I talking to" binding

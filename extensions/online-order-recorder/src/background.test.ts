@@ -11,33 +11,41 @@ vi.mock('./wiki-client.js', () => ({
   createPage: mockCreatePage,
 }));
 
-// Mock browser storage
-let storageData: Record<string, unknown> = {};
+// Mock Chrome MV3 storage (local + session)
+let localStorageData: Record<string, unknown> = {};
+let sessionStorageData: Record<string, unknown> = {};
 
-const mockBrowser = {
+function makeStorageMock(getBacking: () => Record<string, unknown>) {
+  return {
+    get: vi.fn(async (keys?: string | string[]) => {
+      const backing = getBacking();
+      if (!keys) return { ...backing };
+      const keyList = Array.isArray(keys) ? keys : [keys];
+      const result: Record<string, unknown> = {};
+      for (const key of keyList) {
+        if (key in backing) {
+          result[key] = backing[key];
+        }
+      }
+      return result;
+    }),
+    set: vi.fn(async (items: Record<string, unknown>) => {
+      Object.assign(getBacking(), items);
+    }),
+    remove: vi.fn(async (keys: string | string[]) => {
+      const backing = getBacking();
+      const keyList = Array.isArray(keys) ? keys : [keys];
+      for (const key of keyList) {
+        delete backing[key];
+      }
+    }),
+  };
+}
+
+const mockChrome = {
   storage: {
-    local: {
-      get: vi.fn(async (keys?: string | string[]) => {
-        if (!keys) return { ...storageData };
-        const keyList = Array.isArray(keys) ? keys : [keys];
-        const result: Record<string, unknown> = {};
-        for (const key of keyList) {
-          if (key in storageData) {
-            result[key] = storageData[key];
-          }
-        }
-        return result;
-      }),
-      set: vi.fn(async (items: Record<string, unknown>) => {
-        Object.assign(storageData, items);
-      }),
-      remove: vi.fn(async (keys: string | string[]) => {
-        const keyList = Array.isArray(keys) ? keys : [keys];
-        for (const key of keyList) {
-          delete storageData[key];
-        }
-      }),
-    },
+    local: makeStorageMock(() => localStorageData),
+    session: makeStorageMock(() => sessionStorageData),
     onChanged: {
       addListener: vi.fn(),
       removeListener: vi.fn(),
@@ -49,40 +57,37 @@ const mockBrowser = {
     },
     sendMessage: vi.fn(),
   },
-  browserAction: {
-    setBadgeText: vi.fn(),
-    setBadgeBackgroundColor: vi.fn(),
+  action: {
+    setBadgeText: vi.fn().mockResolvedValue(undefined),
+    setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
   },
 };
 
-// Assign mock to global before importing
-(globalThis as Record<string, unknown>)['browser'] = mockBrowser;
+// Assign Chrome MV3 mock to global before importing (verifies Chrome MV3 global works without `browser`)
+delete (globalThis as Record<string, unknown>)['browser'];
+(globalThis as Record<string, unknown>)['chrome'] = mockChrome;
 
-// Import triggers the module which calls browser.runtime.onMessage.addListener
+// Import triggers the module which calls chrome.runtime.onMessage.addListener
 await import('./background.js');
 
 // Grab the listener that was registered
-const messageListener = mockBrowser.runtime.onMessage.addListener.mock.calls[0]![0] as (
+const messageListener = mockChrome.runtime.onMessage.addListener.mock.calls[0]![0] as (
   message: unknown,
   sender: unknown,
   sendResponse: (response: unknown) => void
 ) => true | undefined;
 
 function resetStorageMocks(): void {
-  mockBrowser.storage.local.get.mockImplementation(async (keys?: string | string[]) => {
-    if (!keys) return { ...storageData };
-    const keyList = Array.isArray(keys) ? keys : [keys];
-    const result: Record<string, unknown> = {};
-    for (const key of keyList) {
-      if (key in storageData) {
-        result[key] = storageData[key];
-      }
-    }
-    return result;
-  });
-  mockBrowser.storage.local.set.mockImplementation(async (items: Record<string, unknown>) => {
-    Object.assign(storageData, items);
-  });
+  const freshLocal = makeStorageMock(() => localStorageData);
+  const freshSession = makeStorageMock(() => sessionStorageData);
+  mockChrome.storage.local.get.mockImplementation(freshLocal.get);
+  mockChrome.storage.local.set.mockImplementation(freshLocal.set);
+  mockChrome.storage.local.remove.mockImplementation(freshLocal.remove);
+  mockChrome.storage.session.get.mockImplementation(freshSession.get);
+  mockChrome.storage.session.set.mockImplementation(freshSession.set);
+  mockChrome.storage.session.remove.mockImplementation(freshSession.remove);
+  mockChrome.action.setBadgeText.mockResolvedValue(undefined);
+  mockChrome.action.setBadgeBackgroundColor.mockResolvedValue(undefined);
 }
 
 const sampleOrders = [
@@ -106,156 +111,217 @@ const sampleOrders = [
 
 describe('handleWikiUrlDetected (via message listener)', () => {
   beforeEach(() => {
-    storageData = {};
+    localStorageData = {};
+    sessionStorageData = {};
     vi.clearAllMocks();
     resetStorageMocks();
   });
 
   describe('when storage throws during URL persistence', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
     beforeEach(async () => {
-      mockBrowser.storage.local.get.mockRejectedValue(new Error('Storage unavailable'));
+      mockChrome.storage.local.get.mockRejectedValue(new Error('Storage unavailable'));
+      sendResponse = vi.fn<(response: unknown) => void>();
       messageListener(
         { type: 'WIKI_URL_DETECTED', wikiUrl: 'https://wiki.local:8050' },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
       await vi.waitFor(() => {
-        expect(mockBrowser.browserAction.setBadgeText).toHaveBeenCalled();
+        expect(sendResponse).toHaveBeenCalled();
       });
     });
 
     it('should set badge text to ! to signal the error', () => {
-      expect(mockBrowser.browserAction.setBadgeText).toHaveBeenCalledWith({ text: '!' });
+      expect(mockChrome.action.setBadgeText).toHaveBeenCalledWith({ text: '!' });
     });
 
     it('should set badge background color to red', () => {
-      expect(mockBrowser.browserAction.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#c62828' });
+      expect(mockChrome.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#c62828' });
+    });
+
+    it('should respond with ok false', () => {
+      expect(sendResponse).toHaveBeenCalledWith({ ok: false });
     });
   });
 
   describe('when no URL is stored', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
     beforeEach(async () => {
+      sendResponse = vi.fn<(response: unknown) => void>();
       messageListener(
         { type: 'WIKI_URL_DETECTED', wikiUrl: 'https://wiki.local:8050' },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
       await vi.waitFor(() => {
-        expect(mockBrowser.storage.local.set).toHaveBeenCalled();
+        expect(sendResponse).toHaveBeenCalled();
       });
     });
 
     it('should save the detected URL', () => {
-      expect(storageData['wikiUrl']).to.equal('https://wiki.local:8050');
+      expect(localStorageData['wikiUrl']).to.equal('https://wiki.local:8050');
+    });
+
+    it('should respond with ok true', () => {
+      expect(sendResponse).toHaveBeenCalledWith({ ok: true });
     });
   });
 
   describe('when the same URL is already stored', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
     beforeEach(async () => {
-      storageData = { wikiUrl: 'https://wiki.local:8050' };
+      localStorageData = { wikiUrl: 'https://wiki.local:8050' };
+      sendResponse = vi.fn<(response: unknown) => void>();
       messageListener(
         { type: 'WIKI_URL_DETECTED', wikiUrl: 'https://wiki.local:8050' },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
     });
 
     it('should not call set again', () => {
-      expect(mockBrowser.storage.local.set).not.toHaveBeenCalled();
+      expect(mockChrome.storage.local.set).not.toHaveBeenCalled();
     });
   });
 
   describe('when a different URL is stored but not manually set', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
     beforeEach(async () => {
-      storageData = { wikiUrl: 'https://old-wiki:8050' };
+      localStorageData = { wikiUrl: 'https://old-wiki:8050' };
+      sendResponse = vi.fn<(response: unknown) => void>();
       messageListener(
         { type: 'WIKI_URL_DETECTED', wikiUrl: 'https://new-wiki:8050' },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
       await vi.waitFor(() => {
-        expect(mockBrowser.storage.local.set).toHaveBeenCalled();
+        expect(sendResponse).toHaveBeenCalled();
       });
     });
 
     it('should update to the new URL', () => {
-      expect(storageData['wikiUrl']).to.equal('https://new-wiki:8050');
+      expect(localStorageData['wikiUrl']).to.equal('https://new-wiki:8050');
     });
   });
 
   describe('when wikiUrlManuallySet is true', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
     beforeEach(async () => {
-      storageData = { wikiUrl: 'https://manual-wiki:8050', wikiUrlManuallySet: true };
+      localStorageData = { wikiUrl: 'https://manual-wiki:8050', wikiUrlManuallySet: true };
+      sendResponse = vi.fn<(response: unknown) => void>();
       messageListener(
         { type: 'WIKI_URL_DETECTED', wikiUrl: 'https://auto-wiki:8050' },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
     });
 
     it('should not update the URL', () => {
-      expect(storageData['wikiUrl']).to.equal('https://manual-wiki:8050');
+      expect(localStorageData['wikiUrl']).to.equal('https://manual-wiki:8050');
     });
 
     it('should not call set', () => {
-      expect(mockBrowser.storage.local.set).not.toHaveBeenCalled();
+      expect(mockChrome.storage.local.set).not.toHaveBeenCalled();
     });
   });
 });
 
 describe('ORDERS_DETECTED handler', () => {
   beforeEach(() => {
-    storageData = {};
+    localStorageData = {};
+    sessionStorageData = {};
     vi.clearAllMocks();
     resetStorageMocks();
   });
 
   describe('when orders are detected', () => {
-    beforeEach(() => {
-      messageListener(
+    let returnVal: true | undefined;
+    let sendResponse: Mock<(response: unknown) => void>;
+
+    beforeEach(async () => {
+      sendResponse = vi.fn<(response: unknown) => void>();
+      returnVal = messageListener(
         { type: 'ORDERS_DETECTED', orders: sampleOrders },
         {},
-        vi.fn<(response: unknown) => void>()
+        sendResponse
       );
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
+    });
+
+    it('should return true to keep MV3 service worker channel open', () => {
+      expect(returnVal).toBe(true);
+    });
+
+    it('should persist pending orders in session storage', () => {
+      expect(sessionStorageData['pendingOrders']).toStrictEqual(sampleOrders);
     });
 
     it('should set badge text to order count', () => {
-      expect(mockBrowser.browserAction.setBadgeText).toHaveBeenCalledWith({ text: '2' });
+      expect(mockChrome.action.setBadgeText).toHaveBeenCalledWith({ text: '2' });
     });
 
     it('should set badge background to green', () => {
-      expect(mockBrowser.browserAction.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#43a047' });
+      expect(mockChrome.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#43a047' });
+    });
+  });
+
+  describe('when session storage fails to persist orders', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
+    beforeEach(async () => {
+      mockChrome.storage.session.set.mockRejectedValue(new Error('Quota exceeded'));
+      sendResponse = vi.fn<(response: unknown) => void>();
+      messageListener(
+        { type: 'ORDERS_DETECTED', orders: sampleOrders },
+        {},
+        sendResponse
+      );
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
+    });
+
+    it('should respond with failure and error message', () => {
+      expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: 'Quota exceeded' });
     });
   });
 });
 
 describe('GET_PENDING handler', () => {
   beforeEach(() => {
-    storageData = {};
+    localStorageData = {};
+    sessionStorageData = {};
     vi.clearAllMocks();
     resetStorageMocks();
   });
 
-  describe('when orders were previously detected', () => {
+  describe('when orders are stored in session storage (survives SW restart)', () => {
     let sendResponse: Mock<(response: unknown) => void>;
 
-    beforeEach(() => {
-      // First detect orders
-      messageListener(
-        { type: 'ORDERS_DETECTED', orders: sampleOrders },
-        {},
-        vi.fn<(response: unknown) => void>()
-      );
-      vi.clearAllMocks();
-
-      // Then request pending
+    beforeEach(async () => {
+      sessionStorageData = { pendingOrders: sampleOrders };
       sendResponse = vi.fn<(response: unknown) => void>();
       messageListener({ type: 'GET_PENDING' }, {}, sendResponse);
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
     });
 
-    it('should respond with pending orders', () => {
+    it('should respond with pending orders from session storage', () => {
       expect(sendResponse).toHaveBeenCalledWith({ orders: sampleOrders });
     });
   });
@@ -263,13 +329,29 @@ describe('GET_PENDING handler', () => {
   describe('when no orders were detected', () => {
     let sendResponse: Mock<(response: unknown) => void>;
 
-    beforeEach(() => {
-      // Dismiss any existing orders first
-      messageListener({ type: 'DISMISS' }, {}, vi.fn<(response: unknown) => void>());
-      vi.clearAllMocks();
-
+    beforeEach(async () => {
       sendResponse = vi.fn<(response: unknown) => void>();
       messageListener({ type: 'GET_PENDING' }, {}, sendResponse);
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
+    });
+
+    it('should respond with empty array', () => {
+      expect(sendResponse).toHaveBeenCalledWith({ orders: [] });
+    });
+  });
+
+  describe('when session storage read fails', () => {
+    let sendResponse: Mock<(response: unknown) => void>;
+
+    beforeEach(async () => {
+      mockChrome.storage.session.get.mockRejectedValue(new Error('Storage error'));
+      sendResponse = vi.fn<(response: unknown) => void>();
+      messageListener({ type: 'GET_PENDING' }, {}, sendResponse);
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
     });
 
     it('should respond with empty array', () => {
@@ -280,40 +362,38 @@ describe('GET_PENDING handler', () => {
 
 describe('DISMISS handler', () => {
   beforeEach(() => {
-    storageData = {};
+    localStorageData = {};
+    sessionStorageData = {};
     vi.clearAllMocks();
     resetStorageMocks();
   });
 
   describe('when dismissing pending orders', () => {
-    beforeEach(() => {
-      // First detect orders
-      messageListener(
-        { type: 'ORDERS_DETECTED', orders: sampleOrders },
-        {},
-        vi.fn<(response: unknown) => void>()
-      );
-      vi.clearAllMocks();
+    let sendResponse: Mock<(response: unknown) => void>;
 
-      // Then dismiss
-      messageListener({ type: 'DISMISS' }, {}, vi.fn<(response: unknown) => void>());
+    beforeEach(async () => {
+      sessionStorageData = { pendingOrders: sampleOrders };
+      sendResponse = vi.fn<(response: unknown) => void>();
+      messageListener({ type: 'DISMISS' }, {}, sendResponse);
+      await vi.waitFor(() => {
+        expect(sendResponse).toHaveBeenCalled();
+      });
     });
 
     it('should clear badge text', () => {
-      expect(mockBrowser.browserAction.setBadgeText).toHaveBeenCalledWith({ text: '' });
+      expect(mockChrome.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
     });
 
-    it('should clear pending orders', () => {
-      const sendResponse = vi.fn<(response: unknown) => void>();
-      messageListener({ type: 'GET_PENDING' }, {}, sendResponse);
-      expect(sendResponse).toHaveBeenCalledWith({ orders: [] });
+    it('should remove pendingOrders from session storage', () => {
+      expect(sessionStorageData['pendingOrders']).toBeUndefined();
     });
   });
 });
 
 describe('SAVE_ORDERS handler', () => {
   beforeEach(() => {
-    storageData = { wikiUrl: 'https://wiki.test' };
+    localStorageData = { wikiUrl: 'https://wiki.test' };
+    sessionStorageData = {};
     vi.clearAllMocks();
     resetStorageMocks();
   });
@@ -532,7 +612,7 @@ describe('SAVE_ORDERS handler', () => {
     let sendResponse: Mock<(response: unknown) => void>;
 
     beforeEach(async () => {
-      storageData = {};
+      localStorageData = {};
       mockReadPage.mockRejectedValue(new Error('not found'));
       mockCreatePage.mockResolvedValue({});
 

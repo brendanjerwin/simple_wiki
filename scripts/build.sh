@@ -148,73 +148,9 @@ if [[ "$SKIP_GENERATE" != "true" ]]; then
     fi
 
     echo "Generating extensions, frontend, and wiki-cli"
-    # Extensions must be built before static/ so the XPI is present when go:embed runs
+    # Extensions must be built before static/ so the Chrome zip and unsigned
+    # Firefox XPI are present when go:embed runs.
     go generate ./extensions/...
-
-    # Use a pre-signed XPI if provided (e.g. from a prior CI job).
-    # This avoids hitting AMO multiple times in a matrix build.
-    if [[ -n "${SIGNED_XPI_PATH:-}" && -s "$SIGNED_XPI_PATH" ]]; then
-        echo "Using pre-signed XPI from $SIGNED_XPI_PATH"
-        cp "$SIGNED_XPI_PATH" static/extensions/simple-wiki-companion.xpi
-
-    # Sign extension if AMO credentials are available (CI only).
-    # To avoid AMO rate limits, skip signing when a cached signed XPI
-    # matches the current extension source (set SIGNED_XPI_CACHE_DIR
-    # from the workflow to enable caching).
-    elif [[ -n "${AMO_API_KEY:-}" && -n "${AMO_API_SECRET:-}" ]]; then
-        EXTENSION_DIR="extensions/online-order-recorder"
-        EXT_HASH=$(find "$EXTENSION_DIR/dist" -type f | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
-        CACHED_XPI="${SIGNED_XPI_CACHE_DIR:-}/simple-wiki-companion.xpi"
-        CACHED_HASH="${SIGNED_XPI_CACHE_DIR:-}/simple-wiki-companion.sha256"
-
-        if [[ -n "${SIGNED_XPI_CACHE_DIR:-}" && -f "$CACHED_XPI" && -f "$CACHED_HASH" ]] && \
-           [[ "$(cat "$CACHED_HASH")" == "$EXT_HASH" ]]; then
-            echo "Extension unchanged (hash $EXT_HASH), using cached signed XPI"
-            cp "$CACHED_XPI" static/extensions/simple-wiki-companion.xpi
-        else
-            echo "Signing extension with AMO..."
-
-            # AMO rejects http:// update_url, so strip it before signing.
-            # The unsigned XPI (used locally) keeps it for auto-update checks.
-            SIGN_DIR="$EXTENSION_DIR/sign-staging"
-            cp -r "$EXTENSION_DIR/dist" "$SIGN_DIR"
-            node -e "
-                const fs = require('fs');
-                const p = '$SIGN_DIR/manifest.json';
-                const m = JSON.parse(fs.readFileSync(p, 'utf8'));
-                delete m.browser_specific_settings.gecko.update_url;
-                fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
-            "
-
-            if ! web-ext sign \
-                --source-dir "$SIGN_DIR" \
-                --artifacts-dir "$EXTENSION_DIR/signed" \
-                --api-key "$AMO_API_KEY" \
-                --api-secret "$AMO_API_SECRET" \
-                --channel unlisted; then
-                echo "⚠️  AMO signing failed, deploying unsigned"
-            fi
-            rm -rf "$SIGN_DIR"
-            # Replace unsigned XPI with signed one if signing succeeded
-            SIGNED_FILES=("$EXTENSION_DIR"/signed/*.xpi)
-            if [[ -f "${SIGNED_FILES[0]}" ]]; then
-                cp "$EXTENSION_DIR"/signed/*.xpi static/extensions/simple-wiki-companion.xpi
-                echo "Extension signed successfully"
-
-                # Update cache for next build
-                if [[ -n "${SIGNED_XPI_CACHE_DIR:-}" ]]; then
-                    mkdir -p "$SIGNED_XPI_CACHE_DIR"
-                    cp static/extensions/simple-wiki-companion.xpi "$CACHED_XPI"
-                    echo "$EXT_HASH" > "$CACHED_HASH"
-                    echo "Cached signed XPI (hash $EXT_HASH)"
-                fi
-            else
-                echo "Deploying with unsigned extension"
-            fi
-        fi
-    else
-        echo "AMO credentials not set, skipping extension signing"
-    fi
 
     go generate ./static/...
     go generate ./cmd/wiki-cli/...

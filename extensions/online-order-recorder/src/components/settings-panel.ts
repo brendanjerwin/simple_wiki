@@ -1,5 +1,6 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { getExtensionApi } from '../browser-api.js';
 
 @customElement('settings-panel')
 export class SettingsPanel extends LitElement {
@@ -102,15 +103,15 @@ export class SettingsPanel extends LitElement {
     this._loadSettings().catch(err => {
       this.loadError = err instanceof Error ? err : new Error(String(err));
     });
-    browser.storage.onChanged.addListener(this._storageListener);
+    getExtensionApi().storage.onChanged.addListener(this._storageListener);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    browser.storage.onChanged.removeListener(this._storageListener);
+    getExtensionApi().storage.onChanged.removeListener(this._storageListener);
   }
 
-  private _handleStorageChanged(changes: Record<string, browser.storage.StorageChange>, areaName: string): void {
+  private _handleStorageChanged(changes: Record<string, ExtensionStorageChange>, areaName: string): void {
     if (areaName !== 'local') return;
 
     if (changes['wikiUrl']?.newValue !== undefined) {
@@ -127,7 +128,7 @@ export class SettingsPanel extends LitElement {
   }
 
   private async _loadSettings(): Promise<void> {
-    const stored = await browser.storage.local.get(['wikiUrl', 'wikiUrlManuallySet']);
+    const stored = await getExtensionApi().storage.local.get(['wikiUrl', 'wikiUrlManuallySet']);
     if (stored['wikiUrl']) {
       this.wikiUrl = stored['wikiUrl'] as string;
     }
@@ -135,14 +136,14 @@ export class SettingsPanel extends LitElement {
   }
 
   private async _handleSave(): Promise<void> {
-    await browser.storage.local.set({ wikiUrl: this.wikiUrl, wikiUrlManuallySet: true });
+    await getExtensionApi().storage.local.set({ wikiUrl: this.wikiUrl, wikiUrlManuallySet: true });
     this.isManuallySet = true;
     this.showSaved = true;
     setTimeout(() => { this.showSaved = false; }, 2000);
   }
 
   private async _handleResetToAutoDetect(): Promise<void> {
-    await browser.storage.local.remove('wikiUrlManuallySet');
+    await getExtensionApi().storage.local.remove('wikiUrlManuallySet');
     this.isManuallySet = false;
   }
 
