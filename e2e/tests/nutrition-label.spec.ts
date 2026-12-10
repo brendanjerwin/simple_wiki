@@ -111,6 +111,36 @@ test.describe('NutritionLabel rendering', () => {
       expect(source).toContain('| Sodium | 15 mg |');
       expect(source).toContain('*Panel read 2026-11-29*');
     });
+
+    test.describe('compact layout', () => {
+      let panelBox: { x: number; y: number; width: number; height: number } | null;
+      let tableBox: { x: number; y: number; width: number; height: number } | null;
+      let rowBox: { x: number; y: number; width: number; height: number } | null;
+
+      test.beforeEach(async ({ page }) => {
+        const panel = page.locator('#rendered .nutrition-label');
+        await expect(panel).toBeVisible({ timeout: SAVE_TIMEOUT_MS });
+        panelBox = await panel.boundingBox();
+        tableBox = await page.locator('#rendered .nutrition-label-table').boundingBox();
+        rowBox = await page.locator('#rendered .nutrition-label-row').first().boundingBox();
+      });
+
+      test('should render the panel at a compact width', () => {
+        expect(panelBox).not.toBeNull();
+        expect(panelBox!.width).toBeLessThanOrEqual(260);
+      });
+
+      test('should render nutrient rows without markdown table padding bloat', () => {
+        expect(rowBox).not.toBeNull();
+        expect(rowBox!.height).toBeLessThanOrEqual(24);
+      });
+
+      test('should stretch the nutrient table across the panel width', () => {
+        expect(panelBox).not.toBeNull();
+        expect(tableBox).not.toBeNull();
+        expect(tableBox!.width).toBeGreaterThanOrEqual(panelBox!.width - 24);
+      });
+    });
   });
 
   test.describe('nutrition-estimated fence', () => {
