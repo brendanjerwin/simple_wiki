@@ -1287,6 +1287,8 @@ func marshalBoundedToolPayload(v any, maxBytes int) string {
 	switch typed := v.(type) {
 	case string:
 		out = strings.TrimSpace(typed)
+	case json.RawMessage:
+		out = strings.TrimSpace(string(typed))
 	default:
 		b, err := json.Marshal(typed)
 		if err != nil {

@@ -438,5 +438,216 @@ var _ = Describe("AgentRunEndpoint", func() {
 				Expect(last.StringField("code")).To(Equal("AGENT_ERROR"))
 			})
 		})
+
+		When("the agent emits a background task, failed tool call, multiple assistant messages, and cancels", func() {
+			var (
+				events          []agui.RawEvent
+				receivedUserMsg *chatbuffer.Message
+			)
+
+			BeforeEach(func() {
+				mgr := chatbuffer.NewManager()
+				DeferCleanup(mgr.Close)
+
+				ctxReader := &stubContextReader{
+					ctx: &apiv1.ChatContext{
+						KeyContext: "Important context",
+					},
+				}
+				endpoint, err := internalagui.NewAgentRunEndpoint(mgr, mgr, ctxReader)
+				Expect(err).NotTo(HaveOccurred())
+
+				pageCh, unsubPage := mgr.SubscribeToPageChannel("rich-page")
+				DeferCleanup(unsubPage)
+
+				go func() {
+					msg := <-pageCh
+					receivedUserMsg = msg
+
+					mgr.NotifyTurnStatus("rich-page", true)
+					msgID1, addErr := mgr.AddAssistantMessage("rich-page", "Part 1", msg.ID, "local-acp", "Claude")
+					Expect(addErr).NotTo(HaveOccurred())
+
+					// Non-prefix edit replaces content cleanly.
+					Expect(mgr.EditMessage(msgID1, "Replaced content", true)).To(Succeed())
+
+					// Second assistant message closes the first.
+					msgID2, addErr2 := mgr.AddAssistantMessage("rich-page", "Part 2", msg.ID, "local-acp", "Claude")
+					Expect(addErr2).NotTo(HaveOccurred())
+
+					// Tool call with progressive arguments and failure error message.
+					mgr.NotifyToolCall("rich-page", chatbuffer.ToolCallEvent{
+						MessageID:  msgID2,
+						ToolCallID: "tc-fail",
+						Title:      "edit_page",
+						Status:     "in_progress",
+						Arguments:  `{"a":`,
+					})
+					mgr.NotifyToolCall("rich-page", chatbuffer.ToolCallEvent{
+						MessageID:    msgID2,
+						ToolCallID:   "tc-fail",
+						Title:        "edit_page",
+						Status:       "failed",
+						Arguments:    `{"a":1}`,
+						ErrorMessage: "disk full",
+					})
+					mgr.NotifyBackgroundTask("rich-page", chatbuffer.BackgroundTaskEvent{
+						MessageID:   msgID2,
+						ToolCallID:  "tc-bg",
+						Title:       "Long job",
+						Status:      "promoted",
+						Detail:      "working",
+						StartedAtMs: 12345,
+					})
+					mgr.NotifyTurnStatusWithOutcome("rich-page", false, agui.RunStatusCancelled)
+				}()
+
+				// Empty runId tests default UUID generation; DisplayName-only identity tests fallback.
+				body := `{"threadId":"rich-page","messages":[{"id":"u1","role":"user","content":"go"}]}`
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(body))
+				ident := tailscale.NewIdentity("", "DisplayOnlyUser", "node2")
+				req = req.WithContext(tailscale.ContextWithIdentity(req.Context(), ident))
+
+				endpoint.ServeHTTP(rec, req)
+				events = parseSSEEvents(rec.Body.String())
+			})
+
+			It("should generate a non-empty runId when omitted", func() {
+				Expect(events[0].StringField("runId")).NotTo(BeEmpty())
+			})
+
+			It("should fall back to DisplayName when LoginName is empty", func() {
+				Expect(receivedUserMsg).NotTo(BeNil())
+				Expect(receivedUserMsg.SenderName).To(Equal("DisplayOnlyUser"))
+			})
+
+			It("should emit ACTIVITY_SNAPSHOT for the background task", func() {
+				var found bool
+				for _, e := range events {
+					if e.Type == agui.EventTypeActivitySnapshot && e.StringField("activityType") == "BACKGROUND_TASK" {
+						found = true
+					}
+				}
+				Expect(found).To(BeTrue())
+			})
+
+			It("should emit TOOL_CALL_RESULT with isError=true for the failed tool", func() {
+				var found bool
+				for _, e := range events {
+					if e.Type == agui.EventTypeToolCallResult && e.BoolField("isError") {
+						found = true
+						Expect(e.StringField("content")).To(Equal("disk full"))
+					}
+				}
+				Expect(found).To(BeTrue())
+			})
+
+			It("should emit RUN_FINISHED with status cancelled", func() {
+				last := events[len(events)-1]
+				Expect(last.Type).To(Equal(agui.EventTypeRunFinished))
+				Expect(last.StringField("status")).To(Equal(agui.RunStatusCancelled))
+			})
+		})
+
+		When("resuming interrupts with varied response shapes", func() {
+			var results []string
+
+			BeforeEach(func() {
+				mgr := chatbuffer.NewManager()
+				DeferCleanup(mgr.Close)
+
+				endpoint, err := internalagui.NewAgentRunEndpoint(mgr, mgr, nil)
+				Expect(err).NotTo(HaveOccurred())
+
+				cases := []struct {
+					id   string
+					resp any
+				}{
+					{"p-true", true},
+					{"p-false", false},
+					{"p-denied", "denied"},
+					{"p-custom", "allow_always"},
+					{"p-num", 123},
+				}
+
+				results = make([]string, len(cases))
+				doneCh := make(chan struct{})
+				for i, tc := range cases {
+					idx := i
+					permID := tc.id
+					go func() {
+						results[idx] = mgr.RequestPermission(context.Background(), "resume-page", permID, "Title", "Desc", nil)
+					}()
+				}
+				Eventually(func() int {
+					return len(mgr.GetPendingPermissionsForPage("resume-page"))
+				}, time.Second).Should(Equal(len(cases)))
+
+				resumeEntries := make([]agui.ResumeEntry, len(cases))
+				for i, tc := range cases {
+					resumeEntries[i] = agui.ResumeEntry{InterruptID: tc.id, Response: tc.resp}
+				}
+
+				go func() {
+					time.Sleep(20 * time.Millisecond)
+					mgr.NotifyTurnStatusWithOutcome("resume-page", false, agui.RunStatusSuccess)
+					close(doneCh)
+				}()
+
+				payload, mErr := json.Marshal(agui.RunAgentInput{
+					ThreadID: "resume-page",
+					RunID:    "r-varied",
+					Resume:   resumeEntries,
+				})
+				Expect(mErr).NotTo(HaveOccurred())
+
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/agui/run", bytes.NewReader(payload))
+				endpoint.ServeHTTP(rec, req)
+				<-doneCh
+			})
+
+			It("should map each resume response to the expected option ID", func() {
+				Eventually(func() []string { return results }, time.Second).Should(Equal([]string{
+					"approve",
+					"",
+					"",
+					"allow_always",
+					"",
+				}))
+			})
+		})
+
+		When("a pool daemon is subscribed without an active page channel", func() {
+			var instanceReqCh <-chan string
+
+			BeforeEach(func() {
+				mgr := chatbuffer.NewManager()
+				DeferCleanup(mgr.Close)
+
+				endpoint, err := internalagui.NewAgentRunEndpoint(mgr, mgr, nil)
+				Expect(err).NotTo(HaveOccurred())
+
+				var unsubInst func()
+				instanceReqCh, unsubInst = mgr.SubscribeToInstanceRequests()
+				DeferCleanup(unsubInst)
+
+				go func() {
+					page := <-instanceReqCh
+					mgr.NotifyTurnStatusWithOutcome(page, false, agui.RunStatusSuccess)
+				}()
+
+				body := `{"threadId":"lazy-page","runId":"r-lazy","messages":[{"id":"u1","role":"user","content":"wake up"}]}`
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(body))
+				endpoint.ServeHTTP(rec, req)
+			})
+
+			It("should request an instance from the pool daemon", func() {
+				// Instance request channel already delivered "lazy-page" to complete the run.
+				Expect(instanceReqCh).NotTo(BeNil())
+			})
+		})
 	})
 })

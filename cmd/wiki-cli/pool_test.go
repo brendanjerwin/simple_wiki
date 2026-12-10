@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -5929,5 +5930,142 @@ var _ = Describe("newPoolInstanceID", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second).NotTo(Equal(first))
 		Expect(second).To(MatchRegexp("^[0-9a-f]{32}$"))
+	})
+})
+
+var _ = Describe("tool payload serialization helpers", func() {
+	Describe("marshalBoundedToolPayload", func() {
+		When("given nil or zero maxBytes", func() {
+			var resNil, resZero string
+
+			BeforeEach(func() {
+				resNil = marshalBoundedToolPayload(nil, 100)
+				resZero = marshalBoundedToolPayload("hello", 0)
+			})
+
+			It("should return empty strings", func() {
+				Expect(resNil).To(BeEmpty())
+				Expect(resZero).To(BeEmpty())
+			})
+		})
+
+		When("given a string value", func() {
+			var res string
+
+			BeforeEach(func() {
+				res = marshalBoundedToolPayload("  trimmed value  ", 100)
+			})
+
+			It("should trim whitespace", func() {
+				Expect(res).To(Equal("trimmed value"))
+			})
+		})
+
+		When("given an empty map or slice", func() {
+			var resMap, resSlice string
+
+			BeforeEach(func() {
+				resMap = marshalBoundedToolPayload(map[string]any{}, 100)
+				resSlice = marshalBoundedToolPayload([]string{}, 100)
+			})
+
+			It("should omit empty JSON containers", func() {
+				Expect(resMap).To(BeEmpty())
+				Expect(resSlice).To(BeEmpty())
+			})
+		})
+
+		When("given a non-empty map exceeding maxBytes", func() {
+			var res string
+
+			BeforeEach(func() {
+				res = marshalBoundedToolPayload(map[string]any{"key": "abcdefghij"}, 10)
+			})
+
+			It("should truncate the marshaled JSON", func() {
+				Expect(res).To(HaveSuffix("..."))
+			})
+		})
+	})
+
+	Describe("extractToolResultText", func() {
+		When("rawOutput is populated", func() {
+			var res string
+
+			BeforeEach(func() {
+				res = extractToolResultText(nil, map[string]any{"ok": true}, 100)
+			})
+
+			It("should serialize rawOutput", func() {
+				Expect(res).To(Equal(`{"ok":true}`))
+			})
+		})
+
+		When("only text content blocks are populated", func() {
+			var res string
+
+			BeforeEach(func() {
+				blocks := []acp.ToolCallContent{
+					{
+						Content: &acp.ToolCallContentContent{
+							Content: acp.ContentBlock{
+								Text: &acp.ContentBlockText{Text: "line one", Type: "text"},
+							},
+						},
+					},
+					{
+						Content: &acp.ToolCallContentContent{
+							Content: acp.ContentBlock{
+								Text: &acp.ContentBlockText{Text: "line two", Type: "text"},
+							},
+						},
+					},
+				}
+				res = extractToolResultText(blocks, nil, 100)
+			})
+
+			It("should join text content blocks", func() {
+				Expect(res).To(Equal("line one\nline two"))
+			})
+		})
+
+		When("both rawOutput and content are empty", func() {
+			var res string
+
+			BeforeEach(func() {
+				res = extractToolResultText(nil, nil, 100)
+			})
+
+			It("should return an empty string", func() {
+				Expect(res).To(BeEmpty())
+			})
+		})
+	})
+
+	Describe("handleToolCall when status is failed", func() {
+		var replier *mockChatReplier
+
+		BeforeEach(func() {
+			replier = &mockChatReplier{}
+			client := &wikiChatClient{
+				page:       "test-page",
+				chatClient: replier,
+				currentMsg: "msg-1",
+			}
+			client.handleToolCall(&acp.SessionUpdateToolCall{
+				ToolCallId: "tc-f1",
+				Title:      "write_file",
+				Status:     acp.ToolCallStatusFailed,
+				RawInput:   json.RawMessage(`{"path":"/ro"}`),
+				RawOutput:  json.RawMessage(`"read-only filesystem"`),
+			})
+		})
+
+		It("should forward arguments, result, and errorMessage", func() {
+			Expect(replier.toolNotifyReq).NotTo(BeNil())
+			Expect(replier.toolNotifyReq.Arguments).To(Equal(`{"path":"/ro"}`))
+			Expect(replier.toolNotifyReq.Result).To(Equal(`"read-only filesystem"`))
+			Expect(replier.toolNotifyReq.ErrorMessage).To(Equal(`"read-only filesystem"`))
+		})
 	})
 })
