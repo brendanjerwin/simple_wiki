@@ -11,6 +11,7 @@ import {
   UpdateItemRequestSchema,
   ToggleItemRequestSchema,
   DeleteItemRequestSchema,
+  DeleteItemsRequestSchema,
   ReorderItemRequestSchema,
   WatchListRequestSchema,
 } from '../gen/api/v1/checklist_pb.js';
@@ -146,6 +147,7 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
   private watchAbort: AbortController | null = null;
   private _lastSeenSyncToken: bigint | null = null;
   private _fetchDataSequence = 0;
+  private _fetchInFlight = false;
 
   readonly client = createClient(ChecklistService, getGrpcWebTransport());
 
@@ -272,7 +274,7 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
     this._boundHandleVisibilityChange = () => { this._handleVisibilityChange(); };
     document.addEventListener('visibilitychange', this._boundHandleVisibilityChange);
     this.pollingTimer = setInterval(() => {
-      if (this.page && !document.hidden && !this.saving) {
+      if (this.page && !document.hidden && !this.saving && !this._fetchInFlight) {
         void this.fetchData();
       }
     }, POLL_INTERVAL_MS);
@@ -298,8 +300,12 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
 
   // _handleWatchEvent processes a single event from the WatchList stream.
   // When the sync_token advances past the last seen value, a fresh fetchData
-  // is triggered so the local item list stays current.
+  // is triggered so the local item list stays current. Events arriving while
+  // a local mutation is in flight are skipped so we don't clobber optimistic
+  // state or race with OCC retries; the mutation response itself updates
+  // _lastSeenSyncToken so our own echo doesn't trigger a redundant refetch.
   private _handleWatchEvent(evt: { syncToken: bigint }): void {
+    if (this.saving) return;
     if (this._lastSeenSyncToken !== null && evt.syncToken !== this._lastSeenSyncToken) {
       void this.fetchData();
     }
@@ -418,6 +424,7 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
       throw new Error('wiki-checklist: page attribute is required but not set');
     }
 
+    this._fetchInFlight = true;
     try {
       const request = create(ListItemsRequestSchema, {
         page: this.page,
@@ -468,6 +475,7 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
       this.error = AugmentErrorService.augmentError(err, 'loading checklist');
     } finally {
       if (fetchSequence === this._fetchDataSequence) {
+        this._fetchInFlight = false;
         this.loading = false;
       }
     }
@@ -509,6 +517,7 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
         this.items = [...response.checklist.items];
         this._listUpdatedAt = response.checklist.updatedAt;
         this._syncToken = response.checklist.syncToken;
+        this._lastSeenSyncToken = response.checklist.syncToken;
       }
     } catch (err) {
       // Revert the optimistic state on non-OCC failure.
@@ -759,29 +768,23 @@ export class WikiChecklist extends LitElement implements DragReorderHandler {
 
   private async _handleDeleteChecked(): Promise<void> {
     const checkedItems = this.items.filter(item => item.checked);
-    // Sequential because OCC: each DeleteItem advances Checklist.updated_at,
-    // and the next call must send the post-delete value as expected_updated_at.
-    // Promise.all would race — all N requests would send the same pre-bulk
-    // ETag and only the first would succeed. A bulk DeleteItems RPC could
-    // serve this in one round-trip; not worth adding for the case where
-    // checked-item counts are typically small (<10).
-    for (const item of checkedItems) {
-      const previousItems = this.items;
-      this.items = this.items.filter(it => it.uid !== item.uid);
-      await this._callMutation(
-        async expectedUpdatedAt => this.client.deleteItem(create(DeleteItemRequestSchema, {
-          page: this.page,
-          listName: this.listName,
-          uid: item.uid,
-          ...(expectedUpdatedAt && { expectedUpdatedAt }),
-        })),
-        previousItems,
-        'deleting checked items'
-      );
-      // Bail if a delete failed — don't keep firing requests against
-      // a list that's already in a bad state.
-      if (this.error) return;
-    }
+    if (checkedItems.length === 0) return;
+
+    const targetUids = checkedItems.map(item => item.uid);
+    const targetUidSet = new Set(targetUids);
+    const previousItems = this.items;
+    this.items = this.items.filter(it => !targetUidSet.has(it.uid));
+
+    await this._callMutation(
+      async expectedUpdatedAt => this.client.deleteItems(create(DeleteItemsRequestSchema, {
+        page: this.page,
+        listName: this.listName,
+        uids: targetUids,
+        ...(expectedUpdatedAt && { expectedUpdatedAt }),
+      })),
+      previousItems,
+      'deleting checked items'
+    );
   }
 
   // ---------------------------------------------------------------------

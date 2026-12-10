@@ -107,6 +107,20 @@ var _ = Describe("ChecklistService handlers — errChecklistMutatorNotConfigured
 		})
 	})
 
+	Describe("DeleteItems", func() {
+		When("checklistMutator is not configured", func() {
+			var err error
+
+			BeforeEach(func() {
+				_, err = server.DeleteItems(ctx, &apiv1.DeleteItemsRequest{Page: "p", ListName: "l", Uids: []string{"u"}})
+			})
+
+			It("should return FailedPrecondition", func() {
+				Expect(err).To(HaveGrpcStatusWithSubstr(codes.FailedPrecondition, "checklist mutator not configured"))
+			})
+		})
+	})
+
 	Describe("DeduplicateItems", func() {
 		When("checklistMutator is not configured", func() {
 			var err error
@@ -648,6 +662,65 @@ var _ = Describe("ChecklistService handlers — public checklist response shape"
 
 		It("should strip sync internals from DeleteItem", func() {
 			expectPublicChecklist(deleteResp.GetChecklist())
+		})
+	})
+
+	Describe("DeleteItems", func() {
+		When("page is empty", func() {
+			var err error
+
+			BeforeEach(func() {
+				_, err = server.DeleteItems(ctx, &apiv1.DeleteItemsRequest{Page: "", ListName: "ingredients-on-hand", Uids: []string{"u"}})
+			})
+
+			It("should return InvalidArgument", func() {
+				Expect(err).To(HaveGrpcStatusWithSubstr(codes.InvalidArgument, "page is required"))
+			})
+		})
+
+		When("multiple items are deleted in one RPC", func() {
+			var (
+				resp *apiv1.DeleteItemsResponse
+				err  error
+			)
+
+			BeforeEach(func() {
+				// Use distinct ULIDs so both added items have unique identifiers
+				// (the outer BeforeEach uses a single-value sequence generator).
+				bulkMutator := checklistmutator.New(mock, &checklistSteadyClock{}, ulid.NewSystemGenerator())
+				bulkServer := mustNewServer(mock, nil, nil).WithChecklistMutator(bulkMutator)
+
+				firstAdd, addErr := bulkServer.AddItem(ctx, &apiv1.AddItemRequest{
+					Page:     "weekly_menu",
+					ListName: "ingredients-on-hand",
+					Text:     "milk",
+				})
+				Expect(addErr).NotTo(HaveOccurred())
+				secondAdd, addErr := bulkServer.AddItem(ctx, &apiv1.AddItemRequest{
+					Page:     "weekly_menu",
+					ListName: "ingredients-on-hand",
+					Text:     "bread",
+				})
+				Expect(addErr).NotTo(HaveOccurred())
+
+				resp, err = bulkServer.DeleteItems(ctx, &apiv1.DeleteItemsRequest{
+					Page:     "weekly_menu",
+					ListName: "ingredients-on-hand",
+					Uids:     []string{firstAdd.GetItem().GetUid(), secondAdd.GetItem().GetUid()},
+				})
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should report two deleted items", func() {
+				Expect(resp.GetDeletedCount()).To(Equal(int32(2)))
+			})
+
+			It("should strip sync internals from the returned checklist", func() {
+				expectPublicChecklist(resp.GetChecklist())
+			})
 		})
 	})
 })

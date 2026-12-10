@@ -198,7 +198,27 @@ func (s *Store) ModifyOrCreatePage(identifier string, identity wikipage.Identity
 		return fmt.Errorf("failed to read page %s for modification: %w", identifier, readErr)
 	}
 	// If readErr is os.ErrNotExist, currentText is "" — modifier creates from scratch.
+	return s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+}
 
+// ModifyExistingPage atomically reads, modifies, and writes an existing page's
+// full raw text under the page's lock. Returns os.ErrNotExist without invoking
+// modifier or creating a file when the page does not exist on disk.
+func (s *Store) ModifyExistingPage(identifier string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
+	unlock := s.lockPage(identifier)
+	defer unlock()
+
+	currentText, readErr := s.readRawTextLocked(identifier)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return readErr
+		}
+		return fmt.Errorf("failed to read page %s for modification: %w", identifier, readErr)
+	}
+	return s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+}
+
+func (s *Store) applyPageModificationLocked(identifier, currentText string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
 	newText, modErr := modifier(currentText)
 	if modErr != nil {
 		return modErr

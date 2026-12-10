@@ -30,11 +30,8 @@ func (s *Server) AddItem(ctx context.Context, req *apiv1.AddItemRequest) (*apiv1
 	if req.GetPage() == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	args := checklistmutator.AddItemArgs{
@@ -71,11 +68,8 @@ func (s *Server) UpdateItem(ctx context.Context, req *apiv1.UpdateItemRequest) (
 	if req.GetUid() == "" {
 		return nil, status.Error(codes.InvalidArgument, "uid is required")
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	args := checklistmutator.UpdateItemArgs{
@@ -110,11 +104,8 @@ func (s *Server) ToggleItem(ctx context.Context, req *apiv1.ToggleItemRequest) (
 	if req.GetPage() == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)
@@ -134,11 +125,8 @@ func (s *Server) DeleteItem(ctx context.Context, req *apiv1.DeleteItemRequest) (
 	if req.GetPage() == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)
@@ -150,6 +138,30 @@ func (s *Server) DeleteItem(ctx context.Context, req *apiv1.DeleteItemRequest) (
 	return &apiv1.DeleteItemResponse{Checklist: checklistForPublicResponse(list)}, nil
 }
 
+// DeleteItems implements the DeleteItems RPC.
+func (s *Server) DeleteItems(ctx context.Context, req *apiv1.DeleteItemsRequest) (*apiv1.DeleteItemsResponse, error) {
+	if s.checklistMutator == nil {
+		return nil, errChecklistMutatorNotConfigured
+	}
+	if req.GetPage() == "" {
+		return nil, status.Error(codes.InvalidArgument, errPageRequired)
+	}
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+		return nil, guardErr
+	}
+
+	identity := tailscale.IdentityFromContext(ctx)
+	expected := timestampPtr(req.ExpectedUpdatedAt)
+	deletedCount, list, err := s.checklistMutator.DeleteItems(ctx, req.GetPage(), req.GetListName(), req.GetUids(), expected, identity)
+	if err != nil {
+		return nil, mapChecklistMutatorErr(err)
+	}
+	return &apiv1.DeleteItemsResponse{
+		Checklist:    checklistForPublicResponse(list),
+		DeletedCount: int32(deletedCount),
+	}, nil
+}
+
 // DeduplicateItems implements the DeduplicateItems RPC.
 func (s *Server) DeduplicateItems(ctx context.Context, req *apiv1.DeduplicateItemsRequest) (*apiv1.DeduplicateItemsResponse, error) {
 	if s.checklistMutator == nil {
@@ -158,11 +170,8 @@ func (s *Server) DeduplicateItems(ctx context.Context, req *apiv1.DeduplicateIte
 	if req.GetPage() == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)
@@ -189,11 +198,8 @@ func (s *Server) ReorderItem(ctx context.Context, req *apiv1.ReorderItemRequest)
 	if req.GetPage() == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)
@@ -219,11 +225,8 @@ func (s *Server) RenameChecklist(ctx context.Context, req *apiv1.RenameChecklist
 	if req.GetNewName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "new_name is required")
 	}
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
+	if guardErr := requireUserMutableAndAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); guardErr != nil {
 		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.GetPage())); authErr != nil {
-		return nil, authErr
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)

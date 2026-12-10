@@ -45,6 +45,9 @@ const (
 	// ChecklistServiceDeleteItemProcedure is the fully-qualified name of the ChecklistService's
 	// DeleteItem RPC.
 	ChecklistServiceDeleteItemProcedure = "/api.v1.ChecklistService/DeleteItem"
+	// ChecklistServiceDeleteItemsProcedure is the fully-qualified name of the ChecklistService's
+	// DeleteItems RPC.
+	ChecklistServiceDeleteItemsProcedure = "/api.v1.ChecklistService/DeleteItems"
 	// ChecklistServiceDeduplicateItemsProcedure is the fully-qualified name of the ChecklistService's
 	// DeduplicateItems RPC.
 	ChecklistServiceDeduplicateItemsProcedure = "/api.v1.ChecklistService/DeduplicateItems"
@@ -72,6 +75,7 @@ var (
 	checklistServiceUpdateItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("UpdateItem")
 	checklistServiceToggleItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("ToggleItem")
 	checklistServiceDeleteItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("DeleteItem")
+	checklistServiceDeleteItemsMethodDescriptor      = checklistServiceServiceDescriptor.Methods().ByName("DeleteItems")
 	checklistServiceDeduplicateItemsMethodDescriptor = checklistServiceServiceDescriptor.Methods().ByName("DeduplicateItems")
 	checklistServiceReorderItemMethodDescriptor      = checklistServiceServiceDescriptor.Methods().ByName("ReorderItem")
 	checklistServiceRenameChecklistMethodDescriptor  = checklistServiceServiceDescriptor.Methods().ByName("RenameChecklist")
@@ -90,6 +94,8 @@ type ChecklistServiceClient interface {
 	ToggleItem(context.Context, *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error)
 	// DeleteItem — see (api.v1.description).
 	DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error)
+	// DeleteItems — see (api.v1.description).
+	DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error)
 	// DeduplicateItems — see (api.v1.description).
 	DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error)
 	// ReorderItem — see (api.v1.description).
@@ -138,6 +144,12 @@ func NewChecklistServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(checklistServiceDeleteItemMethodDescriptor),
 			connect.WithClientOptions(opts...),
 		),
+		deleteItems: connect.NewClient[v1.DeleteItemsRequest, v1.DeleteItemsResponse](
+			httpClient,
+			baseURL+ChecklistServiceDeleteItemsProcedure,
+			connect.WithSchema(checklistServiceDeleteItemsMethodDescriptor),
+			connect.WithClientOptions(opts...),
+		),
 		deduplicateItems: connect.NewClient[v1.DeduplicateItemsRequest, v1.DeduplicateItemsResponse](
 			httpClient,
 			baseURL+ChecklistServiceDeduplicateItemsProcedure,
@@ -183,6 +195,7 @@ type checklistServiceClient struct {
 	updateItem       *connect.Client[v1.UpdateItemRequest, v1.UpdateItemResponse]
 	toggleItem       *connect.Client[v1.ToggleItemRequest, v1.ToggleItemResponse]
 	deleteItem       *connect.Client[v1.DeleteItemRequest, v1.DeleteItemResponse]
+	deleteItems      *connect.Client[v1.DeleteItemsRequest, v1.DeleteItemsResponse]
 	deduplicateItems *connect.Client[v1.DeduplicateItemsRequest, v1.DeduplicateItemsResponse]
 	reorderItem      *connect.Client[v1.ReorderItemRequest, v1.ReorderItemResponse]
 	renameChecklist  *connect.Client[v1.RenameChecklistRequest, v1.RenameChecklistResponse]
@@ -209,6 +222,11 @@ func (c *checklistServiceClient) ToggleItem(ctx context.Context, req *connect.Re
 // DeleteItem calls api.v1.ChecklistService.DeleteItem.
 func (c *checklistServiceClient) DeleteItem(ctx context.Context, req *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error) {
 	return c.deleteItem.CallUnary(ctx, req)
+}
+
+// DeleteItems calls api.v1.ChecklistService.DeleteItems.
+func (c *checklistServiceClient) DeleteItems(ctx context.Context, req *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error) {
+	return c.deleteItems.CallUnary(ctx, req)
 }
 
 // DeduplicateItems calls api.v1.ChecklistService.DeduplicateItems.
@@ -251,6 +269,8 @@ type ChecklistServiceHandler interface {
 	ToggleItem(context.Context, *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error)
 	// DeleteItem — see (api.v1.description).
 	DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error)
+	// DeleteItems — see (api.v1.description).
+	DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error)
 	// DeduplicateItems — see (api.v1.description).
 	DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error)
 	// ReorderItem — see (api.v1.description).
@@ -293,6 +313,12 @@ func NewChecklistServiceHandler(svc ChecklistServiceHandler, opts ...connect.Han
 		ChecklistServiceDeleteItemProcedure,
 		svc.DeleteItem,
 		connect.WithSchema(checklistServiceDeleteItemMethodDescriptor),
+		connect.WithHandlerOptions(opts...),
+	)
+	checklistServiceDeleteItemsHandler := connect.NewUnaryHandler(
+		ChecklistServiceDeleteItemsProcedure,
+		svc.DeleteItems,
+		connect.WithSchema(checklistServiceDeleteItemsMethodDescriptor),
 		connect.WithHandlerOptions(opts...),
 	)
 	checklistServiceDeduplicateItemsHandler := connect.NewUnaryHandler(
@@ -341,6 +367,8 @@ func NewChecklistServiceHandler(svc ChecklistServiceHandler, opts ...connect.Han
 			checklistServiceToggleItemHandler.ServeHTTP(w, r)
 		case ChecklistServiceDeleteItemProcedure:
 			checklistServiceDeleteItemHandler.ServeHTTP(w, r)
+		case ChecklistServiceDeleteItemsProcedure:
+			checklistServiceDeleteItemsHandler.ServeHTTP(w, r)
 		case ChecklistServiceDeduplicateItemsProcedure:
 			checklistServiceDeduplicateItemsHandler.ServeHTTP(w, r)
 		case ChecklistServiceReorderItemProcedure:
@@ -376,6 +404,10 @@ func (UnimplementedChecklistServiceHandler) ToggleItem(context.Context, *connect
 
 func (UnimplementedChecklistServiceHandler) DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.DeleteItem is not implemented"))
+}
+
+func (UnimplementedChecklistServiceHandler) DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.DeleteItems is not implemented"))
 }
 
 func (UnimplementedChecklistServiceHandler) DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error) {

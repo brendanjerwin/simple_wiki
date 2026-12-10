@@ -788,7 +788,19 @@ func (s *Site) modifyOrCreatePage(identifierStr string, identity wikipage.Identi
 	if err := s.ensureStore().ModifyOrCreatePage(identifierStr, identity, source, modifier); err != nil {
 		return err
 	}
+	s.enqueuePostWriteJobs(identifierStr)
+	return nil
+}
 
+func (s *Site) modifyExistingPage(identifierStr string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
+	if err := s.ensureStore().ModifyExistingPage(identifierStr, identity, source, modifier); err != nil {
+		return err
+	}
+	s.enqueuePostWriteJobs(identifierStr)
+	return nil
+}
+
+func (s *Site) enqueuePostWriteJobs(identifierStr string) {
 	// Enqueue async indexing jobs after the lock has been released by the store.
 	identifier := wikipage.PageIdentifier(identifierStr)
 	if s.IndexCoordinator != nil {
@@ -813,8 +825,6 @@ func (s *Site) modifyOrCreatePage(identifierStr string, identity wikipage.Identi
 			s.Logger.Error("Failed to enqueue agent schedule refresh for %s: %v", identifierStr, err)
 		}
 	}
-
-	return nil
 }
 
 // ModifyMarkdown atomically reads the markdown section, calls modifier, and writes the result
@@ -847,7 +857,18 @@ func (s *Site) ModifyMarkdown(identifier wikipage.PageIdentifier, modifier func(
 // and writes both returned sections under a single page lock.
 // The identity parameter is used for history attribution.
 func (s *Site) ModifyFrontMatterAndMarkdown(identifier wikipage.PageIdentifier, modifier func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), identity wikipage.Identity) error {
-	return s.modifyOrCreatePage(string(identifier), identity, "modify_fm_md", func(currentText string) (string, error) {
+	return s.modifyOrCreatePage(string(identifier), identity, "modify_fm_md", buildSiteFMAndMDModifier(modifier))
+}
+
+// ModifyExistingFrontMatterAndMarkdown atomically reads and updates an existing
+// page's frontmatter and markdown under the page lock, returning os.ErrNotExist
+// without creating the page if it does not exist.
+func (s *Site) ModifyExistingFrontMatterAndMarkdown(identifier wikipage.PageIdentifier, modifier func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), identity wikipage.Identity) error {
+	return s.modifyExistingPage(string(identifier), identity, "modify_fm_md", buildSiteFMAndMDModifier(modifier))
+}
+
+func buildSiteFMAndMDModifier(modifier func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error)) func(string) (string, error) {
+	return func(currentText string) (string, error) {
 		p := &wikipage.Page{Text: currentText}
 
 		currentFM, err := p.GetFrontMatter()
@@ -864,7 +885,7 @@ func (s *Site) ModifyFrontMatterAndMarkdown(identifier wikipage.PageIdentifier, 
 			return "", err
 		}
 		return wikipage.CombineFrontMatterAndMarkdown(newFM, newMD)
-	})
+	}
 }
 
 // WriteFrontMatter atomically reads the current markdown, combines it with the new frontmatter,

@@ -17,7 +17,7 @@ echo "Logging to: $LOG_FILE"
 {
   # Only run buf generate if there are changes in api/proto
   if git status --porcelain api/proto | grep -q '.'; then
-    buf generate
+    ./scripts/run_buf_generate.sh
   else
     echo 'No changes in api/proto, skipping buf generate.'
   fi

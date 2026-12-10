@@ -104,6 +104,7 @@ Use `ChecklistService` for item-level mutations. It is exposed both as gRPC and 
 | `api_v1_ChecklistService_UpdateItem` | Mutate user-mutable fields. Wiki-managed fields on the request are silently stripped. |
 | `api_v1_ChecklistService_ToggleItem` | Flip `checked`. Sets/clears `completed_at` + `completed_by`. |
 | `api_v1_ChecklistService_DeleteItem` | Remove an item; tombstone is written for sync clients. |
+| `api_v1_ChecklistService_DeleteItems` | Remove multiple items in one atomic mutation; writes one tombstone per item and advances `sync_token` once. |
 | `api_v1_ChecklistService_ReorderItem` | Update `sort_order`. The wiki re-densifies adjacent values only on collision. |
 | `api_v1_ChecklistService_ListItems` | Read items + wiki-managed metadata. |
 | `api_v1_ChecklistService_GetChecklists` | Enumerate all checklists on a page. |

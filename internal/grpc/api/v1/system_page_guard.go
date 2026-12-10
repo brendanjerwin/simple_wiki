@@ -74,3 +74,28 @@ func requireAuthorized(ctx context.Context, reader wikipage.PageReader, id wikip
 	}
 	return nil
 }
+
+// requireUserMutableAndAuthorized enforces both the system-page mutation guard
+// and the page's wiki.authorization rules with a single ReadFrontMatter call.
+func requireUserMutableAndAuthorized(ctx context.Context, reader wikipage.PageReader, id wikipage.PageIdentifier) error {
+	_, fm, err := reader.ReadFrontMatter(id)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return status.Errorf(codes.Internal, "failed to read frontmatter for mutation guard on %q: %v", string(id), err)
+	}
+
+	if wikipage.IsSystemPage(fm) {
+		return status.Error(codes.FailedPrecondition, fmt.Sprintf(systemPageRedirect, string(id)))
+	}
+
+	identity := tailscale.IdentityFromContext(ctx)
+	if authErr := wikipage.Authorize(identity, fm); authErr != nil {
+		if errors.Is(authErr, wikipage.ErrForbidden) {
+			return status.Errorf(codes.PermissionDenied, "access to %q denied by wiki.authorization rules", string(id))
+		}
+		return status.Errorf(codes.Internal, "authorization check on %q failed: %v", string(id), authErr)
+	}
+	return nil
+}

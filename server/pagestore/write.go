@@ -69,7 +69,18 @@ func (s *Store) ModifyMarkdown(id wikipage.PageIdentifier, fn func(wikipage.Fron
 // and writes both returned sections under the page lock.
 // The identity parameter is used for history attribution.
 func (s *Store) ModifyFrontMatterAndMarkdown(id wikipage.PageIdentifier, fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), identity wikipage.Identity) error {
-	return s.ModifyOrCreatePage(string(id), identity, "modify_fm_md", func(currentText string) (string, error) {
+	return s.ModifyOrCreatePage(string(id), identity, "modify_fm_md", buildFrontMatterAndMarkdownModifier(fn))
+}
+
+// ModifyExistingFrontMatterAndMarkdown atomically reads both page sections,
+// calls fn, and writes both returned sections under the page lock. Returns
+// os.ErrNotExist without creating the page when it does not exist on disk.
+func (s *Store) ModifyExistingFrontMatterAndMarkdown(id wikipage.PageIdentifier, fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), identity wikipage.Identity) error {
+	return s.ModifyExistingPage(string(id), identity, "modify_fm_md", buildFrontMatterAndMarkdownModifier(fn))
+}
+
+func buildFrontMatterAndMarkdownModifier(fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error)) func(string) (string, error) {
+	return func(currentText string) (string, error) {
 		p := &wikipage.Page{Text: currentText}
 
 		currentFM, err := p.GetFrontMatter()
@@ -86,5 +97,5 @@ func (s *Store) ModifyFrontMatterAndMarkdown(id wikipage.PageIdentifier, fn func
 			return "", err
 		}
 		return wikipage.CombineFrontMatterAndMarkdown(newFM, newMD)
-	})
+	}
 }
