@@ -180,6 +180,36 @@ describe('WikiPageAppHost @Beep custom action', () => {
   await stubs.el.updateComplete;
   expect(stubs.el.shadowRoot?.querySelector('error-display')).to.exist;
  });
+
+ it('renders a host toast for a Notify custom action without error', async () => {
+  stubs.el.dispatchEvent(new CustomEvent('wiki-page-app-action', {
+   detail: { plan: { steps: [{ type: 'custom_action' as never, name: 'Notify', params: { message: 'Saved!', kind: 'success' } }] } },
+   bubbles: true,
+   composed: true,
+  }));
+  await stubs.el.updateComplete;
+  const toast = stubs.el.shadowRoot?.querySelector('.wiki-page-app-toast');
+  expect(toast?.getAttribute('data-kind')).to.equal('success');
+  expect(toast?.textContent).to.include('Saved!');
+  expect(stubs.el.shadowRoot?.querySelector('error-display')).to.not.exist;
+ });
+
+ it('accepts Copy and Speak custom actions without surfacing an action error', async () => {
+  stubs.el.dispatchEvent(new CustomEvent('wiki-page-app-action', {
+   detail: {
+    plan: {
+     steps: [
+      { type: 'custom_action' as never, name: 'Copy', params: { text: 'summary' } },
+      { type: 'custom_action' as never, name: 'Speak', params: { text: 'Switch legs', rate: 1.0 } },
+     ],
+    },
+   },
+   bubbles: true,
+   composed: true,
+  }));
+  await stubs.el.updateComplete;
+  expect(stubs.el.shadowRoot?.querySelector('error-display')).to.not.exist;
+ });
 });
 
 describe('when a Beep plan plays audio', () => {

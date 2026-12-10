@@ -16,6 +16,7 @@ import * as listStories from './list.stories.js';
 import * as imageStories from './image.stories.js';
 import * as actionbarStories from './actionbar.stories.js';
 import * as chartStories from './chart.stories.js';
+import * as wikiCore7Stories from './wiki-core-7.stories.js';
 import './page-app-story-wrap.js';
 import type { PageAppStoryWrap } from './page-app-story-wrap.js';
 
@@ -57,6 +58,7 @@ const STORY_MODULES: StoryModule[] = [
  imageStories as StoryModule,
  actionbarStories as StoryModule,
  chartStories as StoryModule,
+ wikiCore7Stories as StoryModule,
 ];
 
 function storyExports(module: StoryModule): StoryLike[] {

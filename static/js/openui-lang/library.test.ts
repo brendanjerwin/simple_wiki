@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@6 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@6');
+ it('should export the wiki-core@7 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@7');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
