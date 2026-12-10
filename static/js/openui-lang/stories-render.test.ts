@@ -14,6 +14,7 @@ import * as avatarStories from './avatar.stories.js';
 import * as skeletonStories from './skeleton.stories.js';
 import * as listStories from './list.stories.js';
 import * as imageStories from './image.stories.js';
+import * as actionbarStories from './actionbar.stories.js';
 import './page-app-story-wrap.js';
 import type { PageAppStoryWrap } from './page-app-story-wrap.js';
 
@@ -53,6 +54,7 @@ const STORY_MODULES: StoryModule[] = [
  skeletonStories as StoryModule,
  listStories as StoryModule,
  imageStories as StoryModule,
+ actionbarStories as StoryModule,
 ];
 
 function storyExports(module: StoryModule): StoryLike[] {
