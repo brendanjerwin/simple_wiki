@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"connectrpc.com/connect/v2"
 	"github.com/jcelliott/lumber"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -19,6 +20,60 @@ import (
 // WIKI_CLI_HUMAN=1) and by any non-Tailscale automation that wants
 // correct attribution.
 const WikiIsAgentHeader = "x-wiki-is-agent"
+
+// ConnectIdentityInterceptor creates a Connect v2 server interceptor that
+// extracts Tailscale identity from request headers (Tailscale Serve/Funnel) or
+// via WhoIs using the peer address. Works uniformly for unary and streaming RPCs.
+func ConnectIdentityInterceptor(resolver IdentityResolver, logger *lumber.ConsoleLogger) (connect.ServerInterceptor, error) {
+	if logger == nil {
+		return nil, errors.New("logger is required")
+	}
+
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			ctx = resolveConnectIdentityToContext(ctx, resolver, logger)
+			return next(ctx, spec, stream)
+		}
+	}, nil
+}
+
+// resolveConnectIdentityToContext extracts Tailscale identity from Connect
+// server CallInfo headers or peer WhoIs and stores it on ctx.
+func resolveConnectIdentityToContext(ctx context.Context, resolver IdentityResolver, logger *lumber.ConsoleLogger) context.Context {
+	identity := Anonymous
+	info, hasInfo := connect.CallInfoForServerContext(ctx)
+
+	if hasInfo {
+		reqHeader := info.RequestHeader()
+		if loginName := reqHeader.Get("tailscale-user-login"); loginName != "" {
+			displayName := reqHeader.Get("tailscale-user-name")
+			identity = NewIdentity(loginName, displayName, "")
+		}
+
+		if identity.IsAnonymous() && resolver != nil && info.PeerAddr != "" {
+			var err error
+			identity, err = resolver.WhoIs(ctx, info.PeerAddr)
+			if err != nil {
+				logger.Debug("WhoIs lookup failed for RPC: %v", err)
+			}
+		}
+
+		if assertsAgentHeader(reqHeader) {
+			identity = upgradeToAgent(identity)
+		}
+	}
+
+	return ContextWithIdentity(ctx, identity)
+}
+
+func assertsAgentHeader(header *connect.Header) bool {
+	for _, v := range header.Values(WikiIsAgentHeader) {
+		if strings.EqualFold(v, "true") {
+			return true
+		}
+	}
+	return false
+}
 
 // IdentityInterceptor creates a gRPC unary interceptor that extracts Tailscale identity.
 // Identity is extracted from gRPC metadata (headers from Tailscale Serve) or via WhoIs.

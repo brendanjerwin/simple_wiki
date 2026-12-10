@@ -13,7 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	acp "github.com/coder/acp-go-sdk"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
@@ -1025,8 +1026,9 @@ var _ = Describe("poolDaemon scheduled turn shutdown drain", func() {
 				},
 			}
 			mux := http.NewServeMux()
-			path, h := apiv1connect.NewScheduledTurnServiceHandler(handler)
-			mux.Handle(path, h)
+			srv := connect.NewServer()
+			apiv1connect.RegisterScheduledTurnServiceHandler(srv, handler)
+			connecthttp.Mount(mux, srv)
 			server := httptest.NewServer(mux)
 			DeferCleanup(server.Close)
 
@@ -1480,13 +1482,13 @@ type recordingScheduledTurnCompleter struct {
 	completed *apiv1.CompleteScheduledTurnRequest
 }
 
-func (*recordingScheduledTurnCompleter) SubscribeScheduledTurns(context.Context, *connect.Request[apiv1.SubscribeScheduledTurnsRequest]) (*connect.ServerStreamForClient[apiv1.ScheduledTurnRequest], error) {
-	return nil, nil
+func (*recordingScheduledTurnCompleter) SubscribeScheduledTurns(context.Context, *apiv1.SubscribeScheduledTurnsRequest) (apiv1connect.ScheduledTurnServiceSubscribeScheduledTurnsClientStream, error) {
+	return apiv1connect.ScheduledTurnServiceSubscribeScheduledTurnsClientStream{}, nil
 }
 
-func (c *recordingScheduledTurnCompleter) CompleteScheduledTurn(_ context.Context, req *connect.Request[apiv1.CompleteScheduledTurnRequest]) (*connect.Response[apiv1.CompleteScheduledTurnResponse], error) {
-	c.completed = req.Msg
-	return connect.NewResponse(&apiv1.CompleteScheduledTurnResponse{}), nil
+func (c *recordingScheduledTurnCompleter) CompleteScheduledTurn(_ context.Context, req *apiv1.CompleteScheduledTurnRequest) (*apiv1.CompleteScheduledTurnResponse, error) {
+	c.completed = req
+	return &apiv1.CompleteScheduledTurnResponse{}, nil
 }
 
 type scheduledTurnStreamer struct {
@@ -1495,7 +1497,7 @@ type scheduledTurnStreamer struct {
 	completed *apiv1.CompleteScheduledTurnRequest
 }
 
-func (h *scheduledTurnStreamer) SubscribeScheduledTurns(_ context.Context, _ *connect.Request[apiv1.SubscribeScheduledTurnsRequest], stream *connect.ServerStream[apiv1.ScheduledTurnRequest]) error {
+func (h *scheduledTurnStreamer) SubscribeScheduledTurns(_ context.Context, _ *apiv1.SubscribeScheduledTurnsRequest, stream apiv1connect.ScheduledTurnServiceSubscribeScheduledTurnsServerStream) error {
 	for _, req := range h.requests {
 		if err := stream.Send(req); err != nil {
 			return err
@@ -1504,9 +1506,9 @@ func (h *scheduledTurnStreamer) SubscribeScheduledTurns(_ context.Context, _ *co
 	return nil
 }
 
-func (h *scheduledTurnStreamer) CompleteScheduledTurn(_ context.Context, req *connect.Request[apiv1.CompleteScheduledTurnRequest]) (*connect.Response[apiv1.CompleteScheduledTurnResponse], error) {
-	h.completed = req.Msg
-	return connect.NewResponse(&apiv1.CompleteScheduledTurnResponse{}), nil
+func (h *scheduledTurnStreamer) CompleteScheduledTurn(_ context.Context, req *apiv1.CompleteScheduledTurnRequest) (*apiv1.CompleteScheduledTurnResponse, error) {
+	h.completed = req
+	return &apiv1.CompleteScheduledTurnResponse{}, nil
 }
 
 var _ = Describe("spawnEphemeralAgent when the binary exits before the ACP handshake", func() {

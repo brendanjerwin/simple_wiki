@@ -5,347 +5,383 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// SurveyServiceName is the fully-qualified name of the SurveyService service.
 	SurveyServiceName = "api.v1.SurveyService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// SurveyServiceGetSurveyProcedure is the fully-qualified name of the SurveyService's GetSurvey RPC.
+	// SurveyServiceGetSurveyProcedure is the procedure name of the SurveyService's GetSurvey RPC.
 	SurveyServiceGetSurveyProcedure = "/api.v1.SurveyService/GetSurvey"
-	// SurveyServiceUpsertSurveyProcedure is the fully-qualified name of the SurveyService's
-	// UpsertSurvey RPC.
+	// SurveyServiceUpsertSurveyProcedure is the procedure name of the SurveyService's UpsertSurvey RPC.
 	SurveyServiceUpsertSurveyProcedure = "/api.v1.SurveyService/UpsertSurvey"
-	// SurveyServiceAddFieldProcedure is the fully-qualified name of the SurveyService's AddField RPC.
+	// SurveyServiceAddFieldProcedure is the procedure name of the SurveyService's AddField RPC.
 	SurveyServiceAddFieldProcedure = "/api.v1.SurveyService/AddField"
-	// SurveyServiceUpdateFieldProcedure is the fully-qualified name of the SurveyService's UpdateField
-	// RPC.
+	// SurveyServiceUpdateFieldProcedure is the procedure name of the SurveyService's UpdateField RPC.
 	SurveyServiceUpdateFieldProcedure = "/api.v1.SurveyService/UpdateField"
-	// SurveyServiceRemoveFieldProcedure is the fully-qualified name of the SurveyService's RemoveField
-	// RPC.
+	// SurveyServiceRemoveFieldProcedure is the procedure name of the SurveyService's RemoveField RPC.
 	SurveyServiceRemoveFieldProcedure = "/api.v1.SurveyService/RemoveField"
-	// SurveyServiceReorderFieldProcedure is the fully-qualified name of the SurveyService's
-	// ReorderField RPC.
+	// SurveyServiceReorderFieldProcedure is the procedure name of the SurveyService's ReorderField RPC.
 	SurveyServiceReorderFieldProcedure = "/api.v1.SurveyService/ReorderField"
-	// SurveyServiceSubmitResponseProcedure is the fully-qualified name of the SurveyService's
-	// SubmitResponse RPC.
+	// SurveyServiceSubmitResponseProcedure is the procedure name of the SurveyService's SubmitResponse
+	// RPC.
 	SurveyServiceSubmitResponseProcedure = "/api.v1.SurveyService/SubmitResponse"
-	// SurveyServiceListResponsesProcedure is the fully-qualified name of the SurveyService's
-	// ListResponses RPC.
+	// SurveyServiceListResponsesProcedure is the procedure name of the SurveyService's ListResponses
+	// RPC.
 	SurveyServiceListResponsesProcedure = "/api.v1.SurveyService/ListResponses"
-	// SurveyServiceDeleteResponseProcedure is the fully-qualified name of the SurveyService's
-	// DeleteResponse RPC.
+	// SurveyServiceDeleteResponseProcedure is the procedure name of the SurveyService's DeleteResponse
+	// RPC.
 	SurveyServiceDeleteResponseProcedure = "/api.v1.SurveyService/DeleteResponse"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	surveyServiceServiceDescriptor              = v1.File_api_v1_survey_proto.Services().ByName("SurveyService")
-	surveyServiceGetSurveyMethodDescriptor      = surveyServiceServiceDescriptor.Methods().ByName("GetSurvey")
-	surveyServiceUpsertSurveyMethodDescriptor   = surveyServiceServiceDescriptor.Methods().ByName("UpsertSurvey")
-	surveyServiceAddFieldMethodDescriptor       = surveyServiceServiceDescriptor.Methods().ByName("AddField")
-	surveyServiceUpdateFieldMethodDescriptor    = surveyServiceServiceDescriptor.Methods().ByName("UpdateField")
-	surveyServiceRemoveFieldMethodDescriptor    = surveyServiceServiceDescriptor.Methods().ByName("RemoveField")
-	surveyServiceReorderFieldMethodDescriptor   = surveyServiceServiceDescriptor.Methods().ByName("ReorderField")
-	surveyServiceSubmitResponseMethodDescriptor = surveyServiceServiceDescriptor.Methods().ByName("SubmitResponse")
-	surveyServiceListResponsesMethodDescriptor  = surveyServiceServiceDescriptor.Methods().ByName("ListResponses")
-	surveyServiceDeleteResponseMethodDescriptor = surveyServiceServiceDescriptor.Methods().ByName("DeleteResponse")
+	surveyServiceGetSurveySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("GetSurvey"),
+			Procedure:  SurveyServiceGetSurveyProcedure,
+		}
+	})
+	surveyServiceUpsertSurveySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("UpsertSurvey"),
+			Procedure:  SurveyServiceUpsertSurveyProcedure,
+		}
+	})
+	surveyServiceAddFieldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("AddField"),
+			Procedure:  SurveyServiceAddFieldProcedure,
+		}
+	})
+	surveyServiceUpdateFieldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("UpdateField"),
+			Procedure:  SurveyServiceUpdateFieldProcedure,
+		}
+	})
+	surveyServiceRemoveFieldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("RemoveField"),
+			Procedure:  SurveyServiceRemoveFieldProcedure,
+		}
+	})
+	surveyServiceReorderFieldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("ReorderField"),
+			Procedure:  SurveyServiceReorderFieldProcedure,
+		}
+	})
+	surveyServiceSubmitResponseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("SubmitResponse"),
+			Procedure:  SurveyServiceSubmitResponseProcedure,
+		}
+	})
+	surveyServiceListResponsesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("ListResponses"),
+			Procedure:  SurveyServiceListResponsesProcedure,
+		}
+	})
+	surveyServiceDeleteResponseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_survey_proto.Services().ByName("SurveyService").Methods().ByName("DeleteResponse"),
+			Procedure:  SurveyServiceDeleteResponseProcedure,
+		}
+	})
 )
 
 // SurveyServiceClient is a client for the api.v1.SurveyService service.
 type SurveyServiceClient interface {
-	GetSurvey(context.Context, *connect.Request[v1.GetSurveyRequest]) (*connect.Response[v1.GetSurveyResponse], error)
-	UpsertSurvey(context.Context, *connect.Request[v1.UpsertSurveyRequest]) (*connect.Response[v1.UpsertSurveyResponse], error)
-	AddField(context.Context, *connect.Request[v1.AddSurveyFieldRequest]) (*connect.Response[v1.AddSurveyFieldResponse], error)
-	UpdateField(context.Context, *connect.Request[v1.UpdateSurveyFieldRequest]) (*connect.Response[v1.UpdateSurveyFieldResponse], error)
-	RemoveField(context.Context, *connect.Request[v1.RemoveSurveyFieldRequest]) (*connect.Response[v1.RemoveSurveyFieldResponse], error)
-	ReorderField(context.Context, *connect.Request[v1.ReorderSurveyFieldRequest]) (*connect.Response[v1.ReorderSurveyFieldResponse], error)
-	SubmitResponse(context.Context, *connect.Request[v1.SubmitSurveyResponseRequest]) (*connect.Response[v1.SubmitSurveyResponseResponse], error)
-	ListResponses(context.Context, *connect.Request[v1.ListSurveyResponsesRequest]) (*connect.Response[v1.ListSurveyResponsesResponse], error)
-	DeleteResponse(context.Context, *connect.Request[v1.DeleteSurveyResponseRequest]) (*connect.Response[v1.DeleteSurveyResponseResponse], error)
+	GetSurvey(context.Context, *v1.GetSurveyRequest) (*v1.GetSurveyResponse, error)
+	UpsertSurvey(context.Context, *v1.UpsertSurveyRequest) (*v1.UpsertSurveyResponse, error)
+	AddField(context.Context, *v1.AddSurveyFieldRequest) (*v1.AddSurveyFieldResponse, error)
+	UpdateField(context.Context, *v1.UpdateSurveyFieldRequest) (*v1.UpdateSurveyFieldResponse, error)
+	RemoveField(context.Context, *v1.RemoveSurveyFieldRequest) (*v1.RemoveSurveyFieldResponse, error)
+	ReorderField(context.Context, *v1.ReorderSurveyFieldRequest) (*v1.ReorderSurveyFieldResponse, error)
+	SubmitResponse(context.Context, *v1.SubmitSurveyResponseRequest) (*v1.SubmitSurveyResponseResponse, error)
+	ListResponses(context.Context, *v1.ListSurveyResponsesRequest) (*v1.ListSurveyResponsesResponse, error)
+	DeleteResponse(context.Context, *v1.DeleteSurveyResponseRequest) (*v1.DeleteSurveyResponseResponse, error)
 }
 
-// NewSurveyServiceClient constructs a client for the api.v1.SurveyService service. By default, it
-// uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and sends
-// uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or
-// connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewSurveyServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) SurveyServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &surveyServiceClient{
-		getSurvey: connect.NewClient[v1.GetSurveyRequest, v1.GetSurveyResponse](
-			httpClient,
-			baseURL+SurveyServiceGetSurveyProcedure,
-			connect.WithSchema(surveyServiceGetSurveyMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		upsertSurvey: connect.NewClient[v1.UpsertSurveyRequest, v1.UpsertSurveyResponse](
-			httpClient,
-			baseURL+SurveyServiceUpsertSurveyProcedure,
-			connect.WithSchema(surveyServiceUpsertSurveyMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		addField: connect.NewClient[v1.AddSurveyFieldRequest, v1.AddSurveyFieldResponse](
-			httpClient,
-			baseURL+SurveyServiceAddFieldProcedure,
-			connect.WithSchema(surveyServiceAddFieldMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updateField: connect.NewClient[v1.UpdateSurveyFieldRequest, v1.UpdateSurveyFieldResponse](
-			httpClient,
-			baseURL+SurveyServiceUpdateFieldProcedure,
-			connect.WithSchema(surveyServiceUpdateFieldMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		removeField: connect.NewClient[v1.RemoveSurveyFieldRequest, v1.RemoveSurveyFieldResponse](
-			httpClient,
-			baseURL+SurveyServiceRemoveFieldProcedure,
-			connect.WithSchema(surveyServiceRemoveFieldMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		reorderField: connect.NewClient[v1.ReorderSurveyFieldRequest, v1.ReorderSurveyFieldResponse](
-			httpClient,
-			baseURL+SurveyServiceReorderFieldProcedure,
-			connect.WithSchema(surveyServiceReorderFieldMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		submitResponse: connect.NewClient[v1.SubmitSurveyResponseRequest, v1.SubmitSurveyResponseResponse](
-			httpClient,
-			baseURL+SurveyServiceSubmitResponseProcedure,
-			connect.WithSchema(surveyServiceSubmitResponseMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listResponses: connect.NewClient[v1.ListSurveyResponsesRequest, v1.ListSurveyResponsesResponse](
-			httpClient,
-			baseURL+SurveyServiceListResponsesProcedure,
-			connect.WithSchema(surveyServiceListResponsesMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deleteResponse: connect.NewClient[v1.DeleteSurveyResponseRequest, v1.DeleteSurveyResponseResponse](
-			httpClient,
-			baseURL+SurveyServiceDeleteResponseProcedure,
-			connect.WithSchema(surveyServiceDeleteResponseMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// surveyServiceClient implements SurveyServiceClient.
-type surveyServiceClient struct {
-	getSurvey      *connect.Client[v1.GetSurveyRequest, v1.GetSurveyResponse]
-	upsertSurvey   *connect.Client[v1.UpsertSurveyRequest, v1.UpsertSurveyResponse]
-	addField       *connect.Client[v1.AddSurveyFieldRequest, v1.AddSurveyFieldResponse]
-	updateField    *connect.Client[v1.UpdateSurveyFieldRequest, v1.UpdateSurveyFieldResponse]
-	removeField    *connect.Client[v1.RemoveSurveyFieldRequest, v1.RemoveSurveyFieldResponse]
-	reorderField   *connect.Client[v1.ReorderSurveyFieldRequest, v1.ReorderSurveyFieldResponse]
-	submitResponse *connect.Client[v1.SubmitSurveyResponseRequest, v1.SubmitSurveyResponseResponse]
-	listResponses  *connect.Client[v1.ListSurveyResponsesRequest, v1.ListSurveyResponsesResponse]
-	deleteResponse *connect.Client[v1.DeleteSurveyResponseRequest, v1.DeleteSurveyResponseResponse]
-}
-
-// GetSurvey calls api.v1.SurveyService.GetSurvey.
-func (c *surveyServiceClient) GetSurvey(ctx context.Context, req *connect.Request[v1.GetSurveyRequest]) (*connect.Response[v1.GetSurveyResponse], error) {
-	return c.getSurvey.CallUnary(ctx, req)
-}
-
-// UpsertSurvey calls api.v1.SurveyService.UpsertSurvey.
-func (c *surveyServiceClient) UpsertSurvey(ctx context.Context, req *connect.Request[v1.UpsertSurveyRequest]) (*connect.Response[v1.UpsertSurveyResponse], error) {
-	return c.upsertSurvey.CallUnary(ctx, req)
-}
-
-// AddField calls api.v1.SurveyService.AddField.
-func (c *surveyServiceClient) AddField(ctx context.Context, req *connect.Request[v1.AddSurveyFieldRequest]) (*connect.Response[v1.AddSurveyFieldResponse], error) {
-	return c.addField.CallUnary(ctx, req)
-}
-
-// UpdateField calls api.v1.SurveyService.UpdateField.
-func (c *surveyServiceClient) UpdateField(ctx context.Context, req *connect.Request[v1.UpdateSurveyFieldRequest]) (*connect.Response[v1.UpdateSurveyFieldResponse], error) {
-	return c.updateField.CallUnary(ctx, req)
-}
-
-// RemoveField calls api.v1.SurveyService.RemoveField.
-func (c *surveyServiceClient) RemoveField(ctx context.Context, req *connect.Request[v1.RemoveSurveyFieldRequest]) (*connect.Response[v1.RemoveSurveyFieldResponse], error) {
-	return c.removeField.CallUnary(ctx, req)
-}
-
-// ReorderField calls api.v1.SurveyService.ReorderField.
-func (c *surveyServiceClient) ReorderField(ctx context.Context, req *connect.Request[v1.ReorderSurveyFieldRequest]) (*connect.Response[v1.ReorderSurveyFieldResponse], error) {
-	return c.reorderField.CallUnary(ctx, req)
-}
-
-// SubmitResponse calls api.v1.SurveyService.SubmitResponse.
-func (c *surveyServiceClient) SubmitResponse(ctx context.Context, req *connect.Request[v1.SubmitSurveyResponseRequest]) (*connect.Response[v1.SubmitSurveyResponseResponse], error) {
-	return c.submitResponse.CallUnary(ctx, req)
-}
-
-// ListResponses calls api.v1.SurveyService.ListResponses.
-func (c *surveyServiceClient) ListResponses(ctx context.Context, req *connect.Request[v1.ListSurveyResponsesRequest]) (*connect.Response[v1.ListSurveyResponsesResponse], error) {
-	return c.listResponses.CallUnary(ctx, req)
-}
-
-// DeleteResponse calls api.v1.SurveyService.DeleteResponse.
-func (c *surveyServiceClient) DeleteResponse(ctx context.Context, req *connect.Request[v1.DeleteSurveyResponseRequest]) (*connect.Response[v1.DeleteSurveyResponseResponse], error) {
-	return c.deleteResponse.CallUnary(ctx, req)
+// NewSurveyServiceClient constructs a client for the api.v1.SurveyService service. Multiple service
+// clients may share a single connect.Client.
+func NewSurveyServiceClient(client *connect.Client) SurveyServiceClient {
+	return &surveyServiceClient{client: client}
 }
 
 // SurveyServiceHandler is an implementation of the api.v1.SurveyService service.
 type SurveyServiceHandler interface {
-	GetSurvey(context.Context, *connect.Request[v1.GetSurveyRequest]) (*connect.Response[v1.GetSurveyResponse], error)
-	UpsertSurvey(context.Context, *connect.Request[v1.UpsertSurveyRequest]) (*connect.Response[v1.UpsertSurveyResponse], error)
-	AddField(context.Context, *connect.Request[v1.AddSurveyFieldRequest]) (*connect.Response[v1.AddSurveyFieldResponse], error)
-	UpdateField(context.Context, *connect.Request[v1.UpdateSurveyFieldRequest]) (*connect.Response[v1.UpdateSurveyFieldResponse], error)
-	RemoveField(context.Context, *connect.Request[v1.RemoveSurveyFieldRequest]) (*connect.Response[v1.RemoveSurveyFieldResponse], error)
-	ReorderField(context.Context, *connect.Request[v1.ReorderSurveyFieldRequest]) (*connect.Response[v1.ReorderSurveyFieldResponse], error)
-	SubmitResponse(context.Context, *connect.Request[v1.SubmitSurveyResponseRequest]) (*connect.Response[v1.SubmitSurveyResponseResponse], error)
-	ListResponses(context.Context, *connect.Request[v1.ListSurveyResponsesRequest]) (*connect.Response[v1.ListSurveyResponsesResponse], error)
-	DeleteResponse(context.Context, *connect.Request[v1.DeleteSurveyResponseRequest]) (*connect.Response[v1.DeleteSurveyResponseResponse], error)
+	GetSurvey(context.Context, *v1.GetSurveyRequest) (*v1.GetSurveyResponse, error)
+	UpsertSurvey(context.Context, *v1.UpsertSurveyRequest) (*v1.UpsertSurveyResponse, error)
+	AddField(context.Context, *v1.AddSurveyFieldRequest) (*v1.AddSurveyFieldResponse, error)
+	UpdateField(context.Context, *v1.UpdateSurveyFieldRequest) (*v1.UpdateSurveyFieldResponse, error)
+	RemoveField(context.Context, *v1.RemoveSurveyFieldRequest) (*v1.RemoveSurveyFieldResponse, error)
+	ReorderField(context.Context, *v1.ReorderSurveyFieldRequest) (*v1.ReorderSurveyFieldResponse, error)
+	SubmitResponse(context.Context, *v1.SubmitSurveyResponseRequest) (*v1.SubmitSurveyResponseResponse, error)
+	ListResponses(context.Context, *v1.ListSurveyResponsesRequest) (*v1.ListSurveyResponsesResponse, error)
+	DeleteResponse(context.Context, *v1.DeleteSurveyResponseRequest) (*v1.DeleteSurveyResponseResponse, error)
 }
 
-// NewSurveyServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewSurveyServiceHandler(svc SurveyServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	surveyServiceGetSurveyHandler := connect.NewUnaryHandler(
-		SurveyServiceGetSurveyProcedure,
-		svc.GetSurvey,
-		connect.WithSchema(surveyServiceGetSurveyMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterSurveyServiceHandler registers svc as the api.v1.SurveyService implementation on server.
+func RegisterSurveyServiceHandler(server *connect.Server, svc SurveyServiceHandler) {
+	adapter := surveyServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: surveyServiceGetSurveySpec(), Handler: adapter.getSurvey},
+		connect.Method{Spec: surveyServiceUpsertSurveySpec(), Handler: adapter.upsertSurvey},
+		connect.Method{Spec: surveyServiceAddFieldSpec(), Handler: adapter.addField},
+		connect.Method{Spec: surveyServiceUpdateFieldSpec(), Handler: adapter.updateField},
+		connect.Method{Spec: surveyServiceRemoveFieldSpec(), Handler: adapter.removeField},
+		connect.Method{Spec: surveyServiceReorderFieldSpec(), Handler: adapter.reorderField},
+		connect.Method{Spec: surveyServiceSubmitResponseSpec(), Handler: adapter.submitResponse},
+		connect.Method{Spec: surveyServiceListResponsesSpec(), Handler: adapter.listResponses},
+		connect.Method{Spec: surveyServiceDeleteResponseSpec(), Handler: adapter.deleteResponse},
 	)
-	surveyServiceUpsertSurveyHandler := connect.NewUnaryHandler(
-		SurveyServiceUpsertSurveyProcedure,
-		svc.UpsertSurvey,
-		connect.WithSchema(surveyServiceUpsertSurveyMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceAddFieldHandler := connect.NewUnaryHandler(
-		SurveyServiceAddFieldProcedure,
-		svc.AddField,
-		connect.WithSchema(surveyServiceAddFieldMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceUpdateFieldHandler := connect.NewUnaryHandler(
-		SurveyServiceUpdateFieldProcedure,
-		svc.UpdateField,
-		connect.WithSchema(surveyServiceUpdateFieldMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceRemoveFieldHandler := connect.NewUnaryHandler(
-		SurveyServiceRemoveFieldProcedure,
-		svc.RemoveField,
-		connect.WithSchema(surveyServiceRemoveFieldMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceReorderFieldHandler := connect.NewUnaryHandler(
-		SurveyServiceReorderFieldProcedure,
-		svc.ReorderField,
-		connect.WithSchema(surveyServiceReorderFieldMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceSubmitResponseHandler := connect.NewUnaryHandler(
-		SurveyServiceSubmitResponseProcedure,
-		svc.SubmitResponse,
-		connect.WithSchema(surveyServiceSubmitResponseMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceListResponsesHandler := connect.NewUnaryHandler(
-		SurveyServiceListResponsesProcedure,
-		svc.ListResponses,
-		connect.WithSchema(surveyServiceListResponsesMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	surveyServiceDeleteResponseHandler := connect.NewUnaryHandler(
-		SurveyServiceDeleteResponseProcedure,
-		svc.DeleteResponse,
-		connect.WithSchema(surveyServiceDeleteResponseMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.SurveyService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case SurveyServiceGetSurveyProcedure:
-			surveyServiceGetSurveyHandler.ServeHTTP(w, r)
-		case SurveyServiceUpsertSurveyProcedure:
-			surveyServiceUpsertSurveyHandler.ServeHTTP(w, r)
-		case SurveyServiceAddFieldProcedure:
-			surveyServiceAddFieldHandler.ServeHTTP(w, r)
-		case SurveyServiceUpdateFieldProcedure:
-			surveyServiceUpdateFieldHandler.ServeHTTP(w, r)
-		case SurveyServiceRemoveFieldProcedure:
-			surveyServiceRemoveFieldHandler.ServeHTTP(w, r)
-		case SurveyServiceReorderFieldProcedure:
-			surveyServiceReorderFieldHandler.ServeHTTP(w, r)
-		case SurveyServiceSubmitResponseProcedure:
-			surveyServiceSubmitResponseHandler.ServeHTTP(w, r)
-		case SurveyServiceListResponsesProcedure:
-			surveyServiceListResponsesHandler.ServeHTTP(w, r)
-		case SurveyServiceDeleteResponseProcedure:
-			surveyServiceDeleteResponseHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedSurveyServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedSurveyServiceHandler struct{}
 
-func (UnimplementedSurveyServiceHandler) GetSurvey(context.Context, *connect.Request[v1.GetSurveyRequest]) (*connect.Response[v1.GetSurveyResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.GetSurvey is not implemented"))
+func (UnimplementedSurveyServiceHandler) GetSurvey(context.Context, *v1.GetSurveyRequest) (*v1.GetSurveyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.GetSurvey is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) UpsertSurvey(context.Context, *connect.Request[v1.UpsertSurveyRequest]) (*connect.Response[v1.UpsertSurveyResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.UpsertSurvey is not implemented"))
+func (UnimplementedSurveyServiceHandler) UpsertSurvey(context.Context, *v1.UpsertSurveyRequest) (*v1.UpsertSurveyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.UpsertSurvey is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) AddField(context.Context, *connect.Request[v1.AddSurveyFieldRequest]) (*connect.Response[v1.AddSurveyFieldResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.AddField is not implemented"))
+func (UnimplementedSurveyServiceHandler) AddField(context.Context, *v1.AddSurveyFieldRequest) (*v1.AddSurveyFieldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.AddField is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) UpdateField(context.Context, *connect.Request[v1.UpdateSurveyFieldRequest]) (*connect.Response[v1.UpdateSurveyFieldResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.UpdateField is not implemented"))
+func (UnimplementedSurveyServiceHandler) UpdateField(context.Context, *v1.UpdateSurveyFieldRequest) (*v1.UpdateSurveyFieldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.UpdateField is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) RemoveField(context.Context, *connect.Request[v1.RemoveSurveyFieldRequest]) (*connect.Response[v1.RemoveSurveyFieldResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.RemoveField is not implemented"))
+func (UnimplementedSurveyServiceHandler) RemoveField(context.Context, *v1.RemoveSurveyFieldRequest) (*v1.RemoveSurveyFieldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.RemoveField is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) ReorderField(context.Context, *connect.Request[v1.ReorderSurveyFieldRequest]) (*connect.Response[v1.ReorderSurveyFieldResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.ReorderField is not implemented"))
+func (UnimplementedSurveyServiceHandler) ReorderField(context.Context, *v1.ReorderSurveyFieldRequest) (*v1.ReorderSurveyFieldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.ReorderField is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) SubmitResponse(context.Context, *connect.Request[v1.SubmitSurveyResponseRequest]) (*connect.Response[v1.SubmitSurveyResponseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.SubmitResponse is not implemented"))
+func (UnimplementedSurveyServiceHandler) SubmitResponse(context.Context, *v1.SubmitSurveyResponseRequest) (*v1.SubmitSurveyResponseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.SubmitResponse is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) ListResponses(context.Context, *connect.Request[v1.ListSurveyResponsesRequest]) (*connect.Response[v1.ListSurveyResponsesResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.ListResponses is not implemented"))
+func (UnimplementedSurveyServiceHandler) ListResponses(context.Context, *v1.ListSurveyResponsesRequest) (*v1.ListSurveyResponsesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.ListResponses is not implemented")
 }
 
-func (UnimplementedSurveyServiceHandler) DeleteResponse(context.Context, *connect.Request[v1.DeleteSurveyResponseRequest]) (*connect.Response[v1.DeleteSurveyResponseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SurveyService.DeleteResponse is not implemented"))
+func (UnimplementedSurveyServiceHandler) DeleteResponse(context.Context, *v1.DeleteSurveyResponseRequest) (*v1.DeleteSurveyResponseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SurveyService.DeleteResponse is not implemented")
+}
+
+type surveyServiceClient struct {
+	client *connect.Client
+}
+
+func (c *surveyServiceClient) GetSurvey(ctx context.Context, req *v1.GetSurveyRequest) (*v1.GetSurveyResponse, error) {
+	var res v1.GetSurveyResponse
+	if err := c.client.CallUnary(ctx, surveyServiceGetSurveySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) UpsertSurvey(ctx context.Context, req *v1.UpsertSurveyRequest) (*v1.UpsertSurveyResponse, error) {
+	var res v1.UpsertSurveyResponse
+	if err := c.client.CallUnary(ctx, surveyServiceUpsertSurveySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) AddField(ctx context.Context, req *v1.AddSurveyFieldRequest) (*v1.AddSurveyFieldResponse, error) {
+	var res v1.AddSurveyFieldResponse
+	if err := c.client.CallUnary(ctx, surveyServiceAddFieldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) UpdateField(ctx context.Context, req *v1.UpdateSurveyFieldRequest) (*v1.UpdateSurveyFieldResponse, error) {
+	var res v1.UpdateSurveyFieldResponse
+	if err := c.client.CallUnary(ctx, surveyServiceUpdateFieldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) RemoveField(ctx context.Context, req *v1.RemoveSurveyFieldRequest) (*v1.RemoveSurveyFieldResponse, error) {
+	var res v1.RemoveSurveyFieldResponse
+	if err := c.client.CallUnary(ctx, surveyServiceRemoveFieldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) ReorderField(ctx context.Context, req *v1.ReorderSurveyFieldRequest) (*v1.ReorderSurveyFieldResponse, error) {
+	var res v1.ReorderSurveyFieldResponse
+	if err := c.client.CallUnary(ctx, surveyServiceReorderFieldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) SubmitResponse(ctx context.Context, req *v1.SubmitSurveyResponseRequest) (*v1.SubmitSurveyResponseResponse, error) {
+	var res v1.SubmitSurveyResponseResponse
+	if err := c.client.CallUnary(ctx, surveyServiceSubmitResponseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) ListResponses(ctx context.Context, req *v1.ListSurveyResponsesRequest) (*v1.ListSurveyResponsesResponse, error) {
+	var res v1.ListSurveyResponsesResponse
+	if err := c.client.CallUnary(ctx, surveyServiceListResponsesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *surveyServiceClient) DeleteResponse(ctx context.Context, req *v1.DeleteSurveyResponseRequest) (*v1.DeleteSurveyResponseResponse, error) {
+	var res v1.DeleteSurveyResponseResponse
+	if err := c.client.CallUnary(ctx, surveyServiceDeleteResponseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type surveyServiceHandler struct{ svc SurveyServiceHandler }
+
+func (h surveyServiceHandler) getSurvey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetSurveyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetSurvey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) upsertSurvey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpsertSurveyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpsertSurvey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) addField(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AddSurveyFieldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AddField(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) updateField(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateSurveyFieldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateField(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) removeField(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RemoveSurveyFieldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveField(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) reorderField(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReorderSurveyFieldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReorderField(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) submitResponse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubmitSurveyResponseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SubmitResponse(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) listResponses(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSurveyResponsesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListResponses(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h surveyServiceHandler) deleteResponse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteSurveyResponseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteResponse(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

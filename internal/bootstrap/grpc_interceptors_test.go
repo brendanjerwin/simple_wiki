@@ -4,15 +4,14 @@ package bootstrap
 import (
 	"context"
 
+	"connectrpc.com/connect/v2"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 	"github.com/jcelliott/lumber"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/metadata"
 )
 
-var _ = Describe("buildGRPCInterceptors", func() {
+var _ = Describe("buildConnectInterceptors", func() {
 	When("test identity metadata is trusted without a Tailscale resolver", func() {
 		var (
 			capturedIdentity tailscale.IdentityValue
@@ -20,51 +19,60 @@ var _ = Describe("buildGRPCInterceptors", func() {
 		)
 
 		BeforeEach(func() {
-			loggingInterceptor := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-				return handler(ctx, req)
+			loggingInterceptor := func(next connect.ServerFunc) connect.ServerFunc {
+				return next
 			}
-			unaryInterceptors, _, buildErr := buildGRPCInterceptors(
+			interceptors, buildErr := buildConnectInterceptors(
 				nil, identityMetadataOptions{TrustMetadata: true}, loggingInterceptor, nil, lumber.NewConsoleLogger(lumber.WARN),
 			)
 			Expect(buildErr).NotTo(HaveOccurred())
-			Expect(unaryInterceptors).To(HaveLen(3))
+			Expect(interceptors).To(HaveLen(3))
 
-			ctx := metadata.NewIncomingContext(context.Background(), metadata.New(map[string]string{
-				"tailscale-user-login": "e2e@example.com",
-				"tailscale-user-name":  "E2E User",
-			}))
-			_, err = unaryInterceptors[1](ctx, nil, &grpc.UnaryServerInfo{}, func(ctx context.Context, _ any) (any, error) {
-				capturedIdentity = tailscale.IdentityFromContext(ctx)
-				return nil, nil
+			info := &connect.CallInfo{}
+			info.RequestHeader().Set("tailscale-user-login", "e2e@example.com")
+			info.RequestHeader().Set("tailscale-user-name", "E2E User")
+
+			srv := connect.NewServer(interceptors...)
+			srv.Register(connect.Method{
+				Spec: connect.Spec{
+					StreamType: connect.StreamTypeUnary,
+					Procedure:  "/test.Svc/Ping",
+				},
+				Handler: func(ctx context.Context, _ connect.Spec, _ connect.ServerStream) error {
+					capturedIdentity = tailscale.IdentityFromContext(ctx)
+					return nil
+				},
 			})
+
+			err = srv.Call(context.Background(), "/test.Svc/Ping", info, nil)
 		})
 
 		It("should not return an error", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		It("should extract identity from metadata", func() {
+		It("should extract identity from request headers", func() {
 			Expect(capturedIdentity.IsAnonymous()).To(BeFalse())
 			Expect(capturedIdentity.LoginName()).To(Equal("e2e@example.com"))
 		})
 	})
 
 	When("test identity metadata is not trusted and there is no Tailscale resolver", func() {
-		var unaryInterceptors []grpc.UnaryServerInterceptor
+		var interceptors []connect.ServerInterceptor
 
 		BeforeEach(func() {
-			loggingInterceptor := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-				return handler(ctx, req)
+			loggingInterceptor := func(next connect.ServerFunc) connect.ServerFunc {
+				return next
 			}
 			var err error
-			unaryInterceptors, _, err = buildGRPCInterceptors(
+			interceptors, err = buildConnectInterceptors(
 				nil, identityMetadataOptions{}, loggingInterceptor, nil, lumber.NewConsoleLogger(lumber.WARN),
 			)
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("should only install instrumentation and logging", func() {
-			Expect(unaryInterceptors).To(HaveLen(2))
+			Expect(interceptors).To(HaveLen(2))
 		})
 	})
 })

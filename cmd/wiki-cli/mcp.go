@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2/connecthttp"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1mcp"
@@ -143,46 +143,48 @@ type apiClients struct {
 	systemInfo     apiv1connect.SystemInfoServiceClient
 }
 
-// createAPIClients creates Connect protocol clients for all wiki services.
-func createAPIClients(httpClient connect.HTTPClient, baseURL string) *apiClients {
+// createAPIClients creates Connect v2 protocol clients for all wiki services,
+// sharing a single underlying *connect.Client.
+func createAPIClients(httpClient connecthttp.HTTPClient, baseURL string) *apiClients {
+	c := newConnectClient(httpClient, baseURL)
 	return &apiClients{
-		agentMetadata:  apiv1connect.NewAgentMetadataServiceClient(httpClient, baseURL),
-		artifact:       apiv1connect.NewPageAppServiceClient(httpClient, baseURL),
-		artifactState:  apiv1connect.NewPageAppStateServiceClient(httpClient, baseURL),
-		chat:           apiv1connect.NewChatServiceClient(httpClient, baseURL),
-		checklist:      apiv1connect.NewChecklistServiceClient(httpClient, baseURL),
-		connector:      apiv1connect.NewConnectorServiceClient(httpClient, baseURL),
-		fileStorage:    apiv1connect.NewFileStorageServiceClient(httpClient, baseURL),
-		frontmatter:    apiv1connect.NewFrontmatterClient(httpClient, baseURL),
-		history:        apiv1connect.NewPageHistoryServiceClient(httpClient, baseURL),
-		inventory:      apiv1connect.NewInventoryManagementServiceClient(httpClient, baseURL),
-		mapService:     apiv1connect.NewMapServiceClient(httpClient, baseURL),
-		pageImport:     apiv1connect.NewPageImportServiceClient(httpClient, baseURL),
-		pageManagement: apiv1connect.NewPageManagementServiceClient(httpClient, baseURL),
-		search:         apiv1connect.NewSearchServiceClient(httpClient, baseURL),
-		survey:         apiv1connect.NewSurveyServiceClient(httpClient, baseURL),
-		systemInfo:     apiv1connect.NewSystemInfoServiceClient(httpClient, baseURL),
+		agentMetadata:  apiv1connect.NewAgentMetadataServiceClient(c),
+		artifact:       apiv1connect.NewPageAppServiceClient(c),
+		artifactState:  apiv1connect.NewPageAppStateServiceClient(c),
+		chat:           apiv1connect.NewChatServiceClient(c),
+		checklist:      apiv1connect.NewChecklistServiceClient(c),
+		connector:      apiv1connect.NewConnectorServiceClient(c),
+		fileStorage:    apiv1connect.NewFileStorageServiceClient(c),
+		frontmatter:    apiv1connect.NewFrontmatterClient(c),
+		history:        apiv1connect.NewPageHistoryServiceClient(c),
+		inventory:      apiv1connect.NewInventoryManagementServiceClient(c),
+		mapService:     apiv1connect.NewMapServiceClient(c),
+		pageImport:     apiv1connect.NewPageImportServiceClient(c),
+		pageManagement: apiv1connect.NewPageManagementServiceClient(c),
+		search:         apiv1connect.NewSearchServiceClient(c),
+		survey:         apiv1connect.NewSurveyServiceClient(c),
+		systemInfo:     apiv1connect.NewSystemInfoServiceClient(c),
 	}
 }
 
 // registerToolHandlers registers all wiki API tools as MCP handlers using Connect protocol.
 func registerToolHandlers(s *mcpserver.MCPServer, clients *apiClients) {
-	apiv1mcp.ForwardToConnectAgentMetadataServiceClient(s, clients.agentMetadata)
-	apiv1mcp.ForwardToConnectPageAppServiceClient(s, clients.artifact)
-	apiv1mcp.ForwardToConnectPageAppStateServiceClient(s, clients.artifactState)
-	apiv1mcp.ForwardToConnectChatServiceClient(s, clients.chat)
-	apiv1mcp.ForwardToConnectChecklistServiceClient(s, clients.checklist)
-	apiv1mcp.ForwardToConnectConnectorServiceClient(s, clients.connector)
-	apiv1mcp.ForwardToConnectFileStorageServiceClient(s, clients.fileStorage)
-	apiv1mcp.ForwardToConnectFrontmatterClient(s, clients.frontmatter)
-	apiv1mcp.ForwardToConnectPageHistoryServiceClient(s, clients.history)
-	apiv1mcp.ForwardToConnectInventoryManagementServiceClient(s, clients.inventory)
-	apiv1mcp.ForwardToConnectMapServiceClient(s, clients.mapService)
-	apiv1mcp.ForwardToConnectPageImportServiceClient(s, clients.pageImport)
-	apiv1mcp.ForwardToConnectPageManagementServiceClient(s, clients.pageManagement)
-	apiv1mcp.ForwardToConnectSearchServiceClient(s, clients.search)
-	apiv1mcp.ForwardToConnectSurveyServiceClient(s, clients.survey)
-	apiv1mcp.ForwardToConnectSystemInfoServiceClient(s, clients.systemInfo)
+	apiv1mcp.RegisterAgentMetadataServiceHandler(s, clients.agentMetadata)
+	apiv1mcp.RegisterPageAppServiceHandler(s, clients.artifact)
+	apiv1mcp.RegisterPageAppStateServiceHandler(s, clients.artifactState)
+	apiv1mcp.RegisterChatServiceHandler(s, clients.chat)
+	apiv1mcp.RegisterChecklistServiceHandler(s, clients.checklist)
+	apiv1mcp.RegisterConnectorServiceHandler(s, clients.connector)
+	apiv1mcp.RegisterFileStorageServiceHandler(s, clients.fileStorage)
+	apiv1mcp.RegisterFrontmatterHandler(s, clients.frontmatter)
+	apiv1mcp.RegisterPageHistoryServiceHandler(s, clients.history)
+	apiv1mcp.RegisterInventoryManagementServiceHandler(s, clients.inventory)
+	apiv1mcp.RegisterMapServiceHandler(s, clients.mapService)
+	apiv1mcp.RegisterPageImportServiceHandler(s, clients.pageImport)
+	apiv1mcp.RegisterPageManagementServiceHandler(s, clients.pageManagement)
+	apiv1mcp.RegisterSearchServiceHandler(s, clients.search)
+	apiv1mcp.RegisterSurveyServiceHandler(s, clients.survey)
+	apiv1mcp.RegisterSystemInfoServiceHandler(s, clients.systemInfo)
 
 	// Replace input schemas that Anthropic's API rejects (top-level
 	// anyOf/oneOf/allOf, emitted by the generator for any request message

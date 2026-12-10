@@ -5,219 +5,225 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// AgentInventoryServiceName is the fully-qualified name of the AgentInventoryService service.
 	AgentInventoryServiceName = "api.v1.AgentInventoryService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AgentInventoryServiceListAgentsProcedure is the fully-qualified name of the
-	// AgentInventoryService's ListAgents RPC.
+	// AgentInventoryServiceListAgentsProcedure is the procedure name of the AgentInventoryService's
+	// ListAgents RPC.
 	AgentInventoryServiceListAgentsProcedure = "/api.v1.AgentInventoryService/ListAgents"
-	// AgentInventoryServiceGetPageAgentProcedure is the fully-qualified name of the
-	// AgentInventoryService's GetPageAgent RPC.
+	// AgentInventoryServiceGetPageAgentProcedure is the procedure name of the AgentInventoryService's
+	// GetPageAgent RPC.
 	AgentInventoryServiceGetPageAgentProcedure = "/api.v1.AgentInventoryService/GetPageAgent"
-	// AgentInventoryServiceSetPageAgentProcedure is the fully-qualified name of the
-	// AgentInventoryService's SetPageAgent RPC.
+	// AgentInventoryServiceSetPageAgentProcedure is the procedure name of the AgentInventoryService's
+	// SetPageAgent RPC.
 	AgentInventoryServiceSetPageAgentProcedure = "/api.v1.AgentInventoryService/SetPageAgent"
-	// AgentInventoryServiceRegisterPoolAgentProcedure is the fully-qualified name of the
+	// AgentInventoryServiceRegisterPoolAgentProcedure is the procedure name of the
 	// AgentInventoryService's RegisterPoolAgent RPC.
 	AgentInventoryServiceRegisterPoolAgentProcedure = "/api.v1.AgentInventoryService/RegisterPoolAgent"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	agentInventoryServiceServiceDescriptor                 = v1.File_api_v1_agent_inventory_proto.Services().ByName("AgentInventoryService")
-	agentInventoryServiceListAgentsMethodDescriptor        = agentInventoryServiceServiceDescriptor.Methods().ByName("ListAgents")
-	agentInventoryServiceGetPageAgentMethodDescriptor      = agentInventoryServiceServiceDescriptor.Methods().ByName("GetPageAgent")
-	agentInventoryServiceSetPageAgentMethodDescriptor      = agentInventoryServiceServiceDescriptor.Methods().ByName("SetPageAgent")
-	agentInventoryServiceRegisterPoolAgentMethodDescriptor = agentInventoryServiceServiceDescriptor.Methods().ByName("RegisterPoolAgent")
+	agentInventoryServiceListAgentsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_inventory_proto.Services().ByName("AgentInventoryService").Methods().ByName("ListAgents"),
+			Procedure:  AgentInventoryServiceListAgentsProcedure,
+		}
+	})
+	agentInventoryServiceGetPageAgentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_inventory_proto.Services().ByName("AgentInventoryService").Methods().ByName("GetPageAgent"),
+			Procedure:  AgentInventoryServiceGetPageAgentProcedure,
+		}
+	})
+	agentInventoryServiceSetPageAgentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_inventory_proto.Services().ByName("AgentInventoryService").Methods().ByName("SetPageAgent"),
+			Procedure:  AgentInventoryServiceSetPageAgentProcedure,
+		}
+	})
+	agentInventoryServiceRegisterPoolAgentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_inventory_proto.Services().ByName("AgentInventoryService").Methods().ByName("RegisterPoolAgent"),
+			Procedure:  AgentInventoryServiceRegisterPoolAgentProcedure,
+		}
+	})
 )
 
 // AgentInventoryServiceClient is a client for the api.v1.AgentInventoryService service.
 type AgentInventoryServiceClient interface {
 	// ListAgents returns all registered agents with live availability.
-	ListAgents(context.Context, *connect.Request[v1.ListAgentsRequest]) (*connect.Response[v1.ListAgentsResponse], error)
+	ListAgents(context.Context, *v1.ListAgentsRequest) (*v1.ListAgentsResponse, error)
 	// GetPageAgent returns the agent currently bound to a page, or the default
 	// agent if no binding has been set yet.
-	GetPageAgent(context.Context, *connect.Request[v1.GetPageAgentRequest]) (*connect.Response[v1.GetPageAgentResponse], error)
+	GetPageAgent(context.Context, *v1.GetPageAgentRequest) (*v1.GetPageAgentResponse, error)
 	// SetPageAgent binds an agent to a page. The binding is written into the
 	// agent.chat_agent frontmatter subtree (with attribution), survives pool
 	// restarts, applies to all participants, and emits a ChatAgentChanged chat
 	// event. Bindings to currently-unavailable agents are accepted (desired
 	// state); only unknown agent IDs are rejected.
-	SetPageAgent(context.Context, *connect.Request[v1.SetPageAgentRequest]) (*connect.Response[v1.SetPageAgentResponse], error)
+	SetPageAgent(context.Context, *v1.SetPageAgentRequest) (*v1.SetPageAgentResponse, error)
 	// RegisterPoolAgent registers a pool daemon's local agent descriptor.
 	// Called by the pool at startup and on every reconnect; idempotent upsert.
-	RegisterPoolAgent(context.Context, *connect.Request[v1.RegisterPoolAgentRequest]) (*connect.Response[v1.RegisterPoolAgentResponse], error)
+	RegisterPoolAgent(context.Context, *v1.RegisterPoolAgentRequest) (*v1.RegisterPoolAgentResponse, error)
 }
 
 // NewAgentInventoryServiceClient constructs a client for the api.v1.AgentInventoryService service.
-// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
-// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewAgentInventoryServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) AgentInventoryServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &agentInventoryServiceClient{
-		listAgents: connect.NewClient[v1.ListAgentsRequest, v1.ListAgentsResponse](
-			httpClient,
-			baseURL+AgentInventoryServiceListAgentsProcedure,
-			connect.WithSchema(agentInventoryServiceListAgentsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getPageAgent: connect.NewClient[v1.GetPageAgentRequest, v1.GetPageAgentResponse](
-			httpClient,
-			baseURL+AgentInventoryServiceGetPageAgentProcedure,
-			connect.WithSchema(agentInventoryServiceGetPageAgentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		setPageAgent: connect.NewClient[v1.SetPageAgentRequest, v1.SetPageAgentResponse](
-			httpClient,
-			baseURL+AgentInventoryServiceSetPageAgentProcedure,
-			connect.WithSchema(agentInventoryServiceSetPageAgentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		registerPoolAgent: connect.NewClient[v1.RegisterPoolAgentRequest, v1.RegisterPoolAgentResponse](
-			httpClient,
-			baseURL+AgentInventoryServiceRegisterPoolAgentProcedure,
-			connect.WithSchema(agentInventoryServiceRegisterPoolAgentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// agentInventoryServiceClient implements AgentInventoryServiceClient.
-type agentInventoryServiceClient struct {
-	listAgents        *connect.Client[v1.ListAgentsRequest, v1.ListAgentsResponse]
-	getPageAgent      *connect.Client[v1.GetPageAgentRequest, v1.GetPageAgentResponse]
-	setPageAgent      *connect.Client[v1.SetPageAgentRequest, v1.SetPageAgentResponse]
-	registerPoolAgent *connect.Client[v1.RegisterPoolAgentRequest, v1.RegisterPoolAgentResponse]
-}
-
-// ListAgents calls api.v1.AgentInventoryService.ListAgents.
-func (c *agentInventoryServiceClient) ListAgents(ctx context.Context, req *connect.Request[v1.ListAgentsRequest]) (*connect.Response[v1.ListAgentsResponse], error) {
-	return c.listAgents.CallUnary(ctx, req)
-}
-
-// GetPageAgent calls api.v1.AgentInventoryService.GetPageAgent.
-func (c *agentInventoryServiceClient) GetPageAgent(ctx context.Context, req *connect.Request[v1.GetPageAgentRequest]) (*connect.Response[v1.GetPageAgentResponse], error) {
-	return c.getPageAgent.CallUnary(ctx, req)
-}
-
-// SetPageAgent calls api.v1.AgentInventoryService.SetPageAgent.
-func (c *agentInventoryServiceClient) SetPageAgent(ctx context.Context, req *connect.Request[v1.SetPageAgentRequest]) (*connect.Response[v1.SetPageAgentResponse], error) {
-	return c.setPageAgent.CallUnary(ctx, req)
-}
-
-// RegisterPoolAgent calls api.v1.AgentInventoryService.RegisterPoolAgent.
-func (c *agentInventoryServiceClient) RegisterPoolAgent(ctx context.Context, req *connect.Request[v1.RegisterPoolAgentRequest]) (*connect.Response[v1.RegisterPoolAgentResponse], error) {
-	return c.registerPoolAgent.CallUnary(ctx, req)
+// Multiple service clients may share a single connect.Client.
+func NewAgentInventoryServiceClient(client *connect.Client) AgentInventoryServiceClient {
+	return &agentInventoryServiceClient{client: client}
 }
 
 // AgentInventoryServiceHandler is an implementation of the api.v1.AgentInventoryService service.
 type AgentInventoryServiceHandler interface {
 	// ListAgents returns all registered agents with live availability.
-	ListAgents(context.Context, *connect.Request[v1.ListAgentsRequest]) (*connect.Response[v1.ListAgentsResponse], error)
+	ListAgents(context.Context, *v1.ListAgentsRequest) (*v1.ListAgentsResponse, error)
 	// GetPageAgent returns the agent currently bound to a page, or the default
 	// agent if no binding has been set yet.
-	GetPageAgent(context.Context, *connect.Request[v1.GetPageAgentRequest]) (*connect.Response[v1.GetPageAgentResponse], error)
+	GetPageAgent(context.Context, *v1.GetPageAgentRequest) (*v1.GetPageAgentResponse, error)
 	// SetPageAgent binds an agent to a page. The binding is written into the
 	// agent.chat_agent frontmatter subtree (with attribution), survives pool
 	// restarts, applies to all participants, and emits a ChatAgentChanged chat
 	// event. Bindings to currently-unavailable agents are accepted (desired
 	// state); only unknown agent IDs are rejected.
-	SetPageAgent(context.Context, *connect.Request[v1.SetPageAgentRequest]) (*connect.Response[v1.SetPageAgentResponse], error)
+	SetPageAgent(context.Context, *v1.SetPageAgentRequest) (*v1.SetPageAgentResponse, error)
 	// RegisterPoolAgent registers a pool daemon's local agent descriptor.
 	// Called by the pool at startup and on every reconnect; idempotent upsert.
-	RegisterPoolAgent(context.Context, *connect.Request[v1.RegisterPoolAgentRequest]) (*connect.Response[v1.RegisterPoolAgentResponse], error)
+	RegisterPoolAgent(context.Context, *v1.RegisterPoolAgentRequest) (*v1.RegisterPoolAgentResponse, error)
 }
 
-// NewAgentInventoryServiceHandler builds an HTTP handler from the service implementation. It
-// returns the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewAgentInventoryServiceHandler(svc AgentInventoryServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	agentInventoryServiceListAgentsHandler := connect.NewUnaryHandler(
-		AgentInventoryServiceListAgentsProcedure,
-		svc.ListAgents,
-		connect.WithSchema(agentInventoryServiceListAgentsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterAgentInventoryServiceHandler registers svc as the api.v1.AgentInventoryService
+// implementation on server.
+func RegisterAgentInventoryServiceHandler(server *connect.Server, svc AgentInventoryServiceHandler) {
+	adapter := agentInventoryServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: agentInventoryServiceListAgentsSpec(), Handler: adapter.listAgents},
+		connect.Method{Spec: agentInventoryServiceGetPageAgentSpec(), Handler: adapter.getPageAgent},
+		connect.Method{Spec: agentInventoryServiceSetPageAgentSpec(), Handler: adapter.setPageAgent},
+		connect.Method{Spec: agentInventoryServiceRegisterPoolAgentSpec(), Handler: adapter.registerPoolAgent},
 	)
-	agentInventoryServiceGetPageAgentHandler := connect.NewUnaryHandler(
-		AgentInventoryServiceGetPageAgentProcedure,
-		svc.GetPageAgent,
-		connect.WithSchema(agentInventoryServiceGetPageAgentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentInventoryServiceSetPageAgentHandler := connect.NewUnaryHandler(
-		AgentInventoryServiceSetPageAgentProcedure,
-		svc.SetPageAgent,
-		connect.WithSchema(agentInventoryServiceSetPageAgentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentInventoryServiceRegisterPoolAgentHandler := connect.NewUnaryHandler(
-		AgentInventoryServiceRegisterPoolAgentProcedure,
-		svc.RegisterPoolAgent,
-		connect.WithSchema(agentInventoryServiceRegisterPoolAgentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.AgentInventoryService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case AgentInventoryServiceListAgentsProcedure:
-			agentInventoryServiceListAgentsHandler.ServeHTTP(w, r)
-		case AgentInventoryServiceGetPageAgentProcedure:
-			agentInventoryServiceGetPageAgentHandler.ServeHTTP(w, r)
-		case AgentInventoryServiceSetPageAgentProcedure:
-			agentInventoryServiceSetPageAgentHandler.ServeHTTP(w, r)
-		case AgentInventoryServiceRegisterPoolAgentProcedure:
-			agentInventoryServiceRegisterPoolAgentHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedAgentInventoryServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentInventoryServiceHandler struct{}
 
-func (UnimplementedAgentInventoryServiceHandler) ListAgents(context.Context, *connect.Request[v1.ListAgentsRequest]) (*connect.Response[v1.ListAgentsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentInventoryService.ListAgents is not implemented"))
+func (UnimplementedAgentInventoryServiceHandler) ListAgents(context.Context, *v1.ListAgentsRequest) (*v1.ListAgentsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentInventoryService.ListAgents is not implemented")
 }
 
-func (UnimplementedAgentInventoryServiceHandler) GetPageAgent(context.Context, *connect.Request[v1.GetPageAgentRequest]) (*connect.Response[v1.GetPageAgentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentInventoryService.GetPageAgent is not implemented"))
+func (UnimplementedAgentInventoryServiceHandler) GetPageAgent(context.Context, *v1.GetPageAgentRequest) (*v1.GetPageAgentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentInventoryService.GetPageAgent is not implemented")
 }
 
-func (UnimplementedAgentInventoryServiceHandler) SetPageAgent(context.Context, *connect.Request[v1.SetPageAgentRequest]) (*connect.Response[v1.SetPageAgentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentInventoryService.SetPageAgent is not implemented"))
+func (UnimplementedAgentInventoryServiceHandler) SetPageAgent(context.Context, *v1.SetPageAgentRequest) (*v1.SetPageAgentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentInventoryService.SetPageAgent is not implemented")
 }
 
-func (UnimplementedAgentInventoryServiceHandler) RegisterPoolAgent(context.Context, *connect.Request[v1.RegisterPoolAgentRequest]) (*connect.Response[v1.RegisterPoolAgentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentInventoryService.RegisterPoolAgent is not implemented"))
+func (UnimplementedAgentInventoryServiceHandler) RegisterPoolAgent(context.Context, *v1.RegisterPoolAgentRequest) (*v1.RegisterPoolAgentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentInventoryService.RegisterPoolAgent is not implemented")
+}
+
+type agentInventoryServiceClient struct {
+	client *connect.Client
+}
+
+func (c *agentInventoryServiceClient) ListAgents(ctx context.Context, req *v1.ListAgentsRequest) (*v1.ListAgentsResponse, error) {
+	var res v1.ListAgentsResponse
+	if err := c.client.CallUnary(ctx, agentInventoryServiceListAgentsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentInventoryServiceClient) GetPageAgent(ctx context.Context, req *v1.GetPageAgentRequest) (*v1.GetPageAgentResponse, error) {
+	var res v1.GetPageAgentResponse
+	if err := c.client.CallUnary(ctx, agentInventoryServiceGetPageAgentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentInventoryServiceClient) SetPageAgent(ctx context.Context, req *v1.SetPageAgentRequest) (*v1.SetPageAgentResponse, error) {
+	var res v1.SetPageAgentResponse
+	if err := c.client.CallUnary(ctx, agentInventoryServiceSetPageAgentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentInventoryServiceClient) RegisterPoolAgent(ctx context.Context, req *v1.RegisterPoolAgentRequest) (*v1.RegisterPoolAgentResponse, error) {
+	var res v1.RegisterPoolAgentResponse
+	if err := c.client.CallUnary(ctx, agentInventoryServiceRegisterPoolAgentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type agentInventoryServiceHandler struct{ svc AgentInventoryServiceHandler }
+
+func (h agentInventoryServiceHandler) listAgents(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAgentsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAgents(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentInventoryServiceHandler) getPageAgent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPageAgentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPageAgent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentInventoryServiceHandler) setPageAgent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetPageAgentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetPageAgent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentInventoryServiceHandler) registerPoolAgent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RegisterPoolAgentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RegisterPoolAgent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

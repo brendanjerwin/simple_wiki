@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"connectrpc.com/connect"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
 	cli "gopkg.in/urfave/cli.v1"
@@ -16,7 +15,7 @@ import (
 const scheduleVerificationTimeoutMs = 10000
 
 type scheduleLister interface {
-	ListSchedules(context.Context, *connect.Request[apiv1.ListSchedulesRequest]) (*connect.Response[apiv1.ListSchedulesResponse], error)
+	ListSchedules(context.Context, *apiv1.ListSchedulesRequest) (*apiv1.ListSchedulesResponse, error)
 }
 
 func buildVerifyScheduleFiredCommand(urlFlag cli.StringFlag) cli.Command {
@@ -62,7 +61,7 @@ Example:
 			if err != nil {
 				return fmt.Errorf("since must be an RFC3339 timestamp: %w", err)
 			}
-			client := apiv1connect.NewAgentMetadataServiceClient(newAgentAwareHTTPClient(http.DefaultClient), c.String("url"))
+			client := apiv1connect.NewAgentMetadataServiceClient(newConnectClient(newAgentAwareHTTPClient(http.DefaultClient), c.String("url")))
 			return runVerifyScheduleFired(context.Background(), client, page, scheduleID, since)
 		},
 	}
@@ -72,14 +71,14 @@ func runVerifyScheduleFired(ctx context.Context, client scheduleLister, page, sc
 	ctx, cancel := context.WithTimeout(ctx, scheduleVerificationTimeoutMs*time.Millisecond)
 	defer cancel()
 
-	resp, err := client.ListSchedules(ctx, connect.NewRequest(&apiv1.ListSchedulesRequest{Page: page}))
+	resp, err := client.ListSchedules(ctx, &apiv1.ListSchedulesRequest{Page: page})
 	if err != nil {
 		return fmt.Errorf("list schedules: %w", err)
 	}
-	if resp == nil || resp.Msg == nil {
+	if resp == nil {
 		return errors.New("list schedules: received nil response from server")
 	}
-	schedule, err := findSchedule(resp.Msg.GetSchedules(), scheduleID)
+	schedule, err := findSchedule(resp.GetSchedules(), scheduleID)
 	if err != nil {
 		return err
 	}

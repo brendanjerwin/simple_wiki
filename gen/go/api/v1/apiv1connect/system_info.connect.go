@@ -5,177 +5,209 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// SystemInfoServiceName is the fully-qualified name of the SystemInfoService service.
 	SystemInfoServiceName = "api.v1.SystemInfoService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// SystemInfoServiceGetVersionProcedure is the fully-qualified name of the SystemInfoService's
-	// GetVersion RPC.
+	// SystemInfoServiceGetVersionProcedure is the procedure name of the SystemInfoService's GetVersion
+	// RPC.
 	SystemInfoServiceGetVersionProcedure = "/api.v1.SystemInfoService/GetVersion"
-	// SystemInfoServiceGetJobStatusProcedure is the fully-qualified name of the SystemInfoService's
+	// SystemInfoServiceGetJobStatusProcedure is the procedure name of the SystemInfoService's
 	// GetJobStatus RPC.
 	SystemInfoServiceGetJobStatusProcedure = "/api.v1.SystemInfoService/GetJobStatus"
-	// SystemInfoServiceStreamJobStatusProcedure is the fully-qualified name of the SystemInfoService's
+	// SystemInfoServiceStreamJobStatusProcedure is the procedure name of the SystemInfoService's
 	// StreamJobStatus RPC.
 	SystemInfoServiceStreamJobStatusProcedure = "/api.v1.SystemInfoService/StreamJobStatus"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	systemInfoServiceServiceDescriptor               = v1.File_api_v1_system_info_proto.Services().ByName("SystemInfoService")
-	systemInfoServiceGetVersionMethodDescriptor      = systemInfoServiceServiceDescriptor.Methods().ByName("GetVersion")
-	systemInfoServiceGetJobStatusMethodDescriptor    = systemInfoServiceServiceDescriptor.Methods().ByName("GetJobStatus")
-	systemInfoServiceStreamJobStatusMethodDescriptor = systemInfoServiceServiceDescriptor.Methods().ByName("StreamJobStatus")
+	systemInfoServiceGetVersionSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_system_info_proto.Services().ByName("SystemInfoService").Methods().ByName("GetVersion"),
+			Procedure:  SystemInfoServiceGetVersionProcedure,
+		}
+	})
+	systemInfoServiceGetJobStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_system_info_proto.Services().ByName("SystemInfoService").Methods().ByName("GetJobStatus"),
+			Procedure:  SystemInfoServiceGetJobStatusProcedure,
+		}
+	})
+	systemInfoServiceStreamJobStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_system_info_proto.Services().ByName("SystemInfoService").Methods().ByName("StreamJobStatus"),
+			Procedure:  SystemInfoServiceStreamJobStatusProcedure,
+		}
+	})
 )
 
 // SystemInfoServiceClient is a client for the api.v1.SystemInfoService service.
 type SystemInfoServiceClient interface {
 	// GetVersion — see (api.v1.description).
-	GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error)
+	GetVersion(context.Context, *v1.GetVersionRequest) (*v1.GetVersionResponse, error)
 	// GetJobStatus — see (api.v1.description).
-	GetJobStatus(context.Context, *connect.Request[v1.GetJobStatusRequest]) (*connect.Response[v1.GetJobStatusResponse], error)
+	GetJobStatus(context.Context, *v1.GetJobStatusRequest) (*v1.GetJobStatusResponse, error)
 	// StreamJobStatus provides real-time streaming updates of job queue status.
 	// The stream will automatically terminate when all queues are idle.
-	StreamJobStatus(context.Context, *connect.Request[v1.StreamJobStatusRequest]) (*connect.ServerStreamForClient[v1.GetJobStatusResponse], error)
+	StreamJobStatus(context.Context, *v1.StreamJobStatusRequest) (SystemInfoServiceStreamJobStatusClientStream, error)
 }
 
-// NewSystemInfoServiceClient constructs a client for the api.v1.SystemInfoService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewSystemInfoServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) SystemInfoServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &systemInfoServiceClient{
-		getVersion: connect.NewClient[v1.GetVersionRequest, v1.GetVersionResponse](
-			httpClient,
-			baseURL+SystemInfoServiceGetVersionProcedure,
-			connect.WithSchema(systemInfoServiceGetVersionMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getJobStatus: connect.NewClient[v1.GetJobStatusRequest, v1.GetJobStatusResponse](
-			httpClient,
-			baseURL+SystemInfoServiceGetJobStatusProcedure,
-			connect.WithSchema(systemInfoServiceGetJobStatusMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		streamJobStatus: connect.NewClient[v1.StreamJobStatusRequest, v1.GetJobStatusResponse](
-			httpClient,
-			baseURL+SystemInfoServiceStreamJobStatusProcedure,
-			connect.WithSchema(systemInfoServiceStreamJobStatusMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewSystemInfoServiceClient constructs a client for the api.v1.SystemInfoService service. Multiple
+// service clients may share a single connect.Client.
+func NewSystemInfoServiceClient(client *connect.Client) SystemInfoServiceClient {
+	return &systemInfoServiceClient{client: client}
+}
+
+// SystemInfoServiceStreamJobStatusClientStream is the client stream for the SystemInfoService's
+// StreamJobStatus RPC.
+type SystemInfoServiceStreamJobStatusClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SystemInfoServiceStreamJobStatusClientStream) Receive() (*v1.GetJobStatusResponse, error) {
+	var res v1.GetJobStatusResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// systemInfoServiceClient implements SystemInfoServiceClient.
-type systemInfoServiceClient struct {
-	getVersion      *connect.Client[v1.GetVersionRequest, v1.GetVersionResponse]
-	getJobStatus    *connect.Client[v1.GetJobStatusRequest, v1.GetJobStatusResponse]
-	streamJobStatus *connect.Client[v1.StreamJobStatusRequest, v1.GetJobStatusResponse]
-}
-
-// GetVersion calls api.v1.SystemInfoService.GetVersion.
-func (c *systemInfoServiceClient) GetVersion(ctx context.Context, req *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error) {
-	return c.getVersion.CallUnary(ctx, req)
-}
-
-// GetJobStatus calls api.v1.SystemInfoService.GetJobStatus.
-func (c *systemInfoServiceClient) GetJobStatus(ctx context.Context, req *connect.Request[v1.GetJobStatusRequest]) (*connect.Response[v1.GetJobStatusResponse], error) {
-	return c.getJobStatus.CallUnary(ctx, req)
-}
-
-// StreamJobStatus calls api.v1.SystemInfoService.StreamJobStatus.
-func (c *systemInfoServiceClient) StreamJobStatus(ctx context.Context, req *connect.Request[v1.StreamJobStatusRequest]) (*connect.ServerStreamForClient[v1.GetJobStatusResponse], error) {
-	return c.streamJobStatus.CallServerStream(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SystemInfoServiceStreamJobStatusClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // SystemInfoServiceHandler is an implementation of the api.v1.SystemInfoService service.
 type SystemInfoServiceHandler interface {
 	// GetVersion — see (api.v1.description).
-	GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error)
+	GetVersion(context.Context, *v1.GetVersionRequest) (*v1.GetVersionResponse, error)
 	// GetJobStatus — see (api.v1.description).
-	GetJobStatus(context.Context, *connect.Request[v1.GetJobStatusRequest]) (*connect.Response[v1.GetJobStatusResponse], error)
+	GetJobStatus(context.Context, *v1.GetJobStatusRequest) (*v1.GetJobStatusResponse, error)
 	// StreamJobStatus provides real-time streaming updates of job queue status.
 	// The stream will automatically terminate when all queues are idle.
-	StreamJobStatus(context.Context, *connect.Request[v1.StreamJobStatusRequest], *connect.ServerStream[v1.GetJobStatusResponse]) error
+	StreamJobStatus(context.Context, *v1.StreamJobStatusRequest, SystemInfoServiceStreamJobStatusServerStream) error
 }
 
-// NewSystemInfoServiceHandler builds an HTTP handler from the service implementation. It returns
-// the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewSystemInfoServiceHandler(svc SystemInfoServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	systemInfoServiceGetVersionHandler := connect.NewUnaryHandler(
-		SystemInfoServiceGetVersionProcedure,
-		svc.GetVersion,
-		connect.WithSchema(systemInfoServiceGetVersionMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterSystemInfoServiceHandler registers svc as the api.v1.SystemInfoService implementation on
+// server.
+func RegisterSystemInfoServiceHandler(server *connect.Server, svc SystemInfoServiceHandler) {
+	adapter := systemInfoServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: systemInfoServiceGetVersionSpec(), Handler: adapter.getVersion},
+		connect.Method{Spec: systemInfoServiceGetJobStatusSpec(), Handler: adapter.getJobStatus},
+		connect.Method{Spec: systemInfoServiceStreamJobStatusSpec(), Handler: adapter.streamJobStatus},
 	)
-	systemInfoServiceGetJobStatusHandler := connect.NewUnaryHandler(
-		SystemInfoServiceGetJobStatusProcedure,
-		svc.GetJobStatus,
-		connect.WithSchema(systemInfoServiceGetJobStatusMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	systemInfoServiceStreamJobStatusHandler := connect.NewServerStreamHandler(
-		SystemInfoServiceStreamJobStatusProcedure,
-		svc.StreamJobStatus,
-		connect.WithSchema(systemInfoServiceStreamJobStatusMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.SystemInfoService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case SystemInfoServiceGetVersionProcedure:
-			systemInfoServiceGetVersionHandler.ServeHTTP(w, r)
-		case SystemInfoServiceGetJobStatusProcedure:
-			systemInfoServiceGetJobStatusHandler.ServeHTTP(w, r)
-		case SystemInfoServiceStreamJobStatusProcedure:
-			systemInfoServiceStreamJobStatusHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// SystemInfoServiceStreamJobStatusServerStream is the server stream for the SystemInfoService's
+// StreamJobStatus RPC.
+type SystemInfoServiceStreamJobStatusServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SystemInfoServiceStreamJobStatusServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SystemInfoServiceStreamJobStatusServerStream) Send(res *v1.GetJobStatusResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedSystemInfoServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedSystemInfoServiceHandler struct{}
 
-func (UnimplementedSystemInfoServiceHandler) GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SystemInfoService.GetVersion is not implemented"))
+func (UnimplementedSystemInfoServiceHandler) GetVersion(context.Context, *v1.GetVersionRequest) (*v1.GetVersionResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SystemInfoService.GetVersion is not implemented")
 }
 
-func (UnimplementedSystemInfoServiceHandler) GetJobStatus(context.Context, *connect.Request[v1.GetJobStatusRequest]) (*connect.Response[v1.GetJobStatusResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SystemInfoService.GetJobStatus is not implemented"))
+func (UnimplementedSystemInfoServiceHandler) GetJobStatus(context.Context, *v1.GetJobStatusRequest) (*v1.GetJobStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SystemInfoService.GetJobStatus is not implemented")
 }
 
-func (UnimplementedSystemInfoServiceHandler) StreamJobStatus(context.Context, *connect.Request[v1.StreamJobStatusRequest], *connect.ServerStream[v1.GetJobStatusResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.SystemInfoService.StreamJobStatus is not implemented"))
+func (UnimplementedSystemInfoServiceHandler) StreamJobStatus(context.Context, *v1.StreamJobStatusRequest, SystemInfoServiceStreamJobStatusServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.SystemInfoService.StreamJobStatus is not implemented")
+}
+
+type systemInfoServiceClient struct {
+	client *connect.Client
+}
+
+func (c *systemInfoServiceClient) GetVersion(ctx context.Context, req *v1.GetVersionRequest) (*v1.GetVersionResponse, error) {
+	var res v1.GetVersionResponse
+	if err := c.client.CallUnary(ctx, systemInfoServiceGetVersionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *systemInfoServiceClient) GetJobStatus(ctx context.Context, req *v1.GetJobStatusRequest) (*v1.GetJobStatusResponse, error) {
+	var res v1.GetJobStatusResponse
+	if err := c.client.CallUnary(ctx, systemInfoServiceGetJobStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *systemInfoServiceClient) StreamJobStatus(ctx context.Context, req *v1.StreamJobStatusRequest) (SystemInfoServiceStreamJobStatusClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, systemInfoServiceStreamJobStatusSpec(), req)
+	if err != nil {
+		return SystemInfoServiceStreamJobStatusClientStream{}, err
+	}
+	return SystemInfoServiceStreamJobStatusClientStream{stream: stream}, nil
+}
+
+type systemInfoServiceHandler struct{ svc SystemInfoServiceHandler }
+
+func (h systemInfoServiceHandler) getVersion(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetVersionRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetVersion(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h systemInfoServiceHandler) getJobStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetJobStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetJobStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h systemInfoServiceHandler) streamJobStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StreamJobStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.StreamJobStatus(ctx, &req, SystemInfoServiceStreamJobStatusServerStream{stream: stream})
 }

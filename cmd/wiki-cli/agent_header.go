@@ -4,7 +4,8 @@ import (
 	"net/http"
 	"os"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 )
@@ -54,5 +55,10 @@ func newAgentAwareHTTPClient(base *http.Client) *http.Client {
 	return out
 }
 
-// Compile-time check that *http.Client satisfies connect.HTTPClient.
-var _ connect.HTTPClient = (*http.Client)(nil)
+// newConnectClient constructs a Connect v2 client over HTTP for baseURL.
+func newConnectClient(httpClient connecthttp.HTTPClient, baseURL string, opts ...connecthttp.Option) *connect.Client {
+	return connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, opts...))
+}
+
+// Compile-time check that *http.Client satisfies connecthttp.HTTPClient.
+var _ connecthttp.HTTPClient = (*http.Client)(nil)

@@ -4,8 +4,9 @@ go 1.27.5
 
 require (
 	connectrpc.com/connect v1.21.1
-	connectrpc.com/grpcreflect v1.3.0
-	connectrpc.com/vanguard v0.4.0
+	connectrpc.com/connect/v2 v2.2.0
+	connectrpc.com/grpcreflect/v2 v2.0.0
+	connectrpc.com/vanguard v0.6.0
 	github.com/adrg/frontmatter v0.2.0
 	github.com/blevesearch/bleve v1.0.14
 	github.com/coder/acp-go-sdk v0.20.0

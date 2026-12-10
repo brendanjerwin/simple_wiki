@@ -6,7 +6,6 @@ import (
 	"io"
 	"time"
 
-	"connectrpc.com/connect"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -250,15 +249,15 @@ type stubScheduleLister struct {
 	returnNilResponse bool
 }
 
-func (s *stubScheduleLister) ListSchedules(_ context.Context, req *connect.Request[apiv1.ListSchedulesRequest]) (*connect.Response[apiv1.ListSchedulesResponse], error) {
-	s.page = req.Msg.GetPage()
+func (s *stubScheduleLister) ListSchedules(_ context.Context, req *apiv1.ListSchedulesRequest) (*apiv1.ListSchedulesResponse, error) {
+	s.page = req.GetPage()
 	if s.err != nil {
 		return nil, s.err
 	}
 	if s.returnNilResponse {
 		return nil, nil
 	}
-	return connect.NewResponse(s.response), nil
+	return s.response, nil
 }
 
 func runVerifyScheduleCommand(args ...string) error {

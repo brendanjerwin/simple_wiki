@@ -7,10 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/vanguard/vanguardgrpc"
 	"github.com/jcelliott/lumber"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/internal/bootstrap"
@@ -37,17 +38,17 @@ var _ = Describe("HTTP handler chain", func() {
 			site, err := server.NewSite(tmpDir, "testpage", 0, "secret", lumber.NewConsoleLogger(lumber.WARN))
 			Expect(err).NotTo(HaveOccurred())
 
-			grpcServer := grpc.NewServer()
-			apiv1.RegisterFileStorageServiceServer(grpcServer, nil)
-			apiv1.RegisterFrontmatterServer(grpcServer, nil)
-			apiv1.RegisterInventoryManagementServiceServer(grpcServer, nil)
-			apiv1.RegisterPageImportServiceServer(grpcServer, nil)
-			apiv1.RegisterPageManagementServiceServer(grpcServer, nil)
-			apiv1.RegisterSearchServiceServer(grpcServer, nil)
-			apiv1.RegisterSystemInfoServiceServer(grpcServer, nil)
+			connectServer := connect.NewServer()
+			registrar := vanguardgrpc.NewServiceRegistrar(connectServer)
+			apiv1.RegisterFileStorageServiceServer(registrar, apiv1.UnimplementedFileStorageServiceServer{})
+			apiv1.RegisterFrontmatterServer(registrar, apiv1.UnimplementedFrontmatterServer{})
+			apiv1.RegisterInventoryManagementServiceServer(registrar, apiv1.UnimplementedInventoryManagementServiceServer{})
+			apiv1.RegisterPageImportServiceServer(registrar, apiv1.UnimplementedPageImportServiceServer{})
+			apiv1.RegisterPageManagementServiceServer(registrar, apiv1.UnimplementedPageManagementServiceServer{})
+			apiv1.RegisterSearchServiceServer(registrar, apiv1.UnimplementedSearchServiceServer{})
+			apiv1.RegisterSystemInfoServiceServer(registrar, apiv1.UnimplementedSystemInfoServiceServer{})
 
-			handler, err := bootstrap.BuildVanguardTranscoder(grpcServer, site.GinRouter())
-			Expect(err).NotTo(HaveOccurred())
+			handler := bootstrap.BuildConnectHandler(connectServer, site.GinRouter())
 
 			testServer := httptest.NewServer(handler)
 			DeferCleanup(testServer.Close)

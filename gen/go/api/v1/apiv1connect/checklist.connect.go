@@ -5,431 +5,516 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// ChecklistServiceName is the fully-qualified name of the ChecklistService service.
 	ChecklistServiceName = "api.v1.ChecklistService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ChecklistServiceAddItemProcedure is the fully-qualified name of the ChecklistService's AddItem
-	// RPC.
+	// ChecklistServiceAddItemProcedure is the procedure name of the ChecklistService's AddItem RPC.
 	ChecklistServiceAddItemProcedure = "/api.v1.ChecklistService/AddItem"
-	// ChecklistServiceUpdateItemProcedure is the fully-qualified name of the ChecklistService's
-	// UpdateItem RPC.
+	// ChecklistServiceUpdateItemProcedure is the procedure name of the ChecklistService's UpdateItem
+	// RPC.
 	ChecklistServiceUpdateItemProcedure = "/api.v1.ChecklistService/UpdateItem"
-	// ChecklistServiceToggleItemProcedure is the fully-qualified name of the ChecklistService's
-	// ToggleItem RPC.
+	// ChecklistServiceToggleItemProcedure is the procedure name of the ChecklistService's ToggleItem
+	// RPC.
 	ChecklistServiceToggleItemProcedure = "/api.v1.ChecklistService/ToggleItem"
-	// ChecklistServiceDeleteItemProcedure is the fully-qualified name of the ChecklistService's
-	// DeleteItem RPC.
+	// ChecklistServiceDeleteItemProcedure is the procedure name of the ChecklistService's DeleteItem
+	// RPC.
 	ChecklistServiceDeleteItemProcedure = "/api.v1.ChecklistService/DeleteItem"
-	// ChecklistServiceDeleteItemsProcedure is the fully-qualified name of the ChecklistService's
-	// DeleteItems RPC.
+	// ChecklistServiceDeleteItemsProcedure is the procedure name of the ChecklistService's DeleteItems
+	// RPC.
 	ChecklistServiceDeleteItemsProcedure = "/api.v1.ChecklistService/DeleteItems"
-	// ChecklistServiceDeduplicateItemsProcedure is the fully-qualified name of the ChecklistService's
+	// ChecklistServiceDeduplicateItemsProcedure is the procedure name of the ChecklistService's
 	// DeduplicateItems RPC.
 	ChecklistServiceDeduplicateItemsProcedure = "/api.v1.ChecklistService/DeduplicateItems"
-	// ChecklistServiceReorderItemProcedure is the fully-qualified name of the ChecklistService's
-	// ReorderItem RPC.
+	// ChecklistServiceReorderItemProcedure is the procedure name of the ChecklistService's ReorderItem
+	// RPC.
 	ChecklistServiceReorderItemProcedure = "/api.v1.ChecklistService/ReorderItem"
-	// ChecklistServiceRenameChecklistProcedure is the fully-qualified name of the ChecklistService's
+	// ChecklistServiceRenameChecklistProcedure is the procedure name of the ChecklistService's
 	// RenameChecklist RPC.
 	ChecklistServiceRenameChecklistProcedure = "/api.v1.ChecklistService/RenameChecklist"
-	// ChecklistServiceListItemsProcedure is the fully-qualified name of the ChecklistService's
-	// ListItems RPC.
+	// ChecklistServiceListItemsProcedure is the procedure name of the ChecklistService's ListItems RPC.
 	ChecklistServiceListItemsProcedure = "/api.v1.ChecklistService/ListItems"
-	// ChecklistServiceGetChecklistsProcedure is the fully-qualified name of the ChecklistService's
+	// ChecklistServiceGetChecklistsProcedure is the procedure name of the ChecklistService's
 	// GetChecklists RPC.
 	ChecklistServiceGetChecklistsProcedure = "/api.v1.ChecklistService/GetChecklists"
-	// ChecklistServiceWatchListProcedure is the fully-qualified name of the ChecklistService's
-	// WatchList RPC.
+	// ChecklistServiceWatchListProcedure is the procedure name of the ChecklistService's WatchList RPC.
 	ChecklistServiceWatchListProcedure = "/api.v1.ChecklistService/WatchList"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	checklistServiceServiceDescriptor                = v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService")
-	checklistServiceAddItemMethodDescriptor          = checklistServiceServiceDescriptor.Methods().ByName("AddItem")
-	checklistServiceUpdateItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("UpdateItem")
-	checklistServiceToggleItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("ToggleItem")
-	checklistServiceDeleteItemMethodDescriptor       = checklistServiceServiceDescriptor.Methods().ByName("DeleteItem")
-	checklistServiceDeleteItemsMethodDescriptor      = checklistServiceServiceDescriptor.Methods().ByName("DeleteItems")
-	checklistServiceDeduplicateItemsMethodDescriptor = checklistServiceServiceDescriptor.Methods().ByName("DeduplicateItems")
-	checklistServiceReorderItemMethodDescriptor      = checklistServiceServiceDescriptor.Methods().ByName("ReorderItem")
-	checklistServiceRenameChecklistMethodDescriptor  = checklistServiceServiceDescriptor.Methods().ByName("RenameChecklist")
-	checklistServiceListItemsMethodDescriptor        = checklistServiceServiceDescriptor.Methods().ByName("ListItems")
-	checklistServiceGetChecklistsMethodDescriptor    = checklistServiceServiceDescriptor.Methods().ByName("GetChecklists")
-	checklistServiceWatchListMethodDescriptor        = checklistServiceServiceDescriptor.Methods().ByName("WatchList")
+	checklistServiceAddItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("AddItem"),
+			Procedure:  ChecklistServiceAddItemProcedure,
+		}
+	})
+	checklistServiceUpdateItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("UpdateItem"),
+			Procedure:  ChecklistServiceUpdateItemProcedure,
+		}
+	})
+	checklistServiceToggleItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("ToggleItem"),
+			Procedure:  ChecklistServiceToggleItemProcedure,
+		}
+	})
+	checklistServiceDeleteItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("DeleteItem"),
+			Procedure:  ChecklistServiceDeleteItemProcedure,
+		}
+	})
+	checklistServiceDeleteItemsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("DeleteItems"),
+			Procedure:  ChecklistServiceDeleteItemsProcedure,
+		}
+	})
+	checklistServiceDeduplicateItemsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("DeduplicateItems"),
+			Procedure:  ChecklistServiceDeduplicateItemsProcedure,
+		}
+	})
+	checklistServiceReorderItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("ReorderItem"),
+			Procedure:  ChecklistServiceReorderItemProcedure,
+		}
+	})
+	checklistServiceRenameChecklistSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("RenameChecklist"),
+			Procedure:  ChecklistServiceRenameChecklistProcedure,
+		}
+	})
+	checklistServiceListItemsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("ListItems"),
+			Procedure:  ChecklistServiceListItemsProcedure,
+		}
+	})
+	checklistServiceGetChecklistsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("GetChecklists"),
+			Procedure:  ChecklistServiceGetChecklistsProcedure,
+		}
+	})
+	checklistServiceWatchListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_checklist_proto.Services().ByName("ChecklistService").Methods().ByName("WatchList"),
+			Procedure:  ChecklistServiceWatchListProcedure,
+		}
+	})
 )
 
 // ChecklistServiceClient is a client for the api.v1.ChecklistService service.
 type ChecklistServiceClient interface {
 	// AddItem — see (api.v1.description).
-	AddItem(context.Context, *connect.Request[v1.AddItemRequest]) (*connect.Response[v1.AddItemResponse], error)
+	AddItem(context.Context, *v1.AddItemRequest) (*v1.AddItemResponse, error)
 	// UpdateItem — see (api.v1.description).
-	UpdateItem(context.Context, *connect.Request[v1.UpdateItemRequest]) (*connect.Response[v1.UpdateItemResponse], error)
+	UpdateItem(context.Context, *v1.UpdateItemRequest) (*v1.UpdateItemResponse, error)
 	// ToggleItem — see (api.v1.description).
-	ToggleItem(context.Context, *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error)
+	ToggleItem(context.Context, *v1.ToggleItemRequest) (*v1.ToggleItemResponse, error)
 	// DeleteItem — see (api.v1.description).
-	DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error)
+	DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error)
 	// DeleteItems — see (api.v1.description).
-	DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error)
+	DeleteItems(context.Context, *v1.DeleteItemsRequest) (*v1.DeleteItemsResponse, error)
 	// DeduplicateItems — see (api.v1.description).
-	DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error)
+	DeduplicateItems(context.Context, *v1.DeduplicateItemsRequest) (*v1.DeduplicateItemsResponse, error)
 	// ReorderItem — see (api.v1.description).
-	ReorderItem(context.Context, *connect.Request[v1.ReorderItemRequest]) (*connect.Response[v1.ReorderItemResponse], error)
+	ReorderItem(context.Context, *v1.ReorderItemRequest) (*v1.ReorderItemResponse, error)
 	// RenameChecklist — see (api.v1.description).
-	RenameChecklist(context.Context, *connect.Request[v1.RenameChecklistRequest]) (*connect.Response[v1.RenameChecklistResponse], error)
+	RenameChecklist(context.Context, *v1.RenameChecklistRequest) (*v1.RenameChecklistResponse, error)
 	// ListItems — see (api.v1.description).
-	ListItems(context.Context, *connect.Request[v1.ListItemsRequest]) (*connect.Response[v1.ListItemsResponse], error)
+	ListItems(context.Context, *v1.ListItemsRequest) (*v1.ListItemsResponse, error)
 	// GetChecklists — see (api.v1.description).
-	GetChecklists(context.Context, *connect.Request[v1.GetChecklistsRequest]) (*connect.Response[v1.GetChecklistsResponse], error)
+	GetChecklists(context.Context, *v1.GetChecklistsRequest) (*v1.GetChecklistsResponse, error)
 	// WatchList — see (api.v1.description).
-	WatchList(context.Context, *connect.Request[v1.WatchListRequest]) (*connect.ServerStreamForClient[v1.WatchListResponse], error)
+	WatchList(context.Context, *v1.WatchListRequest) (ChecklistServiceWatchListClientStream, error)
 }
 
-// NewChecklistServiceClient constructs a client for the api.v1.ChecklistService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewChecklistServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ChecklistServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &checklistServiceClient{
-		addItem: connect.NewClient[v1.AddItemRequest, v1.AddItemResponse](
-			httpClient,
-			baseURL+ChecklistServiceAddItemProcedure,
-			connect.WithSchema(checklistServiceAddItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updateItem: connect.NewClient[v1.UpdateItemRequest, v1.UpdateItemResponse](
-			httpClient,
-			baseURL+ChecklistServiceUpdateItemProcedure,
-			connect.WithSchema(checklistServiceUpdateItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		toggleItem: connect.NewClient[v1.ToggleItemRequest, v1.ToggleItemResponse](
-			httpClient,
-			baseURL+ChecklistServiceToggleItemProcedure,
-			connect.WithSchema(checklistServiceToggleItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deleteItem: connect.NewClient[v1.DeleteItemRequest, v1.DeleteItemResponse](
-			httpClient,
-			baseURL+ChecklistServiceDeleteItemProcedure,
-			connect.WithSchema(checklistServiceDeleteItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deleteItems: connect.NewClient[v1.DeleteItemsRequest, v1.DeleteItemsResponse](
-			httpClient,
-			baseURL+ChecklistServiceDeleteItemsProcedure,
-			connect.WithSchema(checklistServiceDeleteItemsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deduplicateItems: connect.NewClient[v1.DeduplicateItemsRequest, v1.DeduplicateItemsResponse](
-			httpClient,
-			baseURL+ChecklistServiceDeduplicateItemsProcedure,
-			connect.WithSchema(checklistServiceDeduplicateItemsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		reorderItem: connect.NewClient[v1.ReorderItemRequest, v1.ReorderItemResponse](
-			httpClient,
-			baseURL+ChecklistServiceReorderItemProcedure,
-			connect.WithSchema(checklistServiceReorderItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		renameChecklist: connect.NewClient[v1.RenameChecklistRequest, v1.RenameChecklistResponse](
-			httpClient,
-			baseURL+ChecklistServiceRenameChecklistProcedure,
-			connect.WithSchema(checklistServiceRenameChecklistMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listItems: connect.NewClient[v1.ListItemsRequest, v1.ListItemsResponse](
-			httpClient,
-			baseURL+ChecklistServiceListItemsProcedure,
-			connect.WithSchema(checklistServiceListItemsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChecklists: connect.NewClient[v1.GetChecklistsRequest, v1.GetChecklistsResponse](
-			httpClient,
-			baseURL+ChecklistServiceGetChecklistsProcedure,
-			connect.WithSchema(checklistServiceGetChecklistsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		watchList: connect.NewClient[v1.WatchListRequest, v1.WatchListResponse](
-			httpClient,
-			baseURL+ChecklistServiceWatchListProcedure,
-			connect.WithSchema(checklistServiceWatchListMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewChecklistServiceClient constructs a client for the api.v1.ChecklistService service. Multiple
+// service clients may share a single connect.Client.
+func NewChecklistServiceClient(client *connect.Client) ChecklistServiceClient {
+	return &checklistServiceClient{client: client}
+}
+
+// ChecklistServiceWatchListClientStream is the client stream for the ChecklistService's WatchList
+// RPC.
+type ChecklistServiceWatchListClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ChecklistServiceWatchListClientStream) Receive() (*v1.WatchListResponse, error) {
+	var res v1.WatchListResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// checklistServiceClient implements ChecklistServiceClient.
-type checklistServiceClient struct {
-	addItem          *connect.Client[v1.AddItemRequest, v1.AddItemResponse]
-	updateItem       *connect.Client[v1.UpdateItemRequest, v1.UpdateItemResponse]
-	toggleItem       *connect.Client[v1.ToggleItemRequest, v1.ToggleItemResponse]
-	deleteItem       *connect.Client[v1.DeleteItemRequest, v1.DeleteItemResponse]
-	deleteItems      *connect.Client[v1.DeleteItemsRequest, v1.DeleteItemsResponse]
-	deduplicateItems *connect.Client[v1.DeduplicateItemsRequest, v1.DeduplicateItemsResponse]
-	reorderItem      *connect.Client[v1.ReorderItemRequest, v1.ReorderItemResponse]
-	renameChecklist  *connect.Client[v1.RenameChecklistRequest, v1.RenameChecklistResponse]
-	listItems        *connect.Client[v1.ListItemsRequest, v1.ListItemsResponse]
-	getChecklists    *connect.Client[v1.GetChecklistsRequest, v1.GetChecklistsResponse]
-	watchList        *connect.Client[v1.WatchListRequest, v1.WatchListResponse]
-}
-
-// AddItem calls api.v1.ChecklistService.AddItem.
-func (c *checklistServiceClient) AddItem(ctx context.Context, req *connect.Request[v1.AddItemRequest]) (*connect.Response[v1.AddItemResponse], error) {
-	return c.addItem.CallUnary(ctx, req)
-}
-
-// UpdateItem calls api.v1.ChecklistService.UpdateItem.
-func (c *checklistServiceClient) UpdateItem(ctx context.Context, req *connect.Request[v1.UpdateItemRequest]) (*connect.Response[v1.UpdateItemResponse], error) {
-	return c.updateItem.CallUnary(ctx, req)
-}
-
-// ToggleItem calls api.v1.ChecklistService.ToggleItem.
-func (c *checklistServiceClient) ToggleItem(ctx context.Context, req *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error) {
-	return c.toggleItem.CallUnary(ctx, req)
-}
-
-// DeleteItem calls api.v1.ChecklistService.DeleteItem.
-func (c *checklistServiceClient) DeleteItem(ctx context.Context, req *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error) {
-	return c.deleteItem.CallUnary(ctx, req)
-}
-
-// DeleteItems calls api.v1.ChecklistService.DeleteItems.
-func (c *checklistServiceClient) DeleteItems(ctx context.Context, req *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error) {
-	return c.deleteItems.CallUnary(ctx, req)
-}
-
-// DeduplicateItems calls api.v1.ChecklistService.DeduplicateItems.
-func (c *checklistServiceClient) DeduplicateItems(ctx context.Context, req *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error) {
-	return c.deduplicateItems.CallUnary(ctx, req)
-}
-
-// ReorderItem calls api.v1.ChecklistService.ReorderItem.
-func (c *checklistServiceClient) ReorderItem(ctx context.Context, req *connect.Request[v1.ReorderItemRequest]) (*connect.Response[v1.ReorderItemResponse], error) {
-	return c.reorderItem.CallUnary(ctx, req)
-}
-
-// RenameChecklist calls api.v1.ChecklistService.RenameChecklist.
-func (c *checklistServiceClient) RenameChecklist(ctx context.Context, req *connect.Request[v1.RenameChecklistRequest]) (*connect.Response[v1.RenameChecklistResponse], error) {
-	return c.renameChecklist.CallUnary(ctx, req)
-}
-
-// ListItems calls api.v1.ChecklistService.ListItems.
-func (c *checklistServiceClient) ListItems(ctx context.Context, req *connect.Request[v1.ListItemsRequest]) (*connect.Response[v1.ListItemsResponse], error) {
-	return c.listItems.CallUnary(ctx, req)
-}
-
-// GetChecklists calls api.v1.ChecklistService.GetChecklists.
-func (c *checklistServiceClient) GetChecklists(ctx context.Context, req *connect.Request[v1.GetChecklistsRequest]) (*connect.Response[v1.GetChecklistsResponse], error) {
-	return c.getChecklists.CallUnary(ctx, req)
-}
-
-// WatchList calls api.v1.ChecklistService.WatchList.
-func (c *checklistServiceClient) WatchList(ctx context.Context, req *connect.Request[v1.WatchListRequest]) (*connect.ServerStreamForClient[v1.WatchListResponse], error) {
-	return c.watchList.CallServerStream(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ChecklistServiceWatchListClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ChecklistServiceHandler is an implementation of the api.v1.ChecklistService service.
 type ChecklistServiceHandler interface {
 	// AddItem — see (api.v1.description).
-	AddItem(context.Context, *connect.Request[v1.AddItemRequest]) (*connect.Response[v1.AddItemResponse], error)
+	AddItem(context.Context, *v1.AddItemRequest) (*v1.AddItemResponse, error)
 	// UpdateItem — see (api.v1.description).
-	UpdateItem(context.Context, *connect.Request[v1.UpdateItemRequest]) (*connect.Response[v1.UpdateItemResponse], error)
+	UpdateItem(context.Context, *v1.UpdateItemRequest) (*v1.UpdateItemResponse, error)
 	// ToggleItem — see (api.v1.description).
-	ToggleItem(context.Context, *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error)
+	ToggleItem(context.Context, *v1.ToggleItemRequest) (*v1.ToggleItemResponse, error)
 	// DeleteItem — see (api.v1.description).
-	DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error)
+	DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error)
 	// DeleteItems — see (api.v1.description).
-	DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error)
+	DeleteItems(context.Context, *v1.DeleteItemsRequest) (*v1.DeleteItemsResponse, error)
 	// DeduplicateItems — see (api.v1.description).
-	DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error)
+	DeduplicateItems(context.Context, *v1.DeduplicateItemsRequest) (*v1.DeduplicateItemsResponse, error)
 	// ReorderItem — see (api.v1.description).
-	ReorderItem(context.Context, *connect.Request[v1.ReorderItemRequest]) (*connect.Response[v1.ReorderItemResponse], error)
+	ReorderItem(context.Context, *v1.ReorderItemRequest) (*v1.ReorderItemResponse, error)
 	// RenameChecklist — see (api.v1.description).
-	RenameChecklist(context.Context, *connect.Request[v1.RenameChecklistRequest]) (*connect.Response[v1.RenameChecklistResponse], error)
+	RenameChecklist(context.Context, *v1.RenameChecklistRequest) (*v1.RenameChecklistResponse, error)
 	// ListItems — see (api.v1.description).
-	ListItems(context.Context, *connect.Request[v1.ListItemsRequest]) (*connect.Response[v1.ListItemsResponse], error)
+	ListItems(context.Context, *v1.ListItemsRequest) (*v1.ListItemsResponse, error)
 	// GetChecklists — see (api.v1.description).
-	GetChecklists(context.Context, *connect.Request[v1.GetChecklistsRequest]) (*connect.Response[v1.GetChecklistsResponse], error)
+	GetChecklists(context.Context, *v1.GetChecklistsRequest) (*v1.GetChecklistsResponse, error)
 	// WatchList — see (api.v1.description).
-	WatchList(context.Context, *connect.Request[v1.WatchListRequest], *connect.ServerStream[v1.WatchListResponse]) error
+	WatchList(context.Context, *v1.WatchListRequest, ChecklistServiceWatchListServerStream) error
 }
 
-// NewChecklistServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewChecklistServiceHandler(svc ChecklistServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	checklistServiceAddItemHandler := connect.NewUnaryHandler(
-		ChecklistServiceAddItemProcedure,
-		svc.AddItem,
-		connect.WithSchema(checklistServiceAddItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterChecklistServiceHandler registers svc as the api.v1.ChecklistService implementation on
+// server.
+func RegisterChecklistServiceHandler(server *connect.Server, svc ChecklistServiceHandler) {
+	adapter := checklistServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: checklistServiceAddItemSpec(), Handler: adapter.addItem},
+		connect.Method{Spec: checklistServiceUpdateItemSpec(), Handler: adapter.updateItem},
+		connect.Method{Spec: checklistServiceToggleItemSpec(), Handler: adapter.toggleItem},
+		connect.Method{Spec: checklistServiceDeleteItemSpec(), Handler: adapter.deleteItem},
+		connect.Method{Spec: checklistServiceDeleteItemsSpec(), Handler: adapter.deleteItems},
+		connect.Method{Spec: checklistServiceDeduplicateItemsSpec(), Handler: adapter.deduplicateItems},
+		connect.Method{Spec: checklistServiceReorderItemSpec(), Handler: adapter.reorderItem},
+		connect.Method{Spec: checklistServiceRenameChecklistSpec(), Handler: adapter.renameChecklist},
+		connect.Method{Spec: checklistServiceListItemsSpec(), Handler: adapter.listItems},
+		connect.Method{Spec: checklistServiceGetChecklistsSpec(), Handler: adapter.getChecklists},
+		connect.Method{Spec: checklistServiceWatchListSpec(), Handler: adapter.watchList},
 	)
-	checklistServiceUpdateItemHandler := connect.NewUnaryHandler(
-		ChecklistServiceUpdateItemProcedure,
-		svc.UpdateItem,
-		connect.WithSchema(checklistServiceUpdateItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceToggleItemHandler := connect.NewUnaryHandler(
-		ChecklistServiceToggleItemProcedure,
-		svc.ToggleItem,
-		connect.WithSchema(checklistServiceToggleItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceDeleteItemHandler := connect.NewUnaryHandler(
-		ChecklistServiceDeleteItemProcedure,
-		svc.DeleteItem,
-		connect.WithSchema(checklistServiceDeleteItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceDeleteItemsHandler := connect.NewUnaryHandler(
-		ChecklistServiceDeleteItemsProcedure,
-		svc.DeleteItems,
-		connect.WithSchema(checklistServiceDeleteItemsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceDeduplicateItemsHandler := connect.NewUnaryHandler(
-		ChecklistServiceDeduplicateItemsProcedure,
-		svc.DeduplicateItems,
-		connect.WithSchema(checklistServiceDeduplicateItemsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceReorderItemHandler := connect.NewUnaryHandler(
-		ChecklistServiceReorderItemProcedure,
-		svc.ReorderItem,
-		connect.WithSchema(checklistServiceReorderItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceRenameChecklistHandler := connect.NewUnaryHandler(
-		ChecklistServiceRenameChecklistProcedure,
-		svc.RenameChecklist,
-		connect.WithSchema(checklistServiceRenameChecklistMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceListItemsHandler := connect.NewUnaryHandler(
-		ChecklistServiceListItemsProcedure,
-		svc.ListItems,
-		connect.WithSchema(checklistServiceListItemsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceGetChecklistsHandler := connect.NewUnaryHandler(
-		ChecklistServiceGetChecklistsProcedure,
-		svc.GetChecklists,
-		connect.WithSchema(checklistServiceGetChecklistsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	checklistServiceWatchListHandler := connect.NewServerStreamHandler(
-		ChecklistServiceWatchListProcedure,
-		svc.WatchList,
-		connect.WithSchema(checklistServiceWatchListMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.ChecklistService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case ChecklistServiceAddItemProcedure:
-			checklistServiceAddItemHandler.ServeHTTP(w, r)
-		case ChecklistServiceUpdateItemProcedure:
-			checklistServiceUpdateItemHandler.ServeHTTP(w, r)
-		case ChecklistServiceToggleItemProcedure:
-			checklistServiceToggleItemHandler.ServeHTTP(w, r)
-		case ChecklistServiceDeleteItemProcedure:
-			checklistServiceDeleteItemHandler.ServeHTTP(w, r)
-		case ChecklistServiceDeleteItemsProcedure:
-			checklistServiceDeleteItemsHandler.ServeHTTP(w, r)
-		case ChecklistServiceDeduplicateItemsProcedure:
-			checklistServiceDeduplicateItemsHandler.ServeHTTP(w, r)
-		case ChecklistServiceReorderItemProcedure:
-			checklistServiceReorderItemHandler.ServeHTTP(w, r)
-		case ChecklistServiceRenameChecklistProcedure:
-			checklistServiceRenameChecklistHandler.ServeHTTP(w, r)
-		case ChecklistServiceListItemsProcedure:
-			checklistServiceListItemsHandler.ServeHTTP(w, r)
-		case ChecklistServiceGetChecklistsProcedure:
-			checklistServiceGetChecklistsHandler.ServeHTTP(w, r)
-		case ChecklistServiceWatchListProcedure:
-			checklistServiceWatchListHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// ChecklistServiceWatchListServerStream is the server stream for the ChecklistService's WatchList
+// RPC.
+type ChecklistServiceWatchListServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ChecklistServiceWatchListServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ChecklistServiceWatchListServerStream) Send(res *v1.WatchListResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedChecklistServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedChecklistServiceHandler struct{}
 
-func (UnimplementedChecklistServiceHandler) AddItem(context.Context, *connect.Request[v1.AddItemRequest]) (*connect.Response[v1.AddItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.AddItem is not implemented"))
+func (UnimplementedChecklistServiceHandler) AddItem(context.Context, *v1.AddItemRequest) (*v1.AddItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.AddItem is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) UpdateItem(context.Context, *connect.Request[v1.UpdateItemRequest]) (*connect.Response[v1.UpdateItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.UpdateItem is not implemented"))
+func (UnimplementedChecklistServiceHandler) UpdateItem(context.Context, *v1.UpdateItemRequest) (*v1.UpdateItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.UpdateItem is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) ToggleItem(context.Context, *connect.Request[v1.ToggleItemRequest]) (*connect.Response[v1.ToggleItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.ToggleItem is not implemented"))
+func (UnimplementedChecklistServiceHandler) ToggleItem(context.Context, *v1.ToggleItemRequest) (*v1.ToggleItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.ToggleItem is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) DeleteItem(context.Context, *connect.Request[v1.DeleteItemRequest]) (*connect.Response[v1.DeleteItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.DeleteItem is not implemented"))
+func (UnimplementedChecklistServiceHandler) DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.DeleteItem is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) DeleteItems(context.Context, *connect.Request[v1.DeleteItemsRequest]) (*connect.Response[v1.DeleteItemsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.DeleteItems is not implemented"))
+func (UnimplementedChecklistServiceHandler) DeleteItems(context.Context, *v1.DeleteItemsRequest) (*v1.DeleteItemsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.DeleteItems is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) DeduplicateItems(context.Context, *connect.Request[v1.DeduplicateItemsRequest]) (*connect.Response[v1.DeduplicateItemsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.DeduplicateItems is not implemented"))
+func (UnimplementedChecklistServiceHandler) DeduplicateItems(context.Context, *v1.DeduplicateItemsRequest) (*v1.DeduplicateItemsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.DeduplicateItems is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) ReorderItem(context.Context, *connect.Request[v1.ReorderItemRequest]) (*connect.Response[v1.ReorderItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.ReorderItem is not implemented"))
+func (UnimplementedChecklistServiceHandler) ReorderItem(context.Context, *v1.ReorderItemRequest) (*v1.ReorderItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.ReorderItem is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) RenameChecklist(context.Context, *connect.Request[v1.RenameChecklistRequest]) (*connect.Response[v1.RenameChecklistResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.RenameChecklist is not implemented"))
+func (UnimplementedChecklistServiceHandler) RenameChecklist(context.Context, *v1.RenameChecklistRequest) (*v1.RenameChecklistResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.RenameChecklist is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) ListItems(context.Context, *connect.Request[v1.ListItemsRequest]) (*connect.Response[v1.ListItemsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.ListItems is not implemented"))
+func (UnimplementedChecklistServiceHandler) ListItems(context.Context, *v1.ListItemsRequest) (*v1.ListItemsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.ListItems is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) GetChecklists(context.Context, *connect.Request[v1.GetChecklistsRequest]) (*connect.Response[v1.GetChecklistsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.GetChecklists is not implemented"))
+func (UnimplementedChecklistServiceHandler) GetChecklists(context.Context, *v1.GetChecklistsRequest) (*v1.GetChecklistsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.GetChecklists is not implemented")
 }
 
-func (UnimplementedChecklistServiceHandler) WatchList(context.Context, *connect.Request[v1.WatchListRequest], *connect.ServerStream[v1.WatchListResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChecklistService.WatchList is not implemented"))
+func (UnimplementedChecklistServiceHandler) WatchList(context.Context, *v1.WatchListRequest, ChecklistServiceWatchListServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ChecklistService.WatchList is not implemented")
+}
+
+type checklistServiceClient struct {
+	client *connect.Client
+}
+
+func (c *checklistServiceClient) AddItem(ctx context.Context, req *v1.AddItemRequest) (*v1.AddItemResponse, error) {
+	var res v1.AddItemResponse
+	if err := c.client.CallUnary(ctx, checklistServiceAddItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) UpdateItem(ctx context.Context, req *v1.UpdateItemRequest) (*v1.UpdateItemResponse, error) {
+	var res v1.UpdateItemResponse
+	if err := c.client.CallUnary(ctx, checklistServiceUpdateItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) ToggleItem(ctx context.Context, req *v1.ToggleItemRequest) (*v1.ToggleItemResponse, error) {
+	var res v1.ToggleItemResponse
+	if err := c.client.CallUnary(ctx, checklistServiceToggleItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) DeleteItem(ctx context.Context, req *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error) {
+	var res v1.DeleteItemResponse
+	if err := c.client.CallUnary(ctx, checklistServiceDeleteItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) DeleteItems(ctx context.Context, req *v1.DeleteItemsRequest) (*v1.DeleteItemsResponse, error) {
+	var res v1.DeleteItemsResponse
+	if err := c.client.CallUnary(ctx, checklistServiceDeleteItemsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) DeduplicateItems(ctx context.Context, req *v1.DeduplicateItemsRequest) (*v1.DeduplicateItemsResponse, error) {
+	var res v1.DeduplicateItemsResponse
+	if err := c.client.CallUnary(ctx, checklistServiceDeduplicateItemsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) ReorderItem(ctx context.Context, req *v1.ReorderItemRequest) (*v1.ReorderItemResponse, error) {
+	var res v1.ReorderItemResponse
+	if err := c.client.CallUnary(ctx, checklistServiceReorderItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) RenameChecklist(ctx context.Context, req *v1.RenameChecklistRequest) (*v1.RenameChecklistResponse, error) {
+	var res v1.RenameChecklistResponse
+	if err := c.client.CallUnary(ctx, checklistServiceRenameChecklistSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) ListItems(ctx context.Context, req *v1.ListItemsRequest) (*v1.ListItemsResponse, error) {
+	var res v1.ListItemsResponse
+	if err := c.client.CallUnary(ctx, checklistServiceListItemsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) GetChecklists(ctx context.Context, req *v1.GetChecklistsRequest) (*v1.GetChecklistsResponse, error) {
+	var res v1.GetChecklistsResponse
+	if err := c.client.CallUnary(ctx, checklistServiceGetChecklistsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *checklistServiceClient) WatchList(ctx context.Context, req *v1.WatchListRequest) (ChecklistServiceWatchListClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, checklistServiceWatchListSpec(), req)
+	if err != nil {
+		return ChecklistServiceWatchListClientStream{}, err
+	}
+	return ChecklistServiceWatchListClientStream{stream: stream}, nil
+}
+
+type checklistServiceHandler struct{ svc ChecklistServiceHandler }
+
+func (h checklistServiceHandler) addItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AddItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AddItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) updateItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) toggleItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ToggleItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ToggleItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) deleteItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) deleteItems(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteItemsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteItems(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) deduplicateItems(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeduplicateItemsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeduplicateItems(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) reorderItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReorderItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReorderItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) renameChecklist(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenameChecklistRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenameChecklist(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) listItems(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListItemsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListItems(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) getChecklists(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChecklistsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChecklists(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h checklistServiceHandler) watchList(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchList(ctx, &req, ChecklistServiceWatchListServerStream{stream: stream})
 }

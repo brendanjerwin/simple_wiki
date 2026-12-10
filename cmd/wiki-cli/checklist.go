@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	cli "gopkg.in/urfave/cli.v1"
@@ -93,7 +92,7 @@ func newChecklistClient(c *cli.Context) (apiv1connect.ChecklistServiceClient, er
 			return nil, err
 		}
 	}
-	return apiv1connect.NewChecklistServiceClient(newAgentAwareHTTPClient(nil), baseURL), nil
+	return apiv1connect.NewChecklistServiceClient(newConnectClient(newAgentAwareHTTPClient(nil), baseURL)), nil
 }
 
 func runChecklistList(c *cli.Context) error {
@@ -116,24 +115,24 @@ func fetchAllChecklistItems(ctx context.Context, client apiv1connect.ChecklistSe
 	var fullChecklist *apiv1.Checklist
 	pageToken := ""
 	for {
-		resp, err := client.ListItems(ctx, connect.NewRequest(&apiv1.ListItemsRequest{
+		resp, err := client.ListItems(ctx, &apiv1.ListItemsRequest{
 			Page:      page,
 			ListName:  listName,
 			PageSize:  500,
 			PageToken: pageToken,
-		}))
+		})
 		if err != nil {
 			return nil, err
 		}
 
-		checklist := resp.Msg.GetChecklist()
+		checklist := resp.GetChecklist()
 		if fullChecklist == nil {
 			fullChecklist = checklist
 		} else {
 			fullChecklist.Items = append(fullChecklist.Items, checklist.GetItems()...)
 		}
 
-		pageToken = resp.Msg.GetNextPageToken()
+		pageToken = resp.GetNextPageToken()
 		if pageToken == "" {
 			return fullChecklist, nil
 		}
@@ -151,13 +150,13 @@ func runChecklistAdd(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.AddItem(context.Background(), connect.NewRequest(&apiv1.AddItemRequest{
+	resp, err := client.AddItem(context.Background(), &apiv1.AddItemRequest{
 		Page: page, ListName: listName, Text: text,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("AddItem: %w", err)
 	}
-	return printJSON(resp.Msg.GetItem())
+	return printJSON(resp.GetItem())
 }
 
 func runChecklistToggle(c *cli.Context) error {
@@ -169,13 +168,13 @@ func runChecklistToggle(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.ToggleItem(context.Background(), connect.NewRequest(&apiv1.ToggleItemRequest{
+	resp, err := client.ToggleItem(context.Background(), &apiv1.ToggleItemRequest{
 		Page: parsed.page, ListName: parsed.listName, Uid: parsed.uid,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("ToggleItem: %w", err)
 	}
-	return printJSON(resp.Msg.GetItem())
+	return printJSON(resp.GetItem())
 }
 
 func runChecklistUpdate(c *cli.Context) error {
@@ -189,13 +188,13 @@ func runChecklistUpdate(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.UpdateItem(context.Background(), connect.NewRequest(&apiv1.UpdateItemRequest{
+	resp, err := client.UpdateItem(context.Background(), &apiv1.UpdateItemRequest{
 		Page: page, ListName: listName, Uid: uid, Text: &text,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("UpdateItem: %w", err)
 	}
-	return printJSON(resp.Msg.GetItem())
+	return printJSON(resp.GetItem())
 }
 
 func runChecklistDelete(c *cli.Context) error {
@@ -207,13 +206,13 @@ func runChecklistDelete(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.DeleteItem(context.Background(), connect.NewRequest(&apiv1.DeleteItemRequest{
+	resp, err := client.DeleteItem(context.Background(), &apiv1.DeleteItemRequest{
 		Page: parsed.page, ListName: parsed.listName, Uid: parsed.uid,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("DeleteItem: %w", err)
 	}
-	return printJSON(resp.Msg.GetChecklist())
+	return printJSON(resp.GetChecklist())
 }
 
 func runChecklistReorder(c *cli.Context) error {
@@ -230,13 +229,13 @@ func runChecklistReorder(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.ReorderItem(context.Background(), connect.NewRequest(&apiv1.ReorderItemRequest{
+	resp, err := client.ReorderItem(context.Background(), &apiv1.ReorderItemRequest{
 		Page: page, ListName: listName, Uid: uid, NewSortOrder: newOrder,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("ReorderItem: %w", err)
 	}
-	return printJSON(resp.Msg.GetChecklist())
+	return printJSON(resp.GetChecklist())
 }
 
 // requireArgs returns the first two args and a wrapped usage error when fewer

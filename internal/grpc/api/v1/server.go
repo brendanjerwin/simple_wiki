@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/brendanjerwin/simple_wiki/filestore"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/index/bleve"
@@ -415,25 +416,68 @@ func (s *Server) WithTasksAuthURLBuilder(b TasksAuthURLBuilder) *Server {
 }
 
 // RegisterWithServer registers the gRPC services with the given gRPC server.
-func (s *Server) RegisterWithServer(grpcServer *grpc.Server) {
-	apiv1.RegisterSystemInfoServiceServer(grpcServer, s)
-	apiv1.RegisterFrontmatterServer(grpcServer, s)
-	apiv1.RegisterPageManagementServiceServer(grpcServer, s)
-	apiv1.RegisterSearchServiceServer(grpcServer, s)
-	apiv1.RegisterInventoryManagementServiceServer(grpcServer, s)
-	apiv1.RegisterPageImportServiceServer(grpcServer, s)
-	apiv1.RegisterFileStorageServiceServer(grpcServer, s)
-	apiv1.RegisterChatServiceServer(grpcServer, s)
-	apiv1.RegisterScheduledTurnServiceServer(grpcServer, s)
-	apiv1.RegisterAgentMetadataServiceServer(grpcServer, s)
-	apiv1.RegisterChecklistServiceServer(grpcServer, s)
-	apiv1.RegisterMapServiceServer(grpcServer, s)
-	apiv1.RegisterSurveyServiceServer(grpcServer, s)
-	apiv1.RegisterConnectorServiceServer(grpcServer, s)
-	apiv1.RegisterPageHistoryServiceServer(grpcServer, s)
-	apiv1.RegisterPageAppServiceServer(grpcServer, s)
-	apiv1.RegisterPageAppStateServiceServer(grpcServer, s)
-	apiv1.RegisterAgentInventoryServiceServer(grpcServer, s)
+// RegisterWithServer registers all API services with the given gRPC service
+// registrar (e.g. a *grpc.Server or vanguardgrpc.NewServiceRegistrar(server)).
+func (s *Server) RegisterWithServer(registrar grpc.ServiceRegistrar) {
+	apiv1.RegisterSystemInfoServiceServer(registrar, s)
+	apiv1.RegisterFrontmatterServer(registrar, s)
+	apiv1.RegisterPageManagementServiceServer(registrar, s)
+	apiv1.RegisterSearchServiceServer(registrar, s)
+	apiv1.RegisterInventoryManagementServiceServer(registrar, s)
+	apiv1.RegisterPageImportServiceServer(registrar, s)
+	apiv1.RegisterFileStorageServiceServer(registrar, s)
+	apiv1.RegisterChatServiceServer(registrar, s)
+	apiv1.RegisterScheduledTurnServiceServer(registrar, s)
+	apiv1.RegisterAgentMetadataServiceServer(registrar, s)
+	apiv1.RegisterChecklistServiceServer(registrar, s)
+	apiv1.RegisterMapServiceServer(registrar, s)
+	apiv1.RegisterSurveyServiceServer(registrar, s)
+	apiv1.RegisterConnectorServiceServer(registrar, s)
+	apiv1.RegisterPageHistoryServiceServer(registrar, s)
+	apiv1.RegisterPageAppServiceServer(registrar, s)
+	apiv1.RegisterPageAppStateServiceServer(registrar, s)
+	apiv1.RegisterAgentInventoryServiceServer(registrar, s)
+}
+
+// ConnectLoggingInterceptor returns a Connect v2 server interceptor for logging
+// unary method calls in the same format as LoggingInterceptor.
+func (s *Server) ConnectLoggingInterceptor() connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if spec.StreamType != connect.StreamTypeUnary {
+				return next(ctx, spec, stream)
+			}
+			start := time.Now()
+			err := next(ctx, spec, stream)
+			duration := time.Since(start)
+			statusCode := codes.OK
+			if err != nil {
+				if st, ok := status.FromError(err); ok {
+					statusCode = st.Code()
+				} else if connectCode := connect.CodeOf(err); connectCode != 0 {
+					statusCode = codes.Code(connectCode)
+				}
+			}
+
+			identity := tailscale.IdentityFromContext(ctx)
+			identityStr := "anonymous"
+			if !identity.IsAnonymous() {
+				identityStr = identity.ForLog()
+			}
+
+			if s.logger != nil {
+				s.logger.Warn(
+					"[GRPC] %s | %s | %v | %s",
+					statusCode,
+					duration,
+					spec.Procedure,
+					identityStr,
+				)
+			}
+
+			return err
+		}
+	}
 }
 
 // LoggingInterceptor returns a gRPC unary interceptor for logging method calls.

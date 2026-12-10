@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	acp "github.com/coder/acp-go-sdk"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -22,6 +23,15 @@ import (
 	. "github.com/onsi/gomega"
 	cli "gopkg.in/urfave/cli.v1"
 )
+
+// newConnectTestServer mounts a Connect v2 server onto an httptest.Server.
+func newConnectTestServer(register func(*connect.Server)) *httptest.Server {
+	srv := connect.NewServer()
+	register(srv)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, srv)
+	return httptest.NewServer(mux)
+}
 
 // stubChatServiceHandler is a mock Connect handler for the ChatService
 // that tracks which RPCs were called and returns predefined responses.
@@ -34,22 +44,22 @@ type stubChatServiceHandler struct {
 	editCalled      bool
 }
 
-func (h *stubChatServiceHandler) SendChatReply(_ context.Context, _ *connect.Request[apiv1.SendChatReplyRequest]) (*connect.Response[apiv1.SendChatReplyResponse], error) {
+func (h *stubChatServiceHandler) SendChatReply(_ context.Context, _ *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error) {
 	h.sendReplyCalled = true
 	if h.sendReplyErr != nil {
 		return nil, h.sendReplyErr
 	}
-	return connect.NewResponse(&apiv1.SendChatReplyResponse{
+	return &apiv1.SendChatReplyResponse{
 		MessageId: h.sendReplyID,
-	}), nil
+	}, nil
 }
 
-func (h *stubChatServiceHandler) EditChatMessage(_ context.Context, _ *connect.Request[apiv1.EditChatMessageRequest]) (*connect.Response[apiv1.EditChatMessageResponse], error) {
+func (h *stubChatServiceHandler) EditChatMessage(_ context.Context, _ *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error) {
 	h.editCalled = true
 	if h.editErr != nil {
 		return nil, h.editErr
 	}
-	return connect.NewResponse(&apiv1.EditChatMessageResponse{}), nil
+	return &apiv1.EditChatMessageResponse{}, nil
 }
 
 // fakeAttachmentFetcher is a controllable attachmentFetcher for unit testing.
@@ -59,14 +69,14 @@ type fakeAttachmentFetcher struct {
 	err      error
 }
 
-func (f *fakeAttachmentFetcher) GetChatAttachment(_ context.Context, _ *connect.Request[apiv1.GetChatAttachmentRequest]) (*connect.Response[apiv1.GetChatAttachmentResponse], error) {
+func (f *fakeAttachmentFetcher) GetChatAttachment(_ context.Context, _ *apiv1.GetChatAttachmentRequest) (*apiv1.GetChatAttachmentResponse, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return connect.NewResponse(&apiv1.GetChatAttachmentResponse{
+	return &apiv1.GetChatAttachmentResponse{
 		Data:     f.data,
 		MimeType: f.mimeType,
-	}), nil
+	}, nil
 }
 
 // mockChatReplier is a mock implementation of the chatReplier interface
@@ -98,9 +108,9 @@ type mockChatReplier struct {
 	permCalled bool
 }
 
-func (m *mockChatReplier) SendChatReply(_ context.Context, req *connect.Request[apiv1.SendChatReplyRequest]) (*connect.Response[apiv1.SendChatReplyResponse], error) {
+func (m *mockChatReplier) SendChatReply(_ context.Context, req *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error) {
 	m.sendReplyCalled = true
-	m.sendReplyReq = req.Msg
+	m.sendReplyReq = req
 	if m.sendReplyErr != nil {
 		return nil, m.sendReplyErr
 	}
@@ -108,12 +118,12 @@ func (m *mockChatReplier) SendChatReply(_ context.Context, req *connect.Request[
 	if resp == nil {
 		resp = &apiv1.SendChatReplyResponse{MessageId: "mock-msg-1"}
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
-func (m *mockChatReplier) EditChatMessage(_ context.Context, req *connect.Request[apiv1.EditChatMessageRequest]) (*connect.Response[apiv1.EditChatMessageResponse], error) {
+func (m *mockChatReplier) EditChatMessage(_ context.Context, req *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error) {
 	m.editCalled = true
-	m.editReq = req.Msg
+	m.editReq = req
 	if m.editErr != nil {
 		return nil, m.editErr
 	}
@@ -121,35 +131,35 @@ func (m *mockChatReplier) EditChatMessage(_ context.Context, req *connect.Reques
 	if resp == nil {
 		resp = &apiv1.EditChatMessageResponse{}
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
-func (m *mockChatReplier) SendToolCallNotification(_ context.Context, req *connect.Request[apiv1.SendToolCallNotificationRequest]) (*connect.Response[apiv1.SendToolCallNotificationResponse], error) {
+func (m *mockChatReplier) SendToolCallNotification(_ context.Context, req *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error) {
 	m.toolNotifyCalled = true
-	m.toolNotifyReq = req.Msg
+	m.toolNotifyReq = req
 	if m.toolNotifyErr != nil {
 		return nil, m.toolNotifyErr
 	}
-	return connect.NewResponse(&apiv1.SendToolCallNotificationResponse{}), nil
+	return &apiv1.SendToolCallNotificationResponse{}, nil
 }
 
-func (m *mockChatReplier) SendPlanNotification(_ context.Context, req *connect.Request[apiv1.SendPlanNotificationRequest]) (*connect.Response[apiv1.SendPlanNotificationResponse], error) {
+func (m *mockChatReplier) SendPlanNotification(_ context.Context, req *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error) {
 	m.planNotifyCalled = true
-	m.planNotifyReq = req.Msg
+	m.planNotifyReq = req
 	if m.planNotifyErr != nil {
 		return nil, m.planNotifyErr
 	}
-	return connect.NewResponse(&apiv1.SendPlanNotificationResponse{}), nil
+	return &apiv1.SendPlanNotificationResponse{}, nil
 }
 
-func (m *mockChatReplier) SendTurnStatus(_ context.Context, req *connect.Request[apiv1.SendTurnStatusRequest]) (*connect.Response[apiv1.SendTurnStatusResponse], error) {
-	m.turnStatusCalls = append(m.turnStatusCalls, req.Msg.Active)
-	return connect.NewResponse(&apiv1.SendTurnStatusResponse{}), nil
+func (m *mockChatReplier) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
+	m.turnStatusCalls = append(m.turnStatusCalls, req.Active)
+	return &apiv1.SendTurnStatusResponse{}, nil
 }
 
-func (m *mockChatReplier) RequestPermissionFromUser(_ context.Context, req *connect.Request[apiv1.RequestPermissionFromUserRequest]) (*connect.Response[apiv1.RequestPermissionFromUserResponse], error) {
+func (m *mockChatReplier) RequestPermissionFromUser(_ context.Context, req *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error) {
 	m.permCalled = true
-	m.permReq = req.Msg
+	m.permReq = req
 	if m.permErr != nil {
 		return nil, m.permErr
 	}
@@ -157,7 +167,7 @@ func (m *mockChatReplier) RequestPermissionFromUser(_ context.Context, req *conn
 	if resp == nil {
 		resp = &apiv1.RequestPermissionFromUserResponse{}
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
 // blockingPermissionReplier is a mock chatReplier that blocks on
@@ -167,7 +177,7 @@ type blockingPermissionReplier struct {
 	mockChatReplier
 }
 
-func (blockingPermissionReplier) RequestPermissionFromUser(ctx context.Context, _ *connect.Request[apiv1.RequestPermissionFromUserRequest]) (*connect.Response[apiv1.RequestPermissionFromUserResponse], error) {
+func (blockingPermissionReplier) RequestPermissionFromUser(ctx context.Context, _ *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -1560,7 +1570,7 @@ type stubFrontmatterHandler struct {
 	err         error
 }
 
-func (h *stubFrontmatterHandler) GetFrontmatter(_ context.Context, _ *connect.Request[apiv1.GetFrontmatterRequest]) (*connect.Response[apiv1.GetFrontmatterResponse], error) {
+func (h *stubFrontmatterHandler) GetFrontmatter(_ context.Context, _ *apiv1.GetFrontmatterRequest) (*apiv1.GetFrontmatterResponse, error) {
 	if h.err != nil {
 		return nil, h.err
 	}
@@ -1568,7 +1578,7 @@ func (h *stubFrontmatterHandler) GetFrontmatter(_ context.Context, _ *connect.Re
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&apiv1.GetFrontmatterResponse{Frontmatter: s}), nil
+	return &apiv1.GetFrontmatterResponse{Frontmatter: s}, nil
 }
 
 // stubAgentMetadataHandler is a mock Connect handler for the
@@ -1580,13 +1590,13 @@ type stubAgentMetadataHandler struct {
 	err         error
 }
 
-func (h *stubAgentMetadataHandler) GetChatContext(_ context.Context, _ *connect.Request[apiv1.GetChatContextRequest]) (*connect.Response[apiv1.GetChatContextResponse], error) {
+func (h *stubAgentMetadataHandler) GetChatContext(_ context.Context, _ *apiv1.GetChatContextRequest) (*apiv1.GetChatContextResponse, error) {
 	if h.err != nil {
 		return nil, h.err
 	}
-	return connect.NewResponse(&apiv1.GetChatContextResponse{
+	return &apiv1.GetChatContextResponse{
 		ChatContext: h.chatContext,
-	}), nil
+	}, nil
 }
 
 var _ = Describe("poolDaemon fetchPageContext", func() {
@@ -1607,10 +1617,9 @@ var _ = Describe("poolDaemon fetchPageContext", func() {
 					},
 				},
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewAgentMetadataServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterAgentMetadataServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			daemon := &poolDaemon{wikiURL: server.URL}
@@ -1654,10 +1663,9 @@ var _ = Describe("poolDaemon fetchPageContext", func() {
 			handler := &stubAgentMetadataHandler{
 				chatContext: &apiv1.ChatContext{},
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewAgentMetadataServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterAgentMetadataServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			daemon := &poolDaemon{wikiURL: server.URL}
@@ -1686,12 +1694,11 @@ var _ = Describe("poolDaemon fetchPageContext", func() {
 
 		BeforeEach(func() {
 			handler := &stubAgentMetadataHandler{
-				err: connect.NewError(connect.CodeUnavailable, nil),
+				err: connect.NewError(connect.CodeUnavailable, "unavailable"),
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewAgentMetadataServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterAgentMetadataServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			daemon := &poolDaemon{wikiURL: server.URL}
@@ -2049,10 +2056,9 @@ var _ = Describe("streamOrCreateReply", func() {
 			handler := &stubChatServiceHandler{
 				sendReplyID: "new-msg-id",
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			client = newWikiChatClient("test-page", server.URL)
@@ -2077,10 +2083,9 @@ var _ = Describe("streamOrCreateReply", func() {
 			handler = &stubChatServiceHandler{
 				sendReplyID: "should-not-be-used",
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			client = newWikiChatClient("test-page", server.URL)
@@ -2107,12 +2112,11 @@ var _ = Describe("streamOrCreateReply", func() {
 
 		BeforeEach(func() {
 			handler := &stubChatServiceHandler{
-				sendReplyErr: connect.NewError(connect.CodeInternal, errors.New("server error")),
+				sendReplyErr: connect.NewError(connect.CodeInternal, "server error"),
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			client = newWikiChatClient("test-page", server.URL)
@@ -3723,12 +3727,12 @@ type mockPageMessageSource struct {
 	subscribeCancelErr error
 }
 
-func (m *mockPageMessageSource) SubscribePageChatMessages(_ context.Context, _ *connect.Request[apiv1.SubscribePageChatMessagesRequest]) (*connect.ServerStreamForClient[apiv1.ChatMessage], error) {
-	return nil, m.subscribePageErr
+func (m *mockPageMessageSource) SubscribePageChatMessages(_ context.Context, _ *apiv1.SubscribePageChatMessagesRequest) (apiv1connect.ChatServiceSubscribePageChatMessagesClientStream, error) {
+	return apiv1connect.ChatServiceSubscribePageChatMessagesClientStream{}, m.subscribePageErr
 }
 
-func (m *mockPageMessageSource) SubscribePageCancellations(_ context.Context, _ *connect.Request[apiv1.SubscribePageCancellationsRequest]) (*connect.ServerStreamForClient[apiv1.PageCancellation], error) {
-	return nil, m.subscribeCancelErr
+func (m *mockPageMessageSource) SubscribePageCancellations(_ context.Context, _ *apiv1.SubscribePageCancellationsRequest) (apiv1connect.ChatServiceSubscribePageCancellationsClientStream, error) {
+	return apiv1connect.ChatServiceSubscribePageCancellationsClientStream{}, m.subscribeCancelErr
 }
 
 var _ = Describe("poolDaemon ensureInstance", func() {
@@ -3825,14 +3829,12 @@ var _ = Describe("poolDaemon runMessageBridge", func() {
 				// Set up a Connect server whose SubscribePageChatMessages immediately
 				// returns an Unimplemented error, causing bridgeMessages to return an error
 				// and triggering the reconnect/backoff log path in runMessageBridge.
-				mux := http.NewServeMux()
-				chatPath, chatHandler := apiv1connect.NewChatServiceHandler(&stubChatServiceHandler{})
-				mux.Handle(chatPath, chatHandler)
-				fmPath, fmHandler := apiv1connect.NewFrontmatterHandler(&stubFrontmatterHandler{
-					frontmatter: map[string]any{},
+				server := newConnectTestServer(func(srv *connect.Server) {
+					apiv1connect.RegisterChatServiceHandler(srv, &stubChatServiceHandler{})
+					apiv1connect.RegisterFrontmatterHandler(srv, &stubFrontmatterHandler{
+						frontmatter: map[string]any{},
+					})
 				})
-				mux.Handle(fmPath, fmHandler)
-				server := httptest.NewServer(mux)
 				DeferCleanup(server.Close)
 
 				daemon := &poolDaemon{
@@ -3881,7 +3883,7 @@ type instanceRequestStreamer struct {
 	pages []string
 }
 
-func (h *instanceRequestStreamer) SubscribeInstanceRequests(_ context.Context, _ *connect.Request[apiv1.SubscribeInstanceRequestsRequest], stream *connect.ServerStream[apiv1.InstanceRequest]) error {
+func (h *instanceRequestStreamer) SubscribeInstanceRequests(_ context.Context, _ *apiv1.SubscribeInstanceRequestsRequest, stream apiv1connect.ChatServiceSubscribeInstanceRequestsServerStream) error {
 	for _, page := range h.pages {
 		if err := stream.Send(&apiv1.InstanceRequest{Page: page}); err != nil {
 			return err
@@ -3899,10 +3901,9 @@ var _ = Describe("poolDaemon subscribeAndHandle", func() {
 				handler := &instanceRequestStreamer{
 					pages: []string{"test-page"},
 				}
-				mux := http.NewServeMux()
-				path, h := apiv1connect.NewChatServiceHandler(handler)
-				mux.Handle(path, h)
-				server := httptest.NewServer(mux)
+				server := newConnectTestServer(func(srv *connect.Server) {
+					apiv1connect.RegisterChatServiceHandler(srv, handler)
+				})
 				DeferCleanup(server.Close)
 
 				daemon := &poolDaemon{
@@ -3928,10 +3929,9 @@ var _ = Describe("poolDaemon subscribeAndHandle", func() {
 				handler := &instanceRequestStreamer{
 					pages: []string{},
 				}
-				mux := http.NewServeMux()
-				path, h := apiv1connect.NewChatServiceHandler(handler)
-				mux.Handle(path, h)
-				server := httptest.NewServer(mux)
+				server := newConnectTestServer(func(srv *connect.Server) {
+					apiv1connect.RegisterChatServiceHandler(srv, handler)
+				})
 				DeferCleanup(server.Close)
 
 				daemon := &poolDaemon{
@@ -3955,10 +3955,9 @@ var _ = Describe("poolDaemon subscribeAndHandle", func() {
 				handler := &instanceRequestStreamer{
 					pages: []string{},
 				}
-				mux := http.NewServeMux()
-				path, h := apiv1connect.NewChatServiceHandler(handler)
-				mux.Handle(path, h)
-				server := httptest.NewServer(mux)
+				server := newConnectTestServer(func(srv *connect.Server) {
+					apiv1connect.RegisterChatServiceHandler(srv, handler)
+				})
 				DeferCleanup(server.Close)
 
 				daemon := &poolDaemon{
@@ -3991,10 +3990,9 @@ var _ = Describe("poolDaemon run reconnect path", func() {
 			handler := &blockingInstanceRequestStreamer{
 				started: make(chan struct{}),
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			daemon := &poolDaemon{
@@ -4057,7 +4055,7 @@ type blockingInstanceRequestStreamer struct {
 	started chan struct{}
 }
 
-func (h *blockingInstanceRequestStreamer) SubscribeInstanceRequests(ctx context.Context, _ *connect.Request[apiv1.SubscribeInstanceRequestsRequest], _ *connect.ServerStream[apiv1.InstanceRequest]) error {
+func (h *blockingInstanceRequestStreamer) SubscribeInstanceRequests(ctx context.Context, _ *apiv1.SubscribeInstanceRequestsRequest, _ apiv1connect.ChatServiceSubscribeInstanceRequestsServerStream) error {
 	close(h.started)
 	<-ctx.Done()
 	return nil
@@ -4227,7 +4225,7 @@ type chatMessageStreamer struct {
 	messages []*apiv1.ChatMessage
 }
 
-func (h *chatMessageStreamer) SubscribePageChatMessages(_ context.Context, _ *connect.Request[apiv1.SubscribePageChatMessagesRequest], stream *connect.ServerStream[apiv1.ChatMessage]) error {
+func (h *chatMessageStreamer) SubscribePageChatMessages(_ context.Context, _ *apiv1.SubscribePageChatMessagesRequest, stream apiv1connect.ChatServiceSubscribePageChatMessagesServerStream) error {
 	for _, msg := range h.messages {
 		if err := stream.Send(msg); err != nil {
 			return err
@@ -4405,14 +4403,12 @@ var _ = Describe("runMessageBridge Dead-state setState error paths", func() {
 		var done chan struct{}
 
 		BeforeEach(func() {
-			mux := http.NewServeMux()
-			chatPath, chatHandler := apiv1connect.NewChatServiceHandler(&stubChatServiceHandler{})
-			mux.Handle(chatPath, chatHandler)
-			fmPath, fmHandler := apiv1connect.NewFrontmatterHandler(&stubFrontmatterHandler{
-				frontmatter: map[string]any{},
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, &stubChatServiceHandler{})
+				apiv1connect.RegisterFrontmatterHandler(srv, &stubFrontmatterHandler{
+					frontmatter: map[string]any{},
+				})
 			})
-			mux.Handle(fmPath, fmHandler)
-			server := httptest.NewServer(mux)
 			DeferCleanup(server.Close)
 
 			daemon := &poolDaemon{
@@ -4465,14 +4461,13 @@ var _ = Describe("bridgeMessages non-user message path", func() {
 					},
 				},
 			}
-			mux := http.NewServeMux()
-			path, h := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(path, h)
-			server := httptest.NewServer(mux)
+			server := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+			})
 			DeferCleanup(server.Close)
 
 			httpClient := &http.Client{}
-			wikiClient := apiv1connect.NewChatServiceClient(httpClient, server.URL)
+			wikiClient := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, server.URL))
 
 			entry := &instanceEntry{
 				page:           "test-page",
@@ -4503,7 +4498,7 @@ type fakeInventoryConnectHandler struct {
 	client *fakeAgentInventoryClient
 }
 
-func (h *fakeInventoryConnectHandler) GetPageAgent(ctx context.Context, r *connect.Request[apiv1.GetPageAgentRequest]) (*connect.Response[apiv1.GetPageAgentResponse], error) {
+func (h *fakeInventoryConnectHandler) GetPageAgent(ctx context.Context, r *apiv1.GetPageAgentRequest) (*apiv1.GetPageAgentResponse, error) {
 	return h.client.GetPageAgent(ctx, r)
 }
 
@@ -4536,17 +4531,15 @@ var _ = Describe("bridgeMessages binding drift path", func() {
 					},
 				},
 			}
-			mux := http.NewServeMux()
-			chatPath, chatH := apiv1connect.NewChatServiceHandler(handler)
-			mux.Handle(chatPath, chatH)
 			invHandler := &fakeInventoryConnectHandler{client: inventor}
-			invPath, invH := apiv1connect.NewAgentInventoryServiceHandler(invHandler)
-			mux.Handle(invPath, invH)
-			httpSrv := httptest.NewServer(mux)
+			httpSrv := newConnectTestServer(func(srv *connect.Server) {
+				apiv1connect.RegisterChatServiceHandler(srv, handler)
+				apiv1connect.RegisterAgentInventoryServiceHandler(srv, invHandler)
+			})
 			DeferCleanup(httpSrv.Close)
 
 			httpClient := &http.Client{}
-			wikiClient := apiv1connect.NewChatServiceClient(httpClient, httpSrv.URL)
+			wikiClient := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, httpSrv.URL))
 
 			replier = &mockChatReplier{}
 			entry := &instanceEntry{
@@ -5333,16 +5326,16 @@ type fakeAgentInventoryClient struct {
 	pageAgentCalls []string
 }
 
-func (f *fakeAgentInventoryClient) RegisterPoolAgent(_ context.Context, req *connect.Request[apiv1.RegisterPoolAgentRequest]) (*connect.Response[apiv1.RegisterPoolAgentResponse], error) {
-	f.registerReq = req.Msg
+func (f *fakeAgentInventoryClient) RegisterPoolAgent(_ context.Context, req *apiv1.RegisterPoolAgentRequest) (*apiv1.RegisterPoolAgentResponse, error) {
+	f.registerReq = req
 	if f.registerErr != nil {
 		return nil, f.registerErr
 	}
-	return connect.NewResponse(&apiv1.RegisterPoolAgentResponse{}), nil
+	return &apiv1.RegisterPoolAgentResponse{}, nil
 }
 
-func (f *fakeAgentInventoryClient) GetPageAgent(_ context.Context, req *connect.Request[apiv1.GetPageAgentRequest]) (*connect.Response[apiv1.GetPageAgentResponse], error) {
-	f.pageAgentCalls = append(f.pageAgentCalls, req.Msg.Page)
+func (f *fakeAgentInventoryClient) GetPageAgent(_ context.Context, req *apiv1.GetPageAgentRequest) (*apiv1.GetPageAgentResponse, error) {
+	f.pageAgentCalls = append(f.pageAgentCalls, req.Page)
 	if f.pageAgentErr != nil {
 		return nil, f.pageAgentErr
 	}
@@ -5350,7 +5343,7 @@ func (f *fakeAgentInventoryClient) GetPageAgent(_ context.Context, req *connect.
 	if resp == nil {
 		resp = &apiv1.GetPageAgentResponse{}
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
 // fakeAgentAttachmentClient is a fake agentAttachmentClient recording calls.
@@ -5362,16 +5355,16 @@ type fakeAgentAttachmentClient struct {
 	messagesReqs []*apiv1.GetChatMessagesRequest
 }
 
-func (f *fakeAgentAttachmentClient) NotifyAgentAttached(_ context.Context, req *connect.Request[apiv1.NotifyAgentAttachedRequest]) (*connect.Response[apiv1.NotifyAgentAttachedResponse], error) {
-	f.notifyReqs = append(f.notifyReqs, req.Msg)
+func (f *fakeAgentAttachmentClient) NotifyAgentAttached(_ context.Context, req *apiv1.NotifyAgentAttachedRequest) (*apiv1.NotifyAgentAttachedResponse, error) {
+	f.notifyReqs = append(f.notifyReqs, req)
 	if f.notifyErr != nil {
 		return nil, f.notifyErr
 	}
-	return connect.NewResponse(&apiv1.NotifyAgentAttachedResponse{}), nil
+	return &apiv1.NotifyAgentAttachedResponse{}, nil
 }
 
-func (f *fakeAgentAttachmentClient) GetChatMessages(_ context.Context, req *connect.Request[apiv1.GetChatMessagesRequest]) (*connect.Response[apiv1.GetChatMessagesResponse], error) {
-	f.messagesReqs = append(f.messagesReqs, req.Msg)
+func (f *fakeAgentAttachmentClient) GetChatMessages(_ context.Context, req *apiv1.GetChatMessagesRequest) (*apiv1.GetChatMessagesResponse, error) {
+	f.messagesReqs = append(f.messagesReqs, req)
 	if f.messagesErr != nil {
 		return nil, f.messagesErr
 	}
@@ -5379,7 +5372,7 @@ func (f *fakeAgentAttachmentClient) GetChatMessages(_ context.Context, req *conn
 	if resp == nil {
 		resp = &apiv1.GetChatMessagesResponse{}
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
 var _ = Describe("registerPoolAgent", func() {

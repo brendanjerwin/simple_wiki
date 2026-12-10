@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -22,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"connectrpc.com/connect"
 	acp "github.com/coder/acp-go-sdk"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
@@ -80,7 +80,7 @@ const (
 // attachmentFetcher retrieves a chat attachment by ID.
 // It is a subset of apiv1connect.ChatServiceClient used by buildPromptBlocks.
 type attachmentFetcher interface {
-	GetChatAttachment(context.Context, *connect.Request[apiv1.GetChatAttachmentRequest]) (*connect.Response[apiv1.GetChatAttachmentResponse], error)
+	GetChatAttachment(context.Context, *apiv1.GetChatAttachmentRequest) (*apiv1.GetChatAttachmentResponse, error)
 }
 
 // InstanceState represents the lifecycle state of an agent instance.
@@ -299,16 +299,16 @@ const defaultPoolAgentDisplayName = "Assistant"
 // AgentInventoryService, extracted from
 // apiv1connect.AgentInventoryServiceClient for testability.
 type agentInventoryClient interface {
-	RegisterPoolAgent(ctx context.Context, req *connect.Request[apiv1.RegisterPoolAgentRequest]) (*connect.Response[apiv1.RegisterPoolAgentResponse], error)
-	GetPageAgent(ctx context.Context, req *connect.Request[apiv1.GetPageAgentRequest]) (*connect.Response[apiv1.GetPageAgentResponse], error)
+	RegisterPoolAgent(ctx context.Context, req *apiv1.RegisterPoolAgentRequest) (*apiv1.RegisterPoolAgentResponse, error)
+	GetPageAgent(ctx context.Context, req *apiv1.GetPageAgentRequest) (*apiv1.GetPageAgentResponse, error)
 }
 
 // agentAttachmentClient is the pool-facing slice of ChatService used for
 // effective-agent attachment reporting and transcript hand-off, extracted
 // from apiv1connect.ChatServiceClient for testability.
 type agentAttachmentClient interface {
-	NotifyAgentAttached(ctx context.Context, req *connect.Request[apiv1.NotifyAgentAttachedRequest]) (*connect.Response[apiv1.NotifyAgentAttachedResponse], error)
-	GetChatMessages(ctx context.Context, req *connect.Request[apiv1.GetChatMessagesRequest]) (*connect.Response[apiv1.GetChatMessagesResponse], error)
+	NotifyAgentAttached(ctx context.Context, req *apiv1.NotifyAgentAttachedRequest) (*apiv1.NotifyAgentAttachedResponse, error)
+	GetChatMessages(ctx context.Context, req *apiv1.GetChatMessagesRequest) (*apiv1.GetChatMessagesResponse, error)
 }
 
 // inventoryFor resolves the injectable seam, constructing the real Connect
@@ -318,7 +318,7 @@ func (d *poolDaemon) inventoryFor() agentInventoryClient {
 		return d.inventoryClient
 	}
 	httpClient := &http.Client{}
-	return apiv1connect.NewAgentInventoryServiceClient(httpClient, d.wikiURL)
+	return apiv1connect.NewAgentInventoryServiceClient(newConnectClient(httpClient, d.wikiURL))
 }
 
 // attachmentFor resolves the injectable seam, constructing the real Connect
@@ -328,7 +328,7 @@ func (d *poolDaemon) attachmentFor() agentAttachmentClient {
 		return d.attachmentClient
 	}
 	httpClient := &http.Client{}
-	return apiv1connect.NewChatServiceClient(httpClient, d.wikiURL)
+	return apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
 }
 
 // registerPoolAgent registers this pool's local ACP agent descriptor with the
@@ -337,14 +337,14 @@ func (d *poolDaemon) attachmentFor() agentAttachmentClient {
 // Best-effort: failures are logged so the daemon still serves pages once the
 // stream is up; the next reconnect re-registers.
 func (d *poolDaemon) registerPoolAgent(ctx context.Context) {
-	resp, err := d.inventoryFor().RegisterPoolAgent(ctx, connect.NewRequest(&apiv1.RegisterPoolAgentRequest{
+	resp, err := d.inventoryFor().RegisterPoolAgent(ctx, &apiv1.RegisterPoolAgentRequest{
 		Id:             d.poolAgentID,
 		DisplayName:    d.poolAgentDisplayName,
 		Description:    "Local ACP agent spawned on demand by the wiki chat pool daemon",
 		Protocol:       apiv1.AgentProtocol_ACP_LOCAL,
 		Route:          d.poolAgentRoute,
 		PoolInstanceId: d.poolInstanceID,
-	}))
+	})
 	if err != nil {
 		slog.Warn("failed to register pool agent with inventory", logKeyError, err, logKeyAction, "pool_register")
 		return
@@ -373,7 +373,7 @@ type resolvedAgent struct {
 func (d *poolDaemon) resolvePageAgent(ctx context.Context, page string) (*resolvedAgent, error) {
 	client := d.inventoryFor()
 
-	resp, err := client.GetPageAgent(ctx, connect.NewRequest(&apiv1.GetPageAgentRequest{Page: page}))
+	resp, err := client.GetPageAgent(ctx, &apiv1.GetPageAgentRequest{Page: page})
 	if err != nil {
 		// Resolution is best-effort: if the inventory is unreachable, spawn
 		// the default local ACP agent (unchanged legacy behavior) but say so.
@@ -388,7 +388,7 @@ func (d *poolDaemon) resolvePageAgent(ctx context.Context, page string) (*resolv
 		}, nil
 	}
 
-	agent := resp.Msg.GetAgent()
+	agent := resp.GetAgent()
 	if agent.GetId() == "" || agent.GetId() == d.poolAgentID {
 		return &resolvedAgent{
 			id:          d.poolAgentID,
@@ -440,11 +440,11 @@ func (d *poolDaemon) reportAttached(ctx context.Context, page, agentID, displayN
 	d.attachedMu.Unlock()
 	_ = previous
 
-	_, err := d.attachmentFor().NotifyAgentAttached(ctx, connect.NewRequest(&apiv1.NotifyAgentAttachedRequest{
+	_, err := d.attachmentFor().NotifyAgentAttached(ctx, &apiv1.NotifyAgentAttachedRequest{
 		Page:             page,
 		AgentId:          agentID,
 		AgentDisplayName: displayName,
-	}))
+	})
 	if err != nil {
 		slog.Warn("failed to report agent attachment", logKeyPage, page, logKeyError, err, logKeyAction, "agent_attach")
 	}
@@ -478,17 +478,17 @@ const handoffTranscriptLimit = 40
 // empty string when there is no transcript or the fetch fails (hand-off is
 // best-effort; the new agent still starts with the persisted chat memory).
 func (d *poolDaemon) fetchTranscriptHandoff(ctx context.Context, page string) string {
-	resp, err := d.attachmentFor().GetChatMessages(ctx, connect.NewRequest(&apiv1.GetChatMessagesRequest{
+	resp, err := d.attachmentFor().GetChatMessages(ctx, &apiv1.GetChatMessagesRequest{
 		Page:  page,
 		Limit: handoffTranscriptLimit,
-	}))
+	})
 	if err != nil {
 		slog.Warn("failed to fetch transcript for agent hand-off", logKeyPage, page, logKeyError, err, logKeyAction, "agent_handoff")
 		return ""
 	}
 
 	var lines []string
-	for _, msg := range resp.Msg.GetMessages() {
+	for _, msg := range resp.GetMessages() {
 		content := strings.TrimSpace(msg.GetContent())
 		if content == "" {
 			continue
@@ -876,7 +876,7 @@ func (d *poolDaemon) watchVersion(ctx context.Context, cancel context.CancelFunc
 // subscribeAndHandle subscribes to instance requests and handles them.
 func (d *poolDaemon) subscribeAndHandle(ctx context.Context) error {
 	httpClient := &http.Client{}
-	client := apiv1connect.NewChatServiceClient(httpClient, d.wikiURL)
+	client := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
 
 	// Register (idempotent upsert) this pool's agent descriptor with the
 	// server inventory on every successful connect so availability tracks
@@ -884,7 +884,7 @@ func (d *poolDaemon) subscribeAndHandle(ctx context.Context) error {
 	d.registerPoolAgent(ctx)
 	d.registerAGUIAgentsWithInventory(ctx)
 
-	stream, err := client.SubscribeInstanceRequests(ctx, connect.NewRequest(&apiv1.SubscribeInstanceRequestsRequest{}))
+	stream, err := client.SubscribeInstanceRequests(ctx, &apiv1.SubscribeInstanceRequestsRequest{})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -895,17 +895,19 @@ func (d *poolDaemon) subscribeAndHandle(ctx context.Context) error {
 
 	slog.Info("connected to wiki, listening for instance requests", logKeyAction, "connected")
 
-	for stream.Receive() {
-		req := stream.Msg()
+	for {
+		req, recvErr := stream.Receive()
+		if errors.Is(recvErr, io.EOF) {
+			break
+		}
+		if recvErr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("stream error: %w", recvErr)
+		}
 		slog.Info("instance requested", logKeyPage, req.Page, logKeyAction, "instance_requested")
 		d.ensureInstance(ctx, req.Page)
-	}
-
-	if err := stream.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("stream error: %w", err)
 	}
 
 	if ctx.Err() != nil {
@@ -994,19 +996,19 @@ func (d *poolDaemon) evictLeastActive() {
 // chatReplier is the interface for sending chat replies to the wiki.
 // Extracted from apiv1connect.ChatServiceClient for testability.
 type chatReplier interface {
-	SendChatReply(context.Context, *connect.Request[apiv1.SendChatReplyRequest]) (*connect.Response[apiv1.SendChatReplyResponse], error)
-	EditChatMessage(context.Context, *connect.Request[apiv1.EditChatMessageRequest]) (*connect.Response[apiv1.EditChatMessageResponse], error)
-	SendToolCallNotification(context.Context, *connect.Request[apiv1.SendToolCallNotificationRequest]) (*connect.Response[apiv1.SendToolCallNotificationResponse], error)
-	SendPlanNotification(context.Context, *connect.Request[apiv1.SendPlanNotificationRequest]) (*connect.Response[apiv1.SendPlanNotificationResponse], error)
-	SendTurnStatus(context.Context, *connect.Request[apiv1.SendTurnStatusRequest]) (*connect.Response[apiv1.SendTurnStatusResponse], error)
-	RequestPermissionFromUser(context.Context, *connect.Request[apiv1.RequestPermissionFromUserRequest]) (*connect.Response[apiv1.RequestPermissionFromUserResponse], error)
+	SendChatReply(context.Context, *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error)
+	EditChatMessage(context.Context, *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error)
+	SendToolCallNotification(context.Context, *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error)
+	SendPlanNotification(context.Context, *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error)
+	SendTurnStatus(context.Context, *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error)
+	RequestPermissionFromUser(context.Context, *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error)
 }
 
 // pageMessageSource subscribes to page messages and cancellations.
 // Extracted from apiv1connect.ChatServiceClient for testability.
 type pageMessageSource interface {
-	SubscribePageChatMessages(context.Context, *connect.Request[apiv1.SubscribePageChatMessagesRequest]) (*connect.ServerStreamForClient[apiv1.ChatMessage], error)
-	SubscribePageCancellations(context.Context, *connect.Request[apiv1.SubscribePageCancellationsRequest]) (*connect.ServerStreamForClient[apiv1.PageCancellation], error)
+	SubscribePageChatMessages(context.Context, *apiv1.SubscribePageChatMessagesRequest) (apiv1connect.ChatServiceSubscribePageChatMessagesClientStream, error)
+	SubscribePageCancellations(context.Context, *apiv1.SubscribePageCancellationsRequest) (apiv1connect.ChatServiceSubscribePageCancellationsClientStream, error)
 }
 
 // acpAgent provides session and prompt capabilities.
@@ -1069,7 +1071,7 @@ type wikiChatClient struct {
 
 func newWikiChatClient(page, wikiURL string) *wikiChatClient {
 	httpClient := &http.Client{}
-	client := apiv1connect.NewChatServiceClient(httpClient, wikiURL)
+	client := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, wikiURL))
 	return &wikiChatClient{
 		page:             page,
 		wikiURL:          wikiURL,
@@ -1119,13 +1121,13 @@ func (c *wikiChatClient) handleAgentMessage(chunk *acp.SessionUpdateAgentMessage
 	}
 
 	if msgID == "" {
-		resp, err := c.chatClient.SendChatReply(context.Background(), connect.NewRequest(&apiv1.SendChatReplyRequest{
+		resp, err := c.chatClient.SendChatReply(context.Background(), &apiv1.SendChatReplyRequest{
 			Page:             c.page,
 			Content:          fullText,
 			ReplyToId:        replyTo,
 			AgentId:          c.agentID,
 			AgentDisplayName: c.agentDisplayName,
-		}))
+		})
 		// Streaming reply is best-effort — we'd rather drop one chunk than tear down the agent session.
 		// nosemgrep: go.handler-returns-nil-after-error-logged
 		if err != nil {
@@ -1133,14 +1135,14 @@ func (c *wikiChatClient) handleAgentMessage(chunk *acp.SessionUpdateAgentMessage
 			return nil
 		}
 		c.mu.Lock()
-		c.currentMsg = resp.Msg.MessageId
+		c.currentMsg = resp.MessageId
 		c.mu.Unlock()
 	} else {
-		_, err := c.chatClient.EditChatMessage(context.Background(), connect.NewRequest(&apiv1.EditChatMessageRequest{
+		_, err := c.chatClient.EditChatMessage(context.Background(), &apiv1.EditChatMessageRequest{
 			MessageId:  msgID,
 			NewContent: fullText,
 			Streaming:  true,
-		}))
+		})
 		if err != nil {
 			slog.Error("failed to update streaming reply", logKeyPage, c.page, logKeyError, err)
 		}
@@ -1290,7 +1292,7 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 
 	detail := c.bestToolDetail(string(tc.ToolCallId), tc.Locations, tc.RawInput, tc.Content, tc.RawOutput)
 	if msgID != "" {
-		_, _ = c.chatClient.SendToolCallNotification(context.Background(), connect.NewRequest(&apiv1.SendToolCallNotificationRequest{
+		_, _ = c.chatClient.SendToolCallNotification(context.Background(), &apiv1.SendToolCallNotificationRequest{
 			Page:       c.page,
 			MessageId:  msgID,
 			ToolCallId: string(tc.ToolCallId),
@@ -1298,7 +1300,7 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 			Status:     string(tc.Status),
 			Kind:       string(tc.Kind),
 			Detail:     detail,
-		}))
+		})
 	}
 	slog.Info("tool call", logKeyPage, c.page, logKeyTool, tc.Title, "kind", string(tc.Kind), "status", string(tc.Status), "detail", detail)
 }
@@ -1336,7 +1338,7 @@ func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
 	content, _ := tcu.Content.Value()
 	rawOutput, _ := tcu.RawOutput.Value()
 	detail := c.bestToolDetail(string(tcu.ToolCallId), locations, rawInput, content, rawOutput)
-	_, _ = c.chatClient.SendToolCallNotification(context.Background(), connect.NewRequest(&apiv1.SendToolCallNotificationRequest{
+	_, _ = c.chatClient.SendToolCallNotification(context.Background(), &apiv1.SendToolCallNotificationRequest{
 		Page:       c.page,
 		MessageId:  msgID,
 		ToolCallId: string(tcu.ToolCallId),
@@ -1344,7 +1346,7 @@ func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
 		Status:     status,
 		Kind:       kind,
 		Detail:     detail,
-	}))
+	})
 
 	// One concise summary line per finished tool call (skipping the many partial
 	// streaming updates) so tool usage is greppable for optimization analysis.
@@ -1416,11 +1418,11 @@ func (c *wikiChatClient) handlePlan(plan *acp.SessionUpdatePlan) {
 	}
 
 	// nosemgrep: go.handler-returns-nil-after-error-logged
-	if _, err := c.chatClient.SendPlanNotification(context.Background(), connect.NewRequest(&apiv1.SendPlanNotificationRequest{
+	if _, err := c.chatClient.SendPlanNotification(context.Background(), &apiv1.SendPlanNotificationRequest{
 		Page:      c.page,
 		MessageId: msgID,
 		Entries:   entries,
-	})); err != nil {
+	}); err != nil {
 		slog.Error("failed to send plan notification", logKeyPage, c.page, logKeyError, err)
 	}
 }
@@ -1428,26 +1430,26 @@ func (c *wikiChatClient) handlePlan(plan *acp.SessionUpdatePlan) {
 // streamOrCreateReply either creates a new streaming reply or edits the existing one.
 func (c *wikiChatClient) streamOrCreateReply(msgID, replyTo, text string) {
 	if msgID == "" {
-		resp, err := c.chatClient.SendChatReply(context.Background(), connect.NewRequest(&apiv1.SendChatReplyRequest{
+		resp, err := c.chatClient.SendChatReply(context.Background(), &apiv1.SendChatReplyRequest{
 			Page:             c.page,
 			Content:          text,
 			ReplyToId:        replyTo,
 			AgentId:          c.agentID,
 			AgentDisplayName: c.agentDisplayName,
-		}))
+		})
 		if err != nil {
 			slog.Error("failed to create streaming reply", logKeyPage, c.page, logKeyError, err)
 		} else {
 			c.mu.Lock()
-			c.currentMsg = resp.Msg.MessageId
+			c.currentMsg = resp.MessageId
 			c.mu.Unlock()
 		}
 	} else {
-		_, err := c.chatClient.EditChatMessage(context.Background(), connect.NewRequest(&apiv1.EditChatMessageRequest{
+		_, err := c.chatClient.EditChatMessage(context.Background(), &apiv1.EditChatMessageRequest{
 			MessageId:  msgID,
 			NewContent: text,
 			Streaming:  true,
-		}))
+		})
 		if err != nil {
 			slog.Error("failed to update streaming reply", logKeyPage, c.page, logKeyError, err)
 		}
@@ -1491,10 +1493,10 @@ func (c *wikiChatClient) beginTurn(replyToID string) {
 // notifyTurnStatus reports to the wiki whether an agent turn is actively in
 // progress on this page, so the UI can show the Stop button for the whole turn.
 func (c *wikiChatClient) notifyTurnStatus(active bool) {
-	_, err := c.chatClient.SendTurnStatus(context.Background(), connect.NewRequest(&apiv1.SendTurnStatusRequest{
+	_, err := c.chatClient.SendTurnStatus(context.Background(), &apiv1.SendTurnStatusRequest{
 		Page:   c.page,
 		Active: active,
-	}))
+	})
 	// Best-effort: a missed turn-status update only affects the Stop button.
 	// nosemgrep: go.handler-returns-nil-after-error-logged
 	if err != nil {
@@ -1583,13 +1585,13 @@ func (c *wikiChatClient) relayPermissionToUser(ctx context.Context, p acp.Reques
 	permCtx, cancel := context.WithTimeout(ctx, permissionRequestTimeout)
 	defer cancel()
 
-	resp, err := c.chatClient.RequestPermissionFromUser(permCtx, connect.NewRequest(&apiv1.RequestPermissionFromUserRequest{
+	resp, err := c.chatClient.RequestPermissionFromUser(permCtx, &apiv1.RequestPermissionFromUserRequest{
 		Page:        c.page,
 		RequestId:   requestID,
 		Title:       title,
 		Description: title,
 		Options:     protoOptions,
-	}))
+	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("permission request timed out, auto-denying", logKeyPage, c.page, "timeout", permissionRequestTimeout, logKeyTool, title, logKeyAction, "permission_denied")
@@ -1600,7 +1602,7 @@ func (c *wikiChatClient) relayPermissionToUser(ctx context.Context, p acp.Reques
 		return permissionSelectedResponse(selected.OptionId), nil
 	}
 
-	return c.processPermissionResponse(resp.Msg.SelectedOptionId, p.Options, title)
+	return c.processPermissionResponse(resp.SelectedOptionId, p.Options, title)
 }
 
 // processPermissionResponse interprets the user's selection (or denial) and
@@ -1914,7 +1916,7 @@ func (d *poolDaemon) runMessageBridge(ctx context.Context, entry *instanceEntry,
 
 	// Subscribe to page messages FIRST — this ensures we don't miss the triggering message
 	httpClient := &http.Client{}
-	wikiClient := apiv1connect.NewChatServiceClient(httpClient, d.wikiURL)
+	wikiClient := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
 
 	backoffMs := initialBackoffMs
 	for {
@@ -1947,9 +1949,9 @@ func (d *poolDaemon) runMessageBridge(ctx context.Context, entry *instanceEntry,
 // It also subscribes to cancellation signals so the frontend "Stop" button can
 // cancel an in-progress prompt.
 func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, wikiClient pageMessageSource, chatClient *wikiChatClient) error {
-	stream, err := wikiClient.SubscribePageChatMessages(ctx, connect.NewRequest(&apiv1.SubscribePageChatMessagesRequest{
+	stream, err := wikiClient.SubscribePageChatMessages(ctx, &apiv1.SubscribePageChatMessagesRequest{
 		Page: entry.page,
-	}))
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -1968,8 +1970,17 @@ func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, w
 		slog.Warn(logMsgStateTransitionError, logKeyPage, entry.page, logKeyError, err)
 	}
 
-	for stream.Receive() {
-		msg := stream.Msg()
+	for {
+		msg, recvErr := stream.Receive()
+		if errors.Is(recvErr, io.EOF) {
+			break
+		}
+		if recvErr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("stream error: %w", recvErr)
+		}
 
 		// Only forward user messages
 		if msg.Sender != apiv1.Sender_USER {
@@ -1993,13 +2004,6 @@ func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, w
 		forwardUserMessage(ctx, entry, chatClient, cancelChan, msg)
 	}
 
-	if err := stream.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("stream error: %w", err)
-	}
-
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -2011,15 +2015,18 @@ func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, w
 func subscribeCancellations(ctx context.Context, wikiClient pageMessageSource, page string) <-chan struct{} {
 	cancelChan := make(chan struct{}, 1)
 	go func() {
-		cancelStream, cancelErr := wikiClient.SubscribePageCancellations(ctx, connect.NewRequest(&apiv1.SubscribePageCancellationsRequest{
+		cancelStream, cancelErr := wikiClient.SubscribePageCancellations(ctx, &apiv1.SubscribePageCancellationsRequest{
 			Page: page,
-		}))
+		})
 		if cancelErr != nil {
 			slog.Warn("failed to subscribe to cancellations", logKeyPage, page, logKeyError, cancelErr)
 			return
 		}
 		defer func() { _ = cancelStream.Close() }()
-		for cancelStream.Receive() {
+		for {
+			if _, recvErr := cancelStream.Receive(); recvErr != nil {
+				return
+			}
 			select {
 			case cancelChan <- struct{}{}:
 			default:
@@ -2170,21 +2177,21 @@ func buildPromptBlocks(ctx context.Context, chatClient *wikiChatClient, senderNa
 
 	for _, match := range matches {
 		id := match[1]
-		resp, err := chatClient.attachmentClient.GetChatAttachment(ctx, connect.NewRequest(&apiv1.GetChatAttachmentRequest{Id: id}))
+		resp, err := chatClient.attachmentClient.GetChatAttachment(ctx, &apiv1.GetChatAttachmentRequest{Id: id})
 		if err != nil {
 			slog.Warn("failed to fetch chat attachment, skipping",
 				"attachment_id", id, logKeyError, err, logKeyPage, chatClient.page)
 			continue
 		}
 
-		data := resp.Msg.Data
+		data := resp.Data
 		if len(data) > maxAttachmentBytes {
 			slog.Warn("attachment too large, skipping",
 				"attachment_id", id, "size_bytes", len(data), "max_bytes", maxAttachmentBytes, logKeyPage, chatClient.page)
 			continue
 		}
 
-		mimeType := resp.Msg.MimeType
+		mimeType := resp.MimeType
 		if !strings.HasPrefix(mimeType, "image/") {
 			// Non-image attachments are referenced via markdown link only.
 			continue
@@ -2344,9 +2351,9 @@ When a user asks for an app, tracker, dashboard, timer, or any interactive tool 
 // first user message of the session.
 func (d *poolDaemon) fetchPageContext(ctx context.Context, page string) string {
 	httpClient := &http.Client{}
-	client := apiv1connect.NewAgentMetadataServiceClient(httpClient, d.wikiURL)
+	client := apiv1connect.NewAgentMetadataServiceClient(newConnectClient(httpClient, d.wikiURL))
 
-	resp, err := client.GetChatContext(ctx, connect.NewRequest(&apiv1.GetChatContextRequest{Page: page}))
+	resp, err := client.GetChatContext(ctx, &apiv1.GetChatContextRequest{Page: page})
 	if err != nil {
 		slog.Error("failed to fetch chat context", logKeyPage, page, logKeyError, err)
 		return chatPreamble + fmt.Sprintf(
@@ -2355,7 +2362,7 @@ func (d *poolDaemon) fetchPageContext(ctx context.Context, page string) string {
 		)
 	}
 
-	chatContext := resp.Msg.GetChatContext()
+	chatContext := resp.GetChatContext()
 	memorySection := buildMemorySection(chatContext)
 	activitySection := buildBackgroundActivitySection(chatContext)
 

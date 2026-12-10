@@ -42,7 +42,8 @@ import (
 	"strings"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
@@ -99,7 +100,8 @@ func main() {
 		},
 		Timeout: 30 * time.Second,
 	}
-	checklistClient := apiv1connect.NewChecklistServiceClient(httpClient, *wikiURL)
+	connectClient := connect.NewClient(connecthttp.NewTransport(httpClient, *wikiURL))
+	checklistClient := apiv1connect.NewChecklistServiceClient(connectClient)
 
 	tokenStore := gateway.NewStaticRefreshTokenStore(refreshToken)
 	refreshClient, err := gateway.NewRefreshClient(httpClient, gateway.DefaultGoogleTokenURL, clientID, clientSecret, tokenStore)
@@ -144,15 +146,15 @@ func scenarioWikiAddPropagatesToTasks(ctx context.Context, w apiv1connect.Checkl
 	scenario := "wiki AddItem → Tasks"
 	uniqueText := fmt.Sprintf("[roundtrip] add %s", time.Now().UTC().Format(time.RFC3339Nano))
 
-	addResp, err := w.AddItem(ctx, connect.NewRequest(&apiv1.AddItemRequest{
+	addResp, err := w.AddItem(ctx, &apiv1.AddItemRequest{
 		Page:     page,
 		ListName: listName,
 		Text:     uniqueText,
-	}))
+	})
 	if err != nil {
 		return result{scenario: scenario, passed: false, detail: fmt.Sprintf("AddItem failed: %v", err), duration: time.Since(start)}
 	}
-	uid := addResp.Msg.GetItem().GetUid()
+	uid := addResp.GetItem().GetUid()
 
 	// Poll Tasks for a task whose title contains uniqueText (the
 	// outbound translator will encode tags into the title).
@@ -192,7 +194,7 @@ func scenarioWikiTogglePropagatesToTasks(ctx context.Context, w apiv1connect.Che
 	uid := items[0].GetUid()
 	wantChecked := !items[0].GetChecked()
 
-	if _, err := w.ToggleItem(ctx, connect.NewRequest(&apiv1.ToggleItemRequest{Page: page, ListName: listName, Uid: uid})); err != nil {
+	if _, err := w.ToggleItem(ctx, &apiv1.ToggleItemRequest{Page: page, ListName: listName, Uid: uid}); err != nil {
 		return result{scenario: scenario, passed: false, detail: fmt.Sprintf("ToggleItem failed: %v", err), duration: time.Since(start)}
 	}
 
@@ -287,11 +289,11 @@ func scenarioWikiDeletePropagatesToTasks(ctx context.Context, w apiv1connect.Che
 
 	// Add a fresh item, wait for it to appear on Tasks, then delete it.
 	uniqueText := fmt.Sprintf("[roundtrip] delete %s", time.Now().UTC().Format(time.RFC3339Nano))
-	addResp, err := w.AddItem(ctx, connect.NewRequest(&apiv1.AddItemRequest{Page: page, ListName: listName, Text: uniqueText}))
+	addResp, err := w.AddItem(ctx, &apiv1.AddItemRequest{Page: page, ListName: listName, Text: uniqueText})
 	if err != nil {
 		return result{scenario: scenario, passed: false, detail: fmt.Sprintf("AddItem failed: %v", err), duration: time.Since(start)}
 	}
-	uid := addResp.Msg.GetItem().GetUid()
+	uid := addResp.GetItem().GetUid()
 
 	// Wait for it to appear on Tasks.
 	var taskID string
@@ -315,7 +317,7 @@ func scenarioWikiDeletePropagatesToTasks(ctx context.Context, w apiv1connect.Che
 	}
 
 	// Delete from wiki.
-	if _, err := w.DeleteItem(ctx, connect.NewRequest(&apiv1.DeleteItemRequest{Page: page, ListName: listName, Uid: uid})); err != nil {
+	if _, err := w.DeleteItem(ctx, &apiv1.DeleteItemRequest{Page: page, ListName: listName, Uid: uid}); err != nil {
 		return result{scenario: scenario, passed: false, detail: fmt.Sprintf("DeleteItem failed: %v", err), duration: time.Since(start)}
 	}
 
@@ -344,17 +346,17 @@ func listAllWikiItems(ctx context.Context, w apiv1connect.ChecklistServiceClient
 	var out []*apiv1.ChecklistItem
 	pageToken := ""
 	for {
-		resp, err := w.ListItems(ctx, connect.NewRequest(&apiv1.ListItemsRequest{
+		resp, err := w.ListItems(ctx, &apiv1.ListItemsRequest{
 			Page:      page,
 			ListName:  listName,
 			PageSize:  500,
 			PageToken: pageToken,
-		}))
+		})
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, resp.Msg.GetChecklist().GetItems()...)
-		pageToken = resp.Msg.GetNextPageToken()
+		out = append(out, resp.GetChecklist().GetItems()...)
+		pageToken = resp.GetNextPageToken()
 		if pageToken == "" {
 			return out, nil
 		}

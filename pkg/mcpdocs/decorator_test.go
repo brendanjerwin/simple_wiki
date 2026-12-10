@@ -6,7 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	"connectrpc.com/connect"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,68 +20,68 @@ func TestMCPDocsDecorator(t *testing.T) {
 	RunSpecs(t, "MCP Docs Decorator Suite")
 }
 
-// noopAgentMetadataServer satisfies apiv1mcp.ConnectAgentMetadataServiceClient
+// noopAgentMetadataServer satisfies apiv1mcp.AgentMetadataServiceServer
 // just enough to register tools — handlers are never actually called by these
 // tests; the decorator only inspects MCP tool metadata.
 type noopAgentMetadataServer struct{}
 
 var errAgentMetadataNoop = errors.New("noopAgentMetadataServer: not used in this test")
 
-func (*noopAgentMetadataServer) AppendBackgroundActivitySummary(_ context.Context, _ *connect.Request[apiv1.AppendBackgroundActivitySummaryRequest]) (*connect.Response[apiv1.AppendBackgroundActivitySummaryResponse], error) {
+func (*noopAgentMetadataServer) AppendBackgroundActivitySummary(_ context.Context, _ *apiv1.AppendBackgroundActivitySummaryRequest) (*apiv1.AppendBackgroundActivitySummaryResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-func (*noopAgentMetadataServer) DeleteSchedule(_ context.Context, _ *connect.Request[apiv1.DeleteScheduleRequest]) (*connect.Response[apiv1.DeleteScheduleResponse], error) {
+func (*noopAgentMetadataServer) DeleteSchedule(_ context.Context, _ *apiv1.DeleteScheduleRequest) (*apiv1.DeleteScheduleResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-func (*noopAgentMetadataServer) GetChatContext(_ context.Context, _ *connect.Request[apiv1.GetChatContextRequest]) (*connect.Response[apiv1.GetChatContextResponse], error) {
+func (*noopAgentMetadataServer) GetChatContext(_ context.Context, _ *apiv1.GetChatContextRequest) (*apiv1.GetChatContextResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-func (*noopAgentMetadataServer) ListSchedules(_ context.Context, _ *connect.Request[apiv1.ListSchedulesRequest]) (*connect.Response[apiv1.ListSchedulesResponse], error) {
+func (*noopAgentMetadataServer) ListSchedules(_ context.Context, _ *apiv1.ListSchedulesRequest) (*apiv1.ListSchedulesResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-func (*noopAgentMetadataServer) UpdateChatContext(_ context.Context, _ *connect.Request[apiv1.UpdateChatContextRequest]) (*connect.Response[apiv1.UpdateChatContextResponse], error) {
+func (*noopAgentMetadataServer) UpdateChatContext(_ context.Context, _ *apiv1.UpdateChatContextRequest) (*apiv1.UpdateChatContextResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-func (*noopAgentMetadataServer) UpsertSchedule(_ context.Context, _ *connect.Request[apiv1.UpsertScheduleRequest]) (*connect.Response[apiv1.UpsertScheduleResponse], error) {
+func (*noopAgentMetadataServer) UpsertSchedule(_ context.Context, _ *apiv1.UpsertScheduleRequest) (*apiv1.UpsertScheduleResponse, error) {
 	return nil, errAgentMetadataNoop
 }
 
-// noopFileStorageServer satisfies apiv1mcp.ConnectFileStorageServiceClient.
+// noopFileStorageServer satisfies apiv1mcp.FileStorageServiceServer.
 // FileStorageService methods declare none of the MCP extensions, so it
 // exercises the methodHasMCPOverrides short-circuit branch in the decorator.
 type noopFileStorageServer struct{}
 
 var errFileStorageNoop = errors.New("noopFileStorageServer: not used in this test")
 
-func (*noopFileStorageServer) DeleteFile(_ context.Context, _ *connect.Request[apiv1.DeleteFileRequest]) (*connect.Response[apiv1.DeleteFileResponse], error) {
+func (*noopFileStorageServer) DeleteFile(_ context.Context, _ *apiv1.DeleteFileRequest) (*apiv1.DeleteFileResponse, error) {
 	return nil, errFileStorageNoop
 }
 
-func (*noopFileStorageServer) GetFileInfo(_ context.Context, _ *connect.Request[apiv1.GetFileInfoRequest]) (*connect.Response[apiv1.GetFileInfoResponse], error) {
+func (*noopFileStorageServer) GetFileInfo(_ context.Context, _ *apiv1.GetFileInfoRequest) (*apiv1.GetFileInfoResponse, error) {
 	return nil, errFileStorageNoop
 }
 
-func (*noopFileStorageServer) UploadFile(_ context.Context, _ *connect.Request[apiv1.UploadFileRequest]) (*connect.Response[apiv1.UploadFileResponse], error) {
+func (*noopFileStorageServer) UploadFile(_ context.Context, _ *apiv1.UploadFileRequest) (*apiv1.UploadFileResponse, error) {
 	return nil, errFileStorageNoop
 }
 
-// noopPageImportServer satisfies apiv1mcp.ConnectPageImportServiceClient.
+// noopPageImportServer satisfies apiv1mcp.PageImportServiceServer.
 // PageImportService.StartPageImportJob declares (api.v1.long_running) = true
 // and exercises the long-running annotation branch in applyAnnotations.
 type noopPageImportServer struct{}
 
 var errPageImportNoop = errors.New("noopPageImportServer: not used in this test")
 
-func (*noopPageImportServer) ParseCSVPreview(_ context.Context, _ *connect.Request[apiv1.ParseCSVPreviewRequest]) (*connect.Response[apiv1.ParseCSVPreviewResponse], error) {
+func (*noopPageImportServer) ParseCSVPreview(_ context.Context, _ *apiv1.ParseCSVPreviewRequest) (*apiv1.ParseCSVPreviewResponse, error) {
 	return nil, errPageImportNoop
 }
 
-func (*noopPageImportServer) StartPageImportJob(_ context.Context, _ *connect.Request[apiv1.StartPageImportJobRequest]) (*connect.Response[apiv1.StartPageImportJobResponse], error) {
+func (*noopPageImportServer) StartPageImportJob(_ context.Context, _ *apiv1.StartPageImportJobRequest) (*apiv1.StartPageImportJobResponse, error) {
 	return nil, errPageImportNoop
 }
 
@@ -94,7 +93,7 @@ var _ = Describe("Decorate", func() {
 
 	BeforeEach(func() {
 		server = mcpserver.NewMCPServer("test", "0", mcpserver.WithToolCapabilities(false))
-		apiv1mcp.ForwardToConnectAgentMetadataServiceClient(server, &noopAgentMetadataServer{})
+		apiv1mcp.RegisterAgentMetadataServiceHandler(server, &noopAgentMetadataServer{})
 		serviceDescriptions = mcpdocs.Decorate(server)
 	})
 
@@ -224,7 +223,7 @@ var _ = Describe("Decorate for a service whose methods declare no MCP extensions
 
 	BeforeEach(func() {
 		server = mcpserver.NewMCPServer("test", "0", mcpserver.WithToolCapabilities(false))
-		apiv1mcp.ForwardToConnectFileStorageServiceClient(server, &noopFileStorageServer{})
+		apiv1mcp.RegisterFileStorageServiceHandler(server, &noopFileStorageServer{})
 		mcpdocs.Decorate(server)
 		tool = server.GetTool("api_v1_FileStorageService_DeleteFile")
 	})
@@ -258,7 +257,7 @@ var _ = Describe("Decorate for a method declaring (api.v1.long_running)", func()
 
 	BeforeEach(func() {
 		server = mcpserver.NewMCPServer("test", "0", mcpserver.WithToolCapabilities(false))
-		apiv1mcp.ForwardToConnectPageImportServiceClient(server, &noopPageImportServer{})
+		apiv1mcp.RegisterPageImportServiceHandler(server, &noopPageImportServer{})
 		mcpdocs.Decorate(server)
 		tool = server.GetTool("api_v1_PageImportService_StartPageImportJob")
 	})
@@ -278,7 +277,7 @@ var _ = Describe("Decorate for a method declaring (api.v1.long_running)", func()
 	})
 })
 
-// noopChatServer satisfies apiv1mcp.ConnectChatServiceClient. ChatService
+// noopChatServer satisfies apiv1mcp.ChatServiceServer. ChatService
 // declares neither (api.v1.service_description) nor any method-level MCP
 // extensions, so it exercises the "no overrides" branches in
 // readServiceDescription, readBoolExtension, and readStringExtension via the
@@ -287,63 +286,63 @@ type noopChatServer struct{}
 
 var errChatNoop = errors.New("noopChatServer: not used in this test")
 
-func (*noopChatServer) CancelAgentPrompt(_ context.Context, _ *connect.Request[apiv1.CancelAgentPromptRequest]) (*connect.Response[apiv1.CancelAgentPromptResponse], error) {
+func (*noopChatServer) CancelAgentPrompt(_ context.Context, _ *apiv1.CancelAgentPromptRequest) (*apiv1.CancelAgentPromptResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) ClearChat(_ context.Context, _ *connect.Request[apiv1.ClearChatRequest]) (*connect.Response[apiv1.ClearChatResponse], error) {
+func (*noopChatServer) ClearChat(_ context.Context, _ *apiv1.ClearChatRequest) (*apiv1.ClearChatResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) EditChatMessage(_ context.Context, _ *connect.Request[apiv1.EditChatMessageRequest]) (*connect.Response[apiv1.EditChatMessageResponse], error) {
+func (*noopChatServer) EditChatMessage(_ context.Context, _ *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) GetChatStatus(_ context.Context, _ *connect.Request[apiv1.GetChatStatusRequest]) (*connect.Response[apiv1.GetChatStatusResponse], error) {
+func (*noopChatServer) GetChatStatus(_ context.Context, _ *apiv1.GetChatStatusRequest) (*apiv1.GetChatStatusResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) GetChatMessages(_ context.Context, _ *connect.Request[apiv1.GetChatMessagesRequest]) (*connect.Response[apiv1.GetChatMessagesResponse], error) {
+func (*noopChatServer) GetChatMessages(_ context.Context, _ *apiv1.GetChatMessagesRequest) (*apiv1.GetChatMessagesResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) NotifyAgentAttached(_ context.Context, _ *connect.Request[apiv1.NotifyAgentAttachedRequest]) (*connect.Response[apiv1.NotifyAgentAttachedResponse], error) {
+func (*noopChatServer) NotifyAgentAttached(_ context.Context, _ *apiv1.NotifyAgentAttachedRequest) (*apiv1.NotifyAgentAttachedResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) ReactToMessage(_ context.Context, _ *connect.Request[apiv1.ReactToMessageRequest]) (*connect.Response[apiv1.ReactToMessageResponse], error) {
+func (*noopChatServer) ReactToMessage(_ context.Context, _ *apiv1.ReactToMessageRequest) (*apiv1.ReactToMessageResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) RequestPermissionFromUser(_ context.Context, _ *connect.Request[apiv1.RequestPermissionFromUserRequest]) (*connect.Response[apiv1.RequestPermissionFromUserResponse], error) {
+func (*noopChatServer) RequestPermissionFromUser(_ context.Context, _ *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) RespondToPermission(_ context.Context, _ *connect.Request[apiv1.RespondToPermissionRequest]) (*connect.Response[apiv1.RespondToPermissionResponse], error) {
+func (*noopChatServer) RespondToPermission(_ context.Context, _ *apiv1.RespondToPermissionRequest) (*apiv1.RespondToPermissionResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendChatReply(_ context.Context, _ *connect.Request[apiv1.SendChatReplyRequest]) (*connect.Response[apiv1.SendChatReplyResponse], error) {
+func (*noopChatServer) SendChatReply(_ context.Context, _ *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendMessage(_ context.Context, _ *connect.Request[apiv1.SendChatMessageRequest]) (*connect.Response[apiv1.SendChatMessageResponse], error) {
+func (*noopChatServer) SendMessage(_ context.Context, _ *apiv1.SendChatMessageRequest) (*apiv1.SendChatMessageResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendToolCallNotification(_ context.Context, _ *connect.Request[apiv1.SendToolCallNotificationRequest]) (*connect.Response[apiv1.SendToolCallNotificationResponse], error) {
+func (*noopChatServer) SendToolCallNotification(_ context.Context, _ *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendPlanNotification(_ context.Context, _ *connect.Request[apiv1.SendPlanNotificationRequest]) (*connect.Response[apiv1.SendPlanNotificationResponse], error) {
+func (*noopChatServer) SendPlanNotification(_ context.Context, _ *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendTurnStatus(_ context.Context, _ *connect.Request[apiv1.SendTurnStatusRequest]) (*connect.Response[apiv1.SendTurnStatusResponse], error) {
+func (*noopChatServer) SendTurnStatus(_ context.Context, _ *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) GetChatAttachment(_ context.Context, _ *connect.Request[apiv1.GetChatAttachmentRequest]) (*connect.Response[apiv1.GetChatAttachmentResponse], error) {
+func (*noopChatServer) GetChatAttachment(_ context.Context, _ *apiv1.GetChatAttachmentRequest) (*apiv1.GetChatAttachmentResponse, error) {
 	return nil, errChatNoop
 }
 
@@ -355,7 +354,7 @@ var _ = Describe("Decorate for a service that declares no service_description", 
 
 	BeforeEach(func() {
 		server = mcpserver.NewMCPServer("test", "0", mcpserver.WithToolCapabilities(false))
-		apiv1mcp.ForwardToConnectChatServiceClient(server, &noopChatServer{})
+		apiv1mcp.RegisterChatServiceHandler(server, &noopChatServer{})
 		serviceDescriptions = mcpdocs.Decorate(server)
 	})
 

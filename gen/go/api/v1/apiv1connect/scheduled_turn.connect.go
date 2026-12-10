@@ -5,47 +5,48 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// ScheduledTurnServiceName is the fully-qualified name of the ScheduledTurnService service.
 	ScheduledTurnServiceName = "api.v1.ScheduledTurnService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ScheduledTurnServiceSubscribeScheduledTurnsProcedure is the fully-qualified name of the
+	// ScheduledTurnServiceSubscribeScheduledTurnsProcedure is the procedure name of the
 	// ScheduledTurnService's SubscribeScheduledTurns RPC.
 	ScheduledTurnServiceSubscribeScheduledTurnsProcedure = "/api.v1.ScheduledTurnService/SubscribeScheduledTurns"
-	// ScheduledTurnServiceCompleteScheduledTurnProcedure is the fully-qualified name of the
+	// ScheduledTurnServiceCompleteScheduledTurnProcedure is the procedure name of the
 	// ScheduledTurnService's CompleteScheduledTurn RPC.
 	ScheduledTurnServiceCompleteScheduledTurnProcedure = "/api.v1.ScheduledTurnService/CompleteScheduledTurn"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	scheduledTurnServiceServiceDescriptor                       = v1.File_api_v1_scheduled_turn_proto.Services().ByName("ScheduledTurnService")
-	scheduledTurnServiceSubscribeScheduledTurnsMethodDescriptor = scheduledTurnServiceServiceDescriptor.Methods().ByName("SubscribeScheduledTurns")
-	scheduledTurnServiceCompleteScheduledTurnMethodDescriptor   = scheduledTurnServiceServiceDescriptor.Methods().ByName("CompleteScheduledTurn")
+	scheduledTurnServiceSubscribeScheduledTurnsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_scheduled_turn_proto.Services().ByName("ScheduledTurnService").Methods().ByName("SubscribeScheduledTurns"),
+			Procedure:  ScheduledTurnServiceSubscribeScheduledTurnsProcedure,
+		}
+	})
+	scheduledTurnServiceCompleteScheduledTurnSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_scheduled_turn_proto.Services().ByName("ScheduledTurnService").Methods().ByName("CompleteScheduledTurn"),
+			Procedure:  ScheduledTurnServiceCompleteScheduledTurnProcedure,
+		}
+	})
 )
 
 // ScheduledTurnServiceClient is a client for the api.v1.ScheduledTurnService service.
@@ -53,52 +54,38 @@ type ScheduledTurnServiceClient interface {
 	// SubscribeScheduledTurns is opened by the pool on startup. The server pushes
 	// one ScheduledTurnRequest per fire and expects a matching
 	// CompleteScheduledTurn from the pool when the headless agent finishes.
-	SubscribeScheduledTurns(context.Context, *connect.Request[v1.SubscribeScheduledTurnsRequest]) (*connect.ServerStreamForClient[v1.ScheduledTurnRequest], error)
+	SubscribeScheduledTurns(context.Context, *v1.SubscribeScheduledTurnsRequest) (ScheduledTurnServiceSubscribeScheduledTurnsClientStream, error)
 	// CompleteScheduledTurn is called by the pool when a headless turn ends
 	// (success, error, or timeout). The server uses request_id to wake the
 	// blocked AgentTurnJob so it can record the terminal transition.
-	CompleteScheduledTurn(context.Context, *connect.Request[v1.CompleteScheduledTurnRequest]) (*connect.Response[v1.CompleteScheduledTurnResponse], error)
+	CompleteScheduledTurn(context.Context, *v1.CompleteScheduledTurnRequest) (*v1.CompleteScheduledTurnResponse, error)
 }
 
-// NewScheduledTurnServiceClient constructs a client for the api.v1.ScheduledTurnService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewScheduledTurnServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ScheduledTurnServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &scheduledTurnServiceClient{
-		subscribeScheduledTurns: connect.NewClient[v1.SubscribeScheduledTurnsRequest, v1.ScheduledTurnRequest](
-			httpClient,
-			baseURL+ScheduledTurnServiceSubscribeScheduledTurnsProcedure,
-			connect.WithSchema(scheduledTurnServiceSubscribeScheduledTurnsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		completeScheduledTurn: connect.NewClient[v1.CompleteScheduledTurnRequest, v1.CompleteScheduledTurnResponse](
-			httpClient,
-			baseURL+ScheduledTurnServiceCompleteScheduledTurnProcedure,
-			connect.WithSchema(scheduledTurnServiceCompleteScheduledTurnMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewScheduledTurnServiceClient constructs a client for the api.v1.ScheduledTurnService service.
+// Multiple service clients may share a single connect.Client.
+func NewScheduledTurnServiceClient(client *connect.Client) ScheduledTurnServiceClient {
+	return &scheduledTurnServiceClient{client: client}
+}
+
+// ScheduledTurnServiceSubscribeScheduledTurnsClientStream is the client stream for the
+// ScheduledTurnService's SubscribeScheduledTurns RPC.
+type ScheduledTurnServiceSubscribeScheduledTurnsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ScheduledTurnServiceSubscribeScheduledTurnsClientStream) Receive() (*v1.ScheduledTurnRequest, error) {
+	var res v1.ScheduledTurnRequest
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// scheduledTurnServiceClient implements ScheduledTurnServiceClient.
-type scheduledTurnServiceClient struct {
-	subscribeScheduledTurns *connect.Client[v1.SubscribeScheduledTurnsRequest, v1.ScheduledTurnRequest]
-	completeScheduledTurn   *connect.Client[v1.CompleteScheduledTurnRequest, v1.CompleteScheduledTurnResponse]
-}
-
-// SubscribeScheduledTurns calls api.v1.ScheduledTurnService.SubscribeScheduledTurns.
-func (c *scheduledTurnServiceClient) SubscribeScheduledTurns(ctx context.Context, req *connect.Request[v1.SubscribeScheduledTurnsRequest]) (*connect.ServerStreamForClient[v1.ScheduledTurnRequest], error) {
-	return c.subscribeScheduledTurns.CallServerStream(ctx, req)
-}
-
-// CompleteScheduledTurn calls api.v1.ScheduledTurnService.CompleteScheduledTurn.
-func (c *scheduledTurnServiceClient) CompleteScheduledTurn(ctx context.Context, req *connect.Request[v1.CompleteScheduledTurnRequest]) (*connect.Response[v1.CompleteScheduledTurnResponse], error) {
-	return c.completeScheduledTurn.CallUnary(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ScheduledTurnServiceSubscribeScheduledTurnsClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ScheduledTurnServiceHandler is an implementation of the api.v1.ScheduledTurnService service.
@@ -106,50 +93,88 @@ type ScheduledTurnServiceHandler interface {
 	// SubscribeScheduledTurns is opened by the pool on startup. The server pushes
 	// one ScheduledTurnRequest per fire and expects a matching
 	// CompleteScheduledTurn from the pool when the headless agent finishes.
-	SubscribeScheduledTurns(context.Context, *connect.Request[v1.SubscribeScheduledTurnsRequest], *connect.ServerStream[v1.ScheduledTurnRequest]) error
+	SubscribeScheduledTurns(context.Context, *v1.SubscribeScheduledTurnsRequest, ScheduledTurnServiceSubscribeScheduledTurnsServerStream) error
 	// CompleteScheduledTurn is called by the pool when a headless turn ends
 	// (success, error, or timeout). The server uses request_id to wake the
 	// blocked AgentTurnJob so it can record the terminal transition.
-	CompleteScheduledTurn(context.Context, *connect.Request[v1.CompleteScheduledTurnRequest]) (*connect.Response[v1.CompleteScheduledTurnResponse], error)
+	CompleteScheduledTurn(context.Context, *v1.CompleteScheduledTurnRequest) (*v1.CompleteScheduledTurnResponse, error)
 }
 
-// NewScheduledTurnServiceHandler builds an HTTP handler from the service implementation. It returns
-// the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewScheduledTurnServiceHandler(svc ScheduledTurnServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	scheduledTurnServiceSubscribeScheduledTurnsHandler := connect.NewServerStreamHandler(
-		ScheduledTurnServiceSubscribeScheduledTurnsProcedure,
-		svc.SubscribeScheduledTurns,
-		connect.WithSchema(scheduledTurnServiceSubscribeScheduledTurnsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterScheduledTurnServiceHandler registers svc as the api.v1.ScheduledTurnService
+// implementation on server.
+func RegisterScheduledTurnServiceHandler(server *connect.Server, svc ScheduledTurnServiceHandler) {
+	adapter := scheduledTurnServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: scheduledTurnServiceSubscribeScheduledTurnsSpec(), Handler: adapter.subscribeScheduledTurns},
+		connect.Method{Spec: scheduledTurnServiceCompleteScheduledTurnSpec(), Handler: adapter.completeScheduledTurn},
 	)
-	scheduledTurnServiceCompleteScheduledTurnHandler := connect.NewUnaryHandler(
-		ScheduledTurnServiceCompleteScheduledTurnProcedure,
-		svc.CompleteScheduledTurn,
-		connect.WithSchema(scheduledTurnServiceCompleteScheduledTurnMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.ScheduledTurnService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case ScheduledTurnServiceSubscribeScheduledTurnsProcedure:
-			scheduledTurnServiceSubscribeScheduledTurnsHandler.ServeHTTP(w, r)
-		case ScheduledTurnServiceCompleteScheduledTurnProcedure:
-			scheduledTurnServiceCompleteScheduledTurnHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// ScheduledTurnServiceSubscribeScheduledTurnsServerStream is the server stream for the
+// ScheduledTurnService's SubscribeScheduledTurns RPC.
+type ScheduledTurnServiceSubscribeScheduledTurnsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ScheduledTurnServiceSubscribeScheduledTurnsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ScheduledTurnServiceSubscribeScheduledTurnsServerStream) Send(res *v1.ScheduledTurnRequest) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedScheduledTurnServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedScheduledTurnServiceHandler struct{}
 
-func (UnimplementedScheduledTurnServiceHandler) SubscribeScheduledTurns(context.Context, *connect.Request[v1.SubscribeScheduledTurnsRequest], *connect.ServerStream[v1.ScheduledTurnRequest]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ScheduledTurnService.SubscribeScheduledTurns is not implemented"))
+func (UnimplementedScheduledTurnServiceHandler) SubscribeScheduledTurns(context.Context, *v1.SubscribeScheduledTurnsRequest, ScheduledTurnServiceSubscribeScheduledTurnsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ScheduledTurnService.SubscribeScheduledTurns is not implemented")
 }
 
-func (UnimplementedScheduledTurnServiceHandler) CompleteScheduledTurn(context.Context, *connect.Request[v1.CompleteScheduledTurnRequest]) (*connect.Response[v1.CompleteScheduledTurnResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ScheduledTurnService.CompleteScheduledTurn is not implemented"))
+func (UnimplementedScheduledTurnServiceHandler) CompleteScheduledTurn(context.Context, *v1.CompleteScheduledTurnRequest) (*v1.CompleteScheduledTurnResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ScheduledTurnService.CompleteScheduledTurn is not implemented")
+}
+
+type scheduledTurnServiceClient struct {
+	client *connect.Client
+}
+
+func (c *scheduledTurnServiceClient) SubscribeScheduledTurns(ctx context.Context, req *v1.SubscribeScheduledTurnsRequest) (ScheduledTurnServiceSubscribeScheduledTurnsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, scheduledTurnServiceSubscribeScheduledTurnsSpec(), req)
+	if err != nil {
+		return ScheduledTurnServiceSubscribeScheduledTurnsClientStream{}, err
+	}
+	return ScheduledTurnServiceSubscribeScheduledTurnsClientStream{stream: stream}, nil
+}
+
+func (c *scheduledTurnServiceClient) CompleteScheduledTurn(ctx context.Context, req *v1.CompleteScheduledTurnRequest) (*v1.CompleteScheduledTurnResponse, error) {
+	var res v1.CompleteScheduledTurnResponse
+	if err := c.client.CallUnary(ctx, scheduledTurnServiceCompleteScheduledTurnSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type scheduledTurnServiceHandler struct{ svc ScheduledTurnServiceHandler }
+
+func (h scheduledTurnServiceHandler) subscribeScheduledTurns(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribeScheduledTurnsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SubscribeScheduledTurns(ctx, &req, ScheduledTurnServiceSubscribeScheduledTurnsServerStream{stream: stream})
+}
+
+func (h scheduledTurnServiceHandler) completeScheduledTurn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteScheduledTurnRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteScheduledTurn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

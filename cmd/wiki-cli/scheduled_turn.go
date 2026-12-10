@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -12,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect"
 	acp "github.com/coder/acp-go-sdk"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
@@ -300,9 +300,9 @@ func (d *poolDaemon) runScheduledTurnLoop(ctx context.Context) {
 // stream error if the connection drops.
 func (d *poolDaemon) subscribeScheduledTurns(ctx context.Context) error {
 	httpClient := newAgentAwareHTTPClient(nil)
-	client := apiv1connect.NewScheduledTurnServiceClient(httpClient, d.wikiURL)
+	client := apiv1connect.NewScheduledTurnServiceClient(newConnectClient(httpClient, d.wikiURL))
 
-	stream, err := client.SubscribeScheduledTurns(ctx, connect.NewRequest(&apiv1.SubscribeScheduledTurnsRequest{}))
+	stream, err := client.SubscribeScheduledTurns(ctx, &apiv1.SubscribeScheduledTurnsRequest{})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -313,17 +313,20 @@ func (d *poolDaemon) subscribeScheduledTurns(ctx context.Context) error {
 
 	slog.Info("connected to wiki for scheduled turns", logKeyAction, "scheduled_turns_connected")
 
-	for stream.Receive() {
-		req := stream.Msg()
+	for {
+		req, recvErr := stream.Receive()
+		if errors.Is(recvErr, io.EOF) {
+			break
+		}
+		if recvErr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("scheduled-turn stream error: %w", recvErr)
+		}
 		d.startScheduledTurn(ctx, client, req)
 	}
 
-	if streamErr := stream.Err(); streamErr != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("scheduled-turn stream error: %w", streamErr)
-	}
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -373,7 +376,7 @@ func (d *poolDaemon) runScheduledTurn(ctx context.Context, completer apiv1connec
 	}
 	completeCtx, cancelComplete := scheduledTurnCompletionContext(ctx)
 	defer cancelComplete()
-	if _, completeErr := completer.CompleteScheduledTurn(completeCtx, connect.NewRequest(completeReq)); completeErr != nil {
+	if _, completeErr := completer.CompleteScheduledTurn(completeCtx, completeReq); completeErr != nil {
 		slog.Error("scheduled turn: complete failed",
 			logKeyPage, req.GetPage(),
 			"request_id", req.GetRequestId(),
