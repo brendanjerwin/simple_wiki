@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@4 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@4');
+ it('should export the wiki-core@5 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@5');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
@@ -44,7 +44,7 @@ describe('wikiLibrary', () => {
 
  it('should expose the built-in and wiki-native components', () => {
   const names = Object.keys(wikiLibrary.components);
-  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton']) {
+  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
    expect(names, name).to.include(name);
   }
  });
@@ -52,7 +52,7 @@ describe('wikiLibrary', () => {
  it('should produce a JSON schema whose properties name every composable component', () => {
   const schema: LibraryJSONSchema = wikiLibrary.toJSONSchema();
   const props = schema.properties ?? {};
-  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton']) {
+  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
    expect(Object.keys(props), name).to.include(name);
   }
  });
@@ -184,6 +184,15 @@ describe('component variants and tokens', () => {
    expect(steps.props['total']).to.equal(5);
    expect(steps.props['onBack']).to.be.undefined;
    expect(steps.props['onNext']).to.be.undefined;
+  });
+
+  it('should parse Steps with optional sixth positional stepLabels array', () => {
+   const result = parser.parse(
+    '$i = 1\nroot = Card("t", [s])\ns = Steps($i, 3, @Set($i, $i - 1), @Set($i, $i + 1), "routine", ["Warm-up", "Leg Swings", "Forward Bend"])',
+   );
+   expect(result.meta.errors).to.deep.equal([]);
+   const steps = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+   expect(steps.props['stepLabels']).to.deep.equal(['Warm-up', 'Leg Swings', 'Forward Bend']);
   });
  });
 });
@@ -1886,6 +1895,97 @@ describe('WikiPageAppMicButton', () => {
 
   it('should include MicButton in the library component list', () => {
    expect(Object.keys(wikiLibrary.components)).to.include('MicButton');
+  });
+ });
+});
+
+describe('when parsing ActionBar in the wiki library', () => {
+ let parser: ReturnType<typeof createParser>;
+
+ beforeEach(() => {
+  parser = createParser(wikiLibrary.toJSONSchema(), WIKI_ROOT_COMPONENT);
+ });
+
+ describe('when ActionBar has only primary', () => {
+  let result: ReturnType<ReturnType<typeof createParser>['parse']>;
+  let bar: ElementNode;
+
+  beforeEach(() => {
+   result = parser.parse('root = Card("t", [ab])\nab = ActionBar(p)\np = Button("Next")');
+   bar = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+  });
+
+  it('should parse without errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+
+  it('should set typeName to ActionBar', () => {
+   expect(bar.typeName).to.equal('ActionBar');
+  });
+
+  it('should map primary to the first positional arg', () => {
+   expect((bar.props['primary'] as ElementNode).typeName).to.equal('Button');
+  });
+
+  it('should leave secondary and destructive undefined', () => {
+   expect(bar.props['secondary']).to.be.undefined;
+   expect(bar.props['destructive']).to.be.undefined;
+  });
+ });
+
+ describe('when ActionBar has primary, secondary, and destructive', () => {
+  let result: ReturnType<ReturnType<typeof createParser>['parse']>;
+  let bar: ElementNode;
+
+  beforeEach(() => {
+   result = parser.parse([
+    'root = Card("t", [ab])',
+    'ab = ActionBar(p, [s1, s2], d)',
+    'p = Button("Finish")',
+    's1 = Button("Back", undefined, "ghost")',
+    's2 = Button("Skip", undefined, "secondary")',
+    'd = Button("Reset", undefined, "danger")',
+   ].join('\n'));
+   bar = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+  });
+
+  it('should parse without errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+
+  it('should map secondary array to the second positional arg', () => {
+   expect(bar.props['secondary']).to.have.lengthOf(2);
+  });
+
+  it('should map destructive to the third positional arg', () => {
+   expect((bar.props['destructive'] as ElementNode).typeName).to.equal('Button');
+  });
+ });
+
+ describe('when ActionBar skips secondary with undefined and provides destructive', () => {
+  let result: ReturnType<ReturnType<typeof createParser>['parse']>;
+  let bar: ElementNode;
+
+  beforeEach(() => {
+   result = parser.parse([
+    'root = Card("t", [ab])',
+    'ab = ActionBar(p, undefined, d)',
+    'p = Button("Save")',
+    'd = Button("Delete", undefined, "danger")',
+   ].join('\n'));
+   bar = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+  });
+
+  it('should parse without errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+
+  it('should leave secondary null', () => {
+   expect(bar.props['secondary']).to.be.null;
+  });
+
+  it('should bind destructive', () => {
+   expect((bar.props['destructive'] as ElementNode).typeName).to.equal('Button');
   });
  });
 });

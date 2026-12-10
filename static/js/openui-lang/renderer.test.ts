@@ -1318,3 +1318,163 @@ describe('empty-button-label diagnostics', () => {
   });
  });
 });
+
+describe('ActionBar rendering', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when rendering ActionBar with primary only', () => {
+  let el: HTMLElement;
+  let errors: ReturnType<typeof runtime.render>['errors'];
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$step = 1',
+    'root = Card("Step 1", [ab])',
+    'ab = ActionBar(p)',
+    'p = Button("Next → Leg Swings", @Set($step, 2))',
+   ].join('\n'), {});
+   errors = rendered.errors;
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should have no parse errors', () => {
+   expect(errors).to.deep.equal([]);
+  });
+
+  it('should render the action bar container', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar')).to.exist;
+  });
+
+  it('should render the primary button inside the primary slot', () => {
+   const primaryBtn = el.querySelector('.wiki-page-app-action-bar-primary button.wiki-page-app-button');
+   expect(primaryBtn?.textContent?.trim()).to.equal('Next → Leg Swings');
+  });
+
+  it('should omit the leading slot when secondary and destructive are absent', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-leading')).to.be.null;
+  });
+ });
+
+ describe('when rendering ActionBar with primary, secondary, and destructive', () => {
+  let el: HTMLElement;
+  let dispatched: PageAppActionEventDetail[];
+
+  beforeEach(async () => {
+   dispatched = [];
+   const rendered = runtime.render([
+    '$step = 2',
+    'root = Card("Step 2", [ab])',
+    'ab = ActionBar(p, s, d)',
+    'p = Button("Finish", @Set($step, 3))',
+    's = Button("Back", @Set($step, 1), "ghost")',
+    'd = Button("Reset", @Set($step, 1), "danger")',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, (event) => {
+    dispatched.push((event as CustomEvent<PageAppActionEventDetail>).detail);
+   });
+   el.querySelector<HTMLButtonElement>('.wiki-page-app-action-bar-primary button')?.click();
+  });
+
+  it('should render destructive inside the leading destructive slot', () => {
+   const btn = el.querySelector('.wiki-page-app-action-bar-leading .wiki-page-app-action-bar-destructive button');
+   expect(btn?.textContent?.trim()).to.equal('Reset');
+  });
+
+  it('should render secondary inside the leading secondary slot', () => {
+   const btn = el.querySelector('.wiki-page-app-action-bar-leading .wiki-page-app-action-bar-secondary button');
+   expect(btn?.textContent?.trim()).to.equal('Back');
+  });
+
+  it('should render primary inside the trailing primary slot', () => {
+   const btn = el.querySelector('.wiki-page-app-action-bar-primary button');
+   expect(btn?.textContent?.trim()).to.equal('Finish');
+  });
+
+  it('should dispatch the action plan when the primary button is clicked', () => {
+   expect(dispatched).to.have.lengthOf(1);
+   expect(dispatched[0]?.plan?.steps).to.have.lengthOf(1);
+  });
+ });
+});
+
+describe('Steps with stepLabels rendering', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when on step 1 with stepLabels', () => {
+  let el: HTMLElement;
+  let errors: ReturnType<typeof runtime.render>['errors'];
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$i = 1',
+    'root = Card("Routine", [s])',
+    's = Steps($i, 3, undefined, @Set($i, $i + 1), "Hamstring", ["Warm-up", "Leg Swings", "Forward Bend"])',
+   ].join('\n'), {});
+   errors = rendered.errors;
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should have no parse errors', () => {
+   expect(errors).to.deep.equal([]);
+  });
+
+  it('should include the current step label in the indicator', () => {
+   expect(el.querySelector('.wiki-page-app-steps-indicator')?.textContent).to.equal('step 1 of 3 — Warm-up');
+  });
+
+  it('should label the next button with the upcoming step name', () => {
+   const nextBtn = el.querySelector('.wiki-page-app-steps-actions-primary button[data-variant="primary"]');
+   expect(nextBtn?.textContent?.trim()).to.equal('Next → Leg Swings');
+  });
+
+  it('should omit the leading back container when onBack is undefined', () => {
+   expect(el.querySelector('.wiki-page-app-steps-actions-leading')).to.be.null;
+  });
+ });
+
+ describe('when on the final step with stepLabels', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$i = 3',
+    'root = Card("Routine", [s])',
+    's = Steps($i, 3, @Set($i, $i - 1), @Set($i, 1), "Hamstring", ["Warm-up", "Leg Swings", "Forward Bend"])',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should include the final step label in the indicator', () => {
+   expect(el.querySelector('.wiki-page-app-steps-indicator')?.textContent).to.equal('step 3 of 3 — Forward Bend');
+  });
+
+  it('should label the primary button Finish', () => {
+   const nextBtn = el.querySelector('.wiki-page-app-steps-actions-primary button[data-variant="primary"]');
+   expect(nextBtn?.textContent?.trim()).to.equal('Finish');
+  });
+
+  it('should render the back button in the leading container', () => {
+   const backBtn = el.querySelector('.wiki-page-app-steps-actions-leading button[data-variant="secondary"]');
+   expect(backBtn?.textContent?.trim()).to.equal('back');
+  });
+ });
+});

@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@4`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@5`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -29,7 +29,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@4';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@5';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -1236,8 +1236,27 @@ function buildLibrary(): Library {
  });
 
  /**
+  * Resolve the label on Steps' primary next button when optional stepLabels
+  * are provided: previews the upcoming step ("Next → <label>"), uses "Finish"
+  * on the final step, and preserves "next" when stepLabels is omitted.
+  */
+ function resolveStepsNextLabel(currentNum: number, totalNum: number, labels: string[]): string {
+  if (currentNum >= 1 && currentNum < labels.length) {
+   const nextStepLabel = labels[currentNum]?.trim() ?? '';
+   if (nextStepLabel.length > 0) {
+    return `Next → ${nextStepLabel}`;
+   }
+  }
+  if (labels.length > 0 && totalNum > 0 && currentNum >= totalNum) {
+   return 'Finish';
+  }
+  return 'next';
+ }
+
+ /**
   * Steps renders "step N of M" with optional back/next buttons wired to
-  * actions. Positional order matches Steps($i, 3, @Set($i, $i - 1), @Set($i, $i + 1)).
+  * actions and optional per-step labels. Positional order matches
+  * Steps($i, 3, @Set($i, $i - 1), @Set($i, $i + 1), "label?", ["Step 1", ...]).
   */
  const StepsSchema = z.object({
   current: z.number(),
@@ -1245,6 +1264,7 @@ function buildLibrary(): Library {
   onBack: action().optional(),
   onNext: action().optional(),
   label: z.string().optional(),
+  stepLabels: z.array(z.string()).optional(),
  });
  markReactive(StepsSchema.shape.current);
  markReactive(StepsSchema.shape.total);
@@ -1252,20 +1272,38 @@ function buildLibrary(): Library {
   name: 'Steps',
   props: StepsSchema,
   description:
-   'A "step N of M" indicator for wizard-style apps with optional back/next buttons: Steps($i, 5, @Set($i, $i - 1), @Set($i, $i + 1), "label?"). A button renders only when its action is provided.',
-  component: (({ current, total, onBack, onNext, label }) => {
+   'A "step N of M" indicator for wizard-style apps with optional back/next buttons and optional per-step labels: Steps($i, 5, @Set($i, $i - 1), @Set($i, $i + 1), "label?", ["Warm-up", "Leg Swings", ...]). A button renders only when its action is provided, aligned with Back on the left and Next/Finish on the right. When `stepLabels` is provided, the indicator displays the current step name and the Next button previews the upcoming step ("Next → <label>", or "Finish" on the final step).',
+  component: (({ current, total, onBack, onNext, label, stepLabels }) => {
    const currentNum = typeof current === 'number' ? current : 0;
    const totalNum = typeof total === 'number' ? total : 0;
-   const back = onBack
+   const labels = Array.isArray(stepLabels)
+    ? stepLabels.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+   const currentStepLabel = currentNum >= 1 && currentNum <= labels.length
+    ? (labels[currentNum - 1]?.trim() ?? '')
+    : '';
+   const indicatorText = currentStepLabel.length > 0
+    ? `step ${currentNum} of ${totalNum} — ${currentStepLabel}`
+    : `step ${currentNum} of ${totalNum}`;
+   const nextText = resolveStepsNextLabel(currentNum, totalNum, labels);
+   const hasBack = onBack != null && onBack !== nothing;
+   const hasNext = onNext != null && onNext !== nothing;
+   const back = hasBack
     ? html`<button class="wiki-page-app-button" data-variant="secondary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onBack) })}>back</button>`
     : nothing;
-   const next = onNext
-    ? html`<button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>next</button>`
+   const next = hasNext
+    ? html`<button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>${nextText}</button>`
     : nothing;
+   const hasActions = hasBack || hasNext;
    return html`<div class="wiki-page-app-steps">
        ${typeof label === 'string' ? html`<span class="wiki-page-app-steps-label">${label}</span>` : nothing}
-       <span class="wiki-page-app-steps-indicator">step ${currentNum} of ${totalNum}</span>
-       ${back}${next}
+       <span class="wiki-page-app-steps-indicator">${indicatorText}</span>
+       ${hasActions
+        ? html`<div class="wiki-page-app-steps-actions">
+            ${hasBack ? html`<div class="wiki-page-app-steps-actions-leading">${back}</div>` : nothing}
+            ${hasNext ? html`<div class="wiki-page-app-steps-actions-primary">${next}</div>` : nothing}
+          </div>`
+        : nothing}
      </div>`;
   }) as WikiRenderer,
  });
@@ -1453,6 +1491,63 @@ function buildLibrary(): Library {
   props: z.object({}),
   description: 'A horizontal rule separating content blocks.',
   component: (() => html`<hr class="wiki-page-app-divider">`) as WikiRenderer,
+ });
+
+ /**
+  * Normalize an optional component slot that accepts either a single child or
+  * an array of children.
+  */
+ function normalizeActionBarSlot(slot: unknown): { hasContent: boolean; content: unknown } {
+  if (slot == null || slot === nothing) {
+   return { hasContent: false, content: nothing };
+  }
+  if (Array.isArray(slot)) {
+   return slot.length > 0 ? { hasContent: true, content: slot } : { hasContent: false, content: nothing };
+  }
+  return { hasContent: true, content: slot };
+ }
+
+ const actionBarItemSlot = (): z.ZodType => z.lazy(() => {
+  const item = z.union([Button.ref, MicButton.ref, Text.ref, Badge.ref]);
+  return z.union([item, z.array(item)]);
+ });
+
+ /**
+  * ActionBar renders a canonical footer bar for card/wizard/form views:
+  * - `primary` (first positional, required): the single primary CTA, pinned to the trailing (right) edge.
+  * - `secondary` (second positional, optional): Back/Cancel/secondary buttons on the leading (left) edge.
+  * - `destructive` (third positional, optional): Reset/Delete actions isolated on the far leading edge, never adjacent to primary.
+  */
+ const ActionBar = defineComponent({
+  name: 'ActionBar',
+  props: z.object({
+   primary: actionBarItemSlot(),
+   secondary: actionBarItemSlot().optional(),
+   destructive: actionBarItemSlot().optional(),
+  }),
+  description:
+   'Canonical footer action bar for step/wizard/form cards: ActionBar(primary, secondary?, destructive?). Pins `primary` (the single primary CTA, e.g. Button("Next → …", @action)) to the right edge — even on step 1 when `secondary` is omitted (never use empty-label ghost buttons as spacers). Places `secondary` (Back/Cancel/ghost or secondary buttons) on the left edge, and visually isolates `destructive` (Reset/Delete danger actions) on the far left away from the primary CTA.',
+  component: (({ primary, secondary, destructive }) => {
+   const primarySlot = normalizeActionBarSlot(primary);
+   const secondarySlot = normalizeActionBarSlot(secondary);
+   const destructiveSlot = normalizeActionBarSlot(destructive);
+   const hasLeading = secondarySlot.hasContent || destructiveSlot.hasContent;
+   return html`<div class="wiki-page-app-action-bar" role="group" aria-label="Actions">
+       ${hasLeading
+        ? html`<div class="wiki-page-app-action-bar-leading">
+            ${destructiveSlot.hasContent
+             ? html`<div class="wiki-page-app-action-bar-destructive">${destructiveSlot.content}</div>`
+             : nothing}
+            ${secondarySlot.hasContent
+             ? html`<div class="wiki-page-app-action-bar-secondary">${secondarySlot.content}</div>`
+             : nothing}
+          </div>`
+        : nothing}
+       <div class="wiki-page-app-action-bar-primary">
+         ${primarySlot.content}
+       </div>
+     </div>`;
+  }) as WikiRenderer,
  });
 
  /**
@@ -2236,6 +2331,7 @@ function buildLibrary(): Library {
   Span.ref,
   Divider.ref,
   SectionHeader.ref,
+  ActionBar.ref,
   Table.ref,
   Chart.ref,
   Input.ref,
@@ -2293,6 +2389,7 @@ function buildLibrary(): Library {
    Span,
    Divider,
    SectionHeader,
+   ActionBar,
    Table,
    Chart,
    Input,

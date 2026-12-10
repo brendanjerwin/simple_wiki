@@ -206,7 +206,7 @@ export const wikiPageAppDesignSystem = css`
   .wiki-page-app-steps {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
     min-width: 0;
   }
   .wiki-page-app-steps-label {
@@ -217,6 +217,65 @@ export const wikiPageAppDesignSystem = css`
   .wiki-page-app-steps-indicator {
     font-size: 0.85rem;
     color: var(--color-text-secondary, #666666);
+  }
+  .wiki-page-app-steps-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px solid var(--color-border-subtle, #e0e0e0);
+  }
+  .wiki-page-app-steps-actions-leading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wiki-page-app-steps-actions-primary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  /* ── ActionBar ────────────────────────────────────────────────────── */
+  /* Canonical card/step footer: primary CTA anchored on the trailing (right)
+     edge via margin-left: auto (stays right-aligned even when leading actions
+     are omitted on step 1); secondary actions on the leading (left) edge;
+     destructive actions visually isolated on the far leading edge. */
+  .wiki-page-app-action-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border-subtle, #e0e0e0);
+  }
+  .wiki-page-app-action-bar-leading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wiki-page-app-action-bar-destructive {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wiki-page-app-action-bar-secondary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wiki-page-app-action-bar-primary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
   }
 
   .wiki-page-app-table {
@@ -1026,6 +1085,28 @@ export const wikiPageAppDesignSystem = css`
      .wiki-page-app-stack[data-direction='horizontal'] {
        flex-direction: column;
        align-items: stretch;
+     }
+     .wiki-page-app-action-bar,
+     .wiki-page-app-steps-actions {
+       flex-direction: column-reverse;
+       align-items: stretch;
+     }
+     .wiki-page-app-action-bar-primary,
+     .wiki-page-app-action-bar-leading,
+     .wiki-page-app-action-bar-secondary,
+     .wiki-page-app-action-bar-destructive,
+     .wiki-page-app-steps-actions-primary,
+     .wiki-page-app-steps-actions-leading {
+       margin-left: 0;
+       width: 100%;
+       flex-direction: column;
+       align-items: stretch;
+     }
+     .wiki-page-app-action-bar .wiki-page-app-button,
+     .wiki-page-app-steps-actions .wiki-page-app-button {
+       align-self: stretch;
+       width: 100%;
+       text-align: center;
      }
   }
 `;
