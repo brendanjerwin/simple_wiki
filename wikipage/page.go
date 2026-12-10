@@ -234,8 +234,13 @@ func RenderPageWithTemplates(content, pageIdentifier string, reader PageReader, 
 		return result, fmt.Errorf("failed to marshal frontmatter to JSON: %w", err)
 	}
 
-	// Step 2: Execute templates on markdown
-	expandedMarkdown, err := ExecuteTemplatesOnMarkdown(markdownBytes, frontmatter, reader, templateExecutor, query)
+	// Step 2: Extract inline embedded page app fences (`wiki-page-app inline`,
+	// `openui`, `openui-lang`) into safe placeholders so Go templates never
+	// parse program syntax while preserving their exact flow position in the page.
+	inlineFences, mdWithInlinePlaceholders := ExtractInlinePageAppFences(string(markdownBytes))
+
+	// Execute templates on markdown
+	expandedMarkdown, err := ExecuteTemplatesOnMarkdown([]byte(mdWithInlinePlaceholders), frontmatter, reader, templateExecutor, query)
 	if err != nil {
 		return result, err
 	}
@@ -244,13 +249,21 @@ func RenderPageWithTemplates(content, pageIdentifier string, reader PageReader, 
 	// prose state (app-above-prose, or app-alone when prose is empty).
 	_, _, result.HasPageApp = SplitPageAppFences(string(markdownBytes))
 
-	// Capture the template-expanded markdown before HTML conversion
-	result.RenderedMarkdown = expandedMarkdown
+	// Capture the template-expanded markdown before HTML conversion (without
+	// internal inline-fence placeholder tokens).
+	if len(inlineFences) > 0 {
+		result.RenderedMarkdown = []byte(StripInlinePageAppPlaceholders(string(expandedMarkdown), len(inlineFences)))
+	} else {
+		result.RenderedMarkdown = expandedMarkdown
+	}
 
-	// Step 3: Render markdown to HTML
+	// Step 3: Render markdown to HTML and re-inject inline page app hosts in place.
 	result.HTML, err = RenderMarkdownToHTML(expandedMarkdown, renderer)
 	if err != nil {
 		return result, err
+	}
+	if len(inlineFences) > 0 {
+		result.HTML = []byte(InjectInlinePageAppHosts(string(result.HTML), string(pageIdentifier), inlineFences))
 	}
 
 	return result, nil

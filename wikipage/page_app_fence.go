@@ -1,15 +1,37 @@
 package wikipage
 
 import (
+	"encoding/base64"
+	"fmt"
+	"html"
 	"strings"
 )
 
 // PageAppFenceInfo is the fence info-string that marks a page app program
-// embedded in a page body. A body may carry at most one page app.
+// embedded in a page body. A body may carry at most one top-level page app.
 const PageAppFenceInfo = "wiki-page-app"
 
-// PageAppFenceOpen is the exact fence line a page app program is wrapped in.
+// PageAppFenceOpen is the exact fence line a top-level page app program is wrapped in.
 const PageAppFenceOpen = "```" + PageAppFenceInfo
+
+const (
+	inlinePageAppPlaceholderPrefix = "WIKIPAGEAPPINLINE"
+	inlinePageAppPlaceholderSuffix = "END"
+	fenceNewline                   = "\n"
+	fenceClose                     = "```"
+)
+
+// isInlinePageAppFenceOpen reports whether a right-trimmed line opens an
+// inline embedded page app fence that flows with the surrounding page prose.
+func isInlinePageAppFenceOpen(trimmed string) bool {
+	return trimmed == fenceClose+"wiki-page-app inline" ||
+		trimmed == fenceClose+"openui" ||
+		trimmed == fenceClose+"openui-lang"
+}
+
+func inlinePageAppPlaceholder(index int) string {
+	return fmt.Sprintf("%s%d%s", inlinePageAppPlaceholderPrefix, index, inlinePageAppPlaceholderSuffix)
+}
 
 // SplitPageAppFences separates a page app program from a page body.
 //
@@ -33,14 +55,14 @@ func SplitPageAppFences(body string) (source string, prose string, found bool) {
 	)
 	inArtifact := false
 
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range strings.Split(body, fenceNewline) {
 		trimmed := strings.TrimRight(line, " \t")
 		switch {
 		case !inArtifact && trimmed == PageAppFenceOpen:
 			found = true
 			fenceCount++
 			inArtifact = true
-		case inArtifact && trimmed == "```":
+		case inArtifact && trimmed == fenceClose:
 			inArtifact = false
 		case inArtifact && fenceCount > 1:
 			// A later page app fence: its content is never in prose and never
@@ -56,7 +78,97 @@ func SplitPageAppFences(body string) (source string, prose string, found bool) {
 
 	// Rejoin without the trailing newline the split introduced per line, and
 	// drop the page app source's final synthetic newline.
-	source = strings.TrimSuffix(sourceBuilder.String(), "\n")
+	source = strings.TrimSuffix(sourceBuilder.String(), fenceNewline)
 
-	return source, strings.TrimSuffix(proseBuilder.String(), "\n"), found
+	return source, strings.TrimSuffix(proseBuilder.String(), fenceNewline), found
+}
+
+// ExtractInlinePageAppFences extracts inline page app fences (`wiki-page-app inline`,
+// `openui`, `openui-lang`) from body in document order and replaces each fence with
+// a unique blank-line-bounded placeholder token so Go templates and goldmark leave
+// the exact document position intact. Top-level `wiki-page-app` fences and ordinary
+// code fences are left untouched.
+func ExtractInlinePageAppFences(body string) (fences []string, withPlaceholders string) {
+	var (
+		out         strings.Builder
+		fenceBuf    strings.Builder
+		inInline    bool
+		inOtherCode bool
+	)
+
+	for _, line := range strings.Split(body, fenceNewline) {
+		trimmed := strings.TrimRight(line, " \t")
+		switch {
+		case !inInline && !inOtherCode && isInlinePageAppFenceOpen(trimmed):
+			inInline = true
+			fenceBuf.Reset()
+		case inInline && trimmed == fenceClose:
+			idx := len(fences)
+			fences = append(fences, strings.TrimSuffix(fenceBuf.String(), fenceNewline))
+			inInline = false
+			out.WriteString(fenceNewline + inlinePageAppPlaceholder(idx) + fenceNewline + fenceNewline)
+		case inInline:
+			fenceBuf.WriteString(line)
+			fenceBuf.WriteByte('\n')
+		case !inOtherCode && strings.HasPrefix(trimmed, fenceClose):
+			inOtherCode = true
+			out.WriteString(line)
+			out.WriteByte('\n')
+		case inOtherCode && trimmed == fenceClose:
+			inOtherCode = false
+			out.WriteString(line)
+			out.WriteByte('\n')
+		default:
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+
+	if inInline {
+		idx := len(fences)
+		fences = append(fences, strings.TrimSuffix(fenceBuf.String(), fenceNewline))
+		out.WriteString(fenceNewline + inlinePageAppPlaceholder(idx) + fenceNewline)
+	}
+
+	return fences, strings.TrimSuffix(out.String(), fenceNewline)
+}
+
+// StripInlinePageAppFences removes all inline page app fences from body,
+// returning only the surrounding prose (used for template validation and
+// search/hashtag indexing).
+func StripInlinePageAppFences(body string) string {
+	fences, withPlaceholders := ExtractInlinePageAppFences(body)
+	if len(fences) == 0 {
+		return body
+	}
+	return StripInlinePageAppPlaceholders(withPlaceholders, len(fences))
+}
+
+// StripInlinePageAppPlaceholders removes placeholder tokens produced by
+// ExtractInlinePageAppFences from text.
+func StripInlinePageAppPlaceholders(text string, count int) string {
+	out := text
+	for i := range count {
+		out = strings.ReplaceAll(out, inlinePageAppPlaceholder(i), "")
+	}
+	return out
+}
+
+// InjectInlinePageAppHosts replaces each inline placeholder in renderedHTML
+// with an inline <wiki-page-app-host> custom element carrying the base64-encoded
+// OpenUI Lang program source.
+func InjectInlinePageAppHosts(renderedHTML string, pageIdentifier string, fences []string) string {
+	if len(fences) == 0 {
+		return renderedHTML
+	}
+	escapedPage := html.EscapeString(pageIdentifier)
+	out := renderedHTML
+	for i, src := range fences {
+		placeholder := inlinePageAppPlaceholder(i)
+		encoded := base64.StdEncoding.EncodeToString([]byte(src))
+		hostTag := fmt.Sprintf(`<wiki-page-app-host page="%s" inline="true" data-source-b64="%s"></wiki-page-app-host>`, escapedPage, encoded)
+		out = strings.ReplaceAll(out, "<p>"+placeholder+"</p>", hostTag)
+		out = strings.ReplaceAll(out, placeholder, hostTag)
+	}
+	return out
 }

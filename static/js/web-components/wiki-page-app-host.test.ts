@@ -212,6 +212,81 @@ describe('WikiPageAppHost @Beep custom action', () => {
  });
 });
 
+describe('WikiPageAppHost inline embedded mode', () => {
+ let hostA: WikiPageAppHost;
+ let hostB: WikiPageAppHost;
+ let getPageAppSpy: ReturnType<typeof stub>;
+ let mergeCalls: Record<string, unknown>[];
+
+ function toBase64Utf8(source: string): string {
+  const bytes = new TextEncoder().encode(source);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+ }
+
+ beforeEach(async () => {
+  mergeCalls = [];
+  getPageAppSpy = stub().rejects(new Error('GetPageApp should not be called for inline hosts'));
+  const makeInlineHost = async (program: string): Promise<WikiPageAppHost> => {
+   const el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.setAttribute('page', 'inline-page');
+   el.setAttribute('inline', 'true');
+   el.setAttribute('data-source-b64', toBase64Utf8(program));
+   const clients = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+   };
+   clients.pageAppClient['getPageApp'] = getPageAppSpy;
+   clients.stateClient['getPageAppState'] = stub().resolves(
+    create(GetPageAppStateResponseSchema, { state: { $count: 1 } as never, stateVersionHash: 'h1' }),
+   );
+   clients.stateClient['mergePageAppState'] = stub().callsFake((req: { state: Record<string, unknown> }) => {
+    mergeCalls.push({ ...req.state });
+    return Promise.resolve(
+     create(MergePageAppStateResponseSchema, { state: req.state as never, stateVersionHash: 'h2' }),
+    );
+   });
+   document.body.appendChild(el);
+   await new Promise((resolve) => setTimeout(resolve, 20));
+   await el.updateComplete;
+   return el;
+  };
+  hostA = await makeInlineHost('$count = 0\nroot = Card("Widget A → 1", Stack([Text("A: " + $count), Button("Inc", @Set($count, $count + 1))]))');
+  hostB = await makeInlineHost('$count = 0\nroot = Card("Widget B", Text("B: " + $count))');
+ });
+
+ afterEach(() => {
+  hostA.remove();
+  hostB.remove();
+ });
+
+ it('should decode UTF-8 base64 program source without calling GetPageApp', () => {
+  expect(getPageAppSpy).to.not.have.been.called;
+  expect(hostA.shadowRoot?.querySelector('.wiki-page-app-card-title')?.textContent).to.equal('Widget A → 1');
+ });
+
+ it('should omit page-level remove and PWA install chrome in inline mode', () => {
+  expect(hostA.shadowRoot?.querySelector('.wiki-page-app-remove')).to.be.null;
+  expect(hostA.shadowRoot?.querySelector('wiki-pwa-install')).to.be.null;
+ });
+
+ it('should hydrate persisted state and sync updates live to sibling inline hosts on the same page', async () => {
+  expect(hostA.shadowRoot?.textContent).to.include('A: 1');
+  expect(hostB.shadowRoot?.textContent).to.include('B: 1');
+
+  const btn = hostA.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+  btn?.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await hostA.updateComplete;
+  await hostB.updateComplete;
+
+  expect(mergeCalls).to.have.lengthOf(1);
+  expect(hostA.shadowRoot?.textContent).to.include('A: 2');
+  expect(hostB.shadowRoot?.textContent).to.include('B: 2');
+ });
+});
+
 describe('when a Beep plan plays audio', () => {
  // The audio module caches one AudioContext at module scope, and earlier
  // tests in this file construct a REAL one via the host's unlock call —
