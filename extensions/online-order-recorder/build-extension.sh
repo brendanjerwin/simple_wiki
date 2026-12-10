@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the online-order-recorder Firefox extension.
+# Build the Simple Wiki Companion browser extension for Chrome (MV3 .zip)
+# and Firefox (unsigned MV3 .xpi).
 # Called by go:generate from generate.go.
 set -euo pipefail
 
@@ -25,10 +26,11 @@ ln -sfn ../../../../static/js/node_modules/@connectrpc/connect-web node_modules/
 # Typecheck
 bun run typecheck
 
-# Build the three entry points
+# Build all entry points into dist/
+rm -rf dist
 bun run build
 
-# Copy static assets into dist/
+# Copy static assets into dist/ (Chrome MV3 ready to load unpacked directly)
 cp manifest.json dist/
 cp popup.html dist/
 cp popup.css dist/
@@ -46,13 +48,32 @@ if [[ -n "${EXTENSION_VERSION:-}" ]]; then
     " "$EXTENSION_VERSION"
 fi
 
-# Package as .xpi (just a zip with .xpi extension)
-cd dist
-zip -r -FS "$SCRIPT_DIR/$OUT/simple-wiki-companion.xpi" . -x "*.map"
-cd "$SCRIPT_DIR"
+# Package Chrome MV3 extension as .zip
+(cd dist && zip -r -FS "$SCRIPT_DIR/$OUT/simple-wiki-companion-chrome.zip" . -x "*.map")
+
+# Stage and package unsigned Firefox MV3 extension as .xpi
+FIREFOX_STAGE="$(mktemp -d)"
+trap 'rm -rf "$FIREFOX_STAGE"' EXIT
+cp -r dist/. "$FIREFOX_STAGE/"
+node -e "
+    const fs = require('fs');
+    const p = process.argv[1];
+    const m = JSON.parse(fs.readFileSync(p, 'utf8'));
+    m.browser_specific_settings = {
+        gecko: {
+            id: 'simple-wiki-companion@simple-wiki',
+            strict_min_version: '115.0'
+        }
+    };
+    m.background = {
+        scripts: ['background.js']
+    };
+    fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+" "$FIREFOX_STAGE/manifest.json"
+(cd "$FIREFOX_STAGE" && zip -r -FS "$SCRIPT_DIR/$OUT/simple-wiki-companion.xpi" . -x "*.map")
 
 # Write version file for dynamic updates.json generation
 VERSION=$(node -p "require('./dist/manifest.json').version")
 echo "$VERSION" > "$OUT/version.txt"
 
-echo "Done. Built simple-wiki-companion.xpi (version ${VERSION})."
+echo "Done. Built simple-wiki-companion-chrome.zip and unsigned simple-wiki-companion.xpi (version ${VERSION})."

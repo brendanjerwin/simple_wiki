@@ -1,11 +1,11 @@
 import { Order } from './merchants/types.js';
 import { readPage, updatePageContent, createPage } from './wiki-client.js';
 import { formatOrderRow, isDuplicate, appendRowsToTable } from './table-formatter.js';
+import { getExtensionApi, getActionApi, getSessionStorage } from './browser-api.js';
 
 const WIKI_PAGE = 'online_orders';
 const DEFAULT_WIKI_URL = 'http://localhost:8050';
-
-let pendingOrders: Order[] = [];
+const PENDING_ORDERS_KEY = 'pendingOrders';
 
 interface OrdersDetectedMessage {
   type: 'ORDERS_DETECTED';
@@ -30,15 +30,41 @@ interface WikiUrlDetectedMessage {
   wikiUrl: string;
 }
 
-type ExtensionMessage = OrdersDetectedMessage | SaveOrdersMessage | GetPendingMessage | DismissMessage | WikiUrlDetectedMessage;
+type ExtensionMessage =
+  | OrdersDetectedMessage
+  | SaveOrdersMessage
+  | GetPendingMessage
+  | DismissMessage
+  | WikiUrlDetectedMessage;
 
 async function getWikiUrl(): Promise<string> {
-  const stored = await browser.storage.local.get('wikiUrl');
+  const stored = await getExtensionApi().storage.local.get('wikiUrl');
   return (stored['wikiUrl'] as string | undefined) ?? DEFAULT_WIKI_URL;
 }
 
+async function getPendingOrders(): Promise<Order[]> {
+  const stored = await getSessionStorage().get(PENDING_ORDERS_KEY);
+  const orders = stored[PENDING_ORDERS_KEY];
+  return Array.isArray(orders) ? (orders as Order[]) : [];
+}
+
+async function handleOrdersDetected(orders: Order[]): Promise<void> {
+  await getSessionStorage().set({ [PENDING_ORDERS_KEY]: orders });
+  const action = getActionApi();
+  await Promise.all([
+    action.setBadgeText({ text: String(orders.length) }),
+    action.setBadgeBackgroundColor({ color: '#43a047' }),
+  ]);
+}
+
+async function handleDismiss(): Promise<void> {
+  await getSessionStorage().remove(PENDING_ORDERS_KEY);
+  await getActionApi().setBadgeText({ text: '' });
+}
+
 async function handleWikiUrlDetected(wikiUrl: string): Promise<void> {
-  const stored = await browser.storage.local.get(['wikiUrl', 'wikiUrlManuallySet']);
+  const storageLocal = getExtensionApi().storage.local;
+  const stored = await storageLocal.get(['wikiUrl', 'wikiUrlManuallySet']);
   if (stored['wikiUrlManuallySet'] === true) {
     console.debug('[Simple Wiki Companion] Wiki URL manually set, ignoring auto-detected URL:', wikiUrl);
     return;
@@ -49,7 +75,7 @@ async function handleWikiUrlDetected(wikiUrl: string): Promise<void> {
     return;
   }
   console.debug('[Simple Wiki Companion] Auto-configuring wiki URL:', wikiUrl);
-  await browser.storage.local.set({ wikiUrl });
+  await storageLocal.set({ wikiUrl });
 }
 
 async function saveOrdersToWiki(orders: Order[]): Promise<{ savedCount: number; skippedCount: number }> {
@@ -94,9 +120,17 @@ async function saveOrdersToWiki(orders: Order[]): Promise<{ savedCount: number; 
   return { savedCount: newRows.length, skippedCount };
 }
 
-browser.runtime.onMessage.addListener((
+async function setErrorBadge(): Promise<void> {
+  const action = getActionApi();
+  await Promise.all([
+    action.setBadgeText({ text: '!' }),
+    action.setBadgeBackgroundColor({ color: '#c62828' }),
+  ]);
+}
+
+getExtensionApi().runtime.onMessage.addListener((
   message: unknown,
-  _sender: browser.runtime.MessageSender,
+  _sender: ExtensionMessageSender,
   sendResponse: (response: unknown) => void
 ): true | undefined => {
   const msg = message as ExtensionMessage;
@@ -106,15 +140,31 @@ browser.runtime.onMessage.addListener((
   switch (msg.type) {
     case 'ORDERS_DETECTED':
       console.debug('[Simple Wiki Companion] Orders detected:', msg.orders.length);
-      pendingOrders = msg.orders;
-      void browser.browserAction.setBadgeText({ text: String(pendingOrders.length) });
-      void browser.browserAction.setBadgeBackgroundColor({ color: '#43a047' });
-      return undefined;
+      handleOrdersDetected(msg.orders)
+        .then(() => {
+          sendResponse({ ok: true });
+        })
+        .catch(err => {
+          console.debug('[Simple Wiki Companion] Failed to store pending orders:', err);
+          void setErrorBadge().catch(() => { /* best effort badge update */ });
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      return true;
 
     case 'GET_PENDING':
-      console.debug('[Simple Wiki Companion] Returning', pendingOrders.length, 'pending orders');
-      sendResponse({ orders: pendingOrders });
-      return undefined;
+      getPendingOrders()
+        .then(orders => {
+          console.debug('[Simple Wiki Companion] Returning', orders.length, 'pending orders');
+          sendResponse({ orders });
+        })
+        .catch(err => {
+          console.debug('[Simple Wiki Companion] Failed to load pending orders:', err);
+          sendResponse({ orders: [] });
+        });
+      return true;
 
     case 'SAVE_ORDERS':
       console.debug('[Simple Wiki Companion] Saving', msg.orders.length, 'orders to wiki');
@@ -134,16 +184,32 @@ browser.runtime.onMessage.addListener((
 
     case 'DISMISS':
       console.debug('[Simple Wiki Companion] Dismissed pending orders');
-      pendingOrders = [];
-      void browser.browserAction.setBadgeText({ text: '' });
-      return undefined;
+      handleDismiss()
+        .then(() => {
+          sendResponse({ ok: true });
+        })
+        .catch(err => {
+          console.debug('[Simple Wiki Companion] Failed to dismiss pending orders:', err);
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      return true;
 
     case 'WIKI_URL_DETECTED':
-      handleWikiUrlDetected(msg.wikiUrl).catch(() => {
-        void browser.browserAction.setBadgeText({ text: '!' });
-        void browser.browserAction.setBadgeBackgroundColor({ color: '#c62828' });
-      });
-      return undefined;
+      handleWikiUrlDetected(msg.wikiUrl)
+        .then(() => {
+          sendResponse({ ok: true });
+        })
+        .catch(() => {
+          setErrorBadge()
+            .catch(() => { /* best effort badge update */ })
+            .finally(() => {
+              sendResponse({ ok: false });
+            });
+        });
+      return true;
 
     default:
       return undefined;

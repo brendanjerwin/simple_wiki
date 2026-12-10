@@ -10,22 +10,21 @@ on:
 
 # RERUN SAFETY: this workflow must be safe to `gh run rerun --failed` at any
 # point. Invariants each job relies on:
-#   sign-extension: AMO accepts a version only once. The signed XPI is persisted
-#     as the `simple-wiki-companion.xpi` release asset right after signing; on an
-#     AMO "Conflict" the script reuses that asset only if it is a zip containing
-#     META-INF/*.rsa, and otherwise fails loudly. Pending AMO submissions are
-#     never cancelled or replaced automatically.
+#   package-extension: builds the Chrome MV3 zip (`simple-wiki-companion-chrome.zip`)
+#     and unsigned Firefox MV3 XPI (`simple-wiki-companion.xpi`) from source and
+#     uploads them with `gh release upload --clobber` (idempotent). Firefox XPIs
+#     are intentionally unsigned; AMO signing was retired (#1542).
 #   build: asset uploads use `gh release upload --clobber`, so repeating an
-#     upload overwrites the same-named asset. Builds run even if signing failed,
-#     but then emit a warning that the extension is unsigned.
+#     upload overwrites the same-named asset. Each binary also embeds both
+#     extension packages via `go generate ./extensions/...`.
 #   deploy: runs only when every build leg succeeded (and is
 #     skipped for non-owning releases by the ownership guard, so a re-run is safe).
 
 jobs:
-  sign-extension:
-    name: Sign Extension
+  package-extension:
+    name: Package Extension
     runs-on: ubuntu-latest
-    # Only sign on release events (not on every push/PR)
+    # Only upload extension release assets on release events (not on every push/PR)
     if: github.event_name == 'release'
     steps:
       - name: Check out code
@@ -33,43 +32,32 @@ jobs:
 
       - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
 
-      - name: Restore signed extension cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .signed-xpi-cache
-          key: signed-xpi-${{ hashFiles('extensions/online-order-recorder/src/**', 'extensions/online-order-recorder/manifest.json', 'extensions/online-order-recorder/package.json', 'extensions/online-order-recorder/icons/**', 'extensions/online-order-recorder/build-extension.sh', 'static/js/bun.lock') }}
-          restore-keys: |
-            signed-xpi-
-
-      - name: Build and sign extension
+      - name: Build Chrome and Firefox extension packages
         env:
-          AMO_API_KEY: ${{ secrets.AMO_API_KEY }}
-          AMO_API_SECRET: ${{ secrets.AMO_API_SECRET }}
-          SIGNED_XPI_CACHE_DIR: .signed-xpi-cache
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: devbox run -- bash scripts/sign-extension.sh
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          EXT_VER="${RELEASE_TAG#v}"
+          EXT_VER="${EXT_VER%%-*}"
+          if [[ "$EXT_VER" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+            export EXTENSION_VERSION="$EXT_VER"
+            echo "Extension version from release tag: $EXTENSION_VERSION"
+          fi
+          devbox run -- go generate ./extensions/...
 
-      - name: Persist signed XPI as release asset
+      - name: Upload extension release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        # Lets a re-run recover from an AMO Conflict (see scripts/sign-extension.sh).
-        run: gh release upload "$RELEASE_TAG" signed-xpi-artifact/simple-wiki-companion.xpi --clobber --repo "$GITHUB_REPOSITORY"
-
-      - name: Upload signed XPI artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-xpi
-          path: signed-xpi-artifact/
-          if-no-files-found: error
-          retention-days: 1
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            static/extensions/simple-wiki-companion-chrome.zip \
+            static/extensions/simple-wiki-companion.xpi \
+            --clobber --repo "$GITHUB_REPOSITORY"
 
   build:
     name: Build and Release Go Binary
     runs-on: ubuntu-latest
-    needs: [sign-extension]
-    # Run builds even if signing was skipped (push/PR) or failed
-    if: always() && !cancelled()
     strategy:
       fail-fast: false
       matrix:
@@ -95,24 +83,7 @@ jobs:
       - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         if: github.event_name != 'pull_request'
 
-      - name: Download signed XPI
-        if: needs.sign-extension.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-xpi
-          path: signed-xpi-artifact/
-
-      - name: Warn when shipping an unsigned extension
-        if: github.event_name == 'release' && needs.sign-extension.result != 'success'
-        run: |
-          msg="Sign Extension result was '${{ needs.sign-extension.result }}': this release is shipping an UNSIGNED companion extension."
-          echo "::warning::$msg"
-          echo "### :warning: Unsigned extension" >> "$GITHUB_STEP_SUMMARY"
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Build Go Binary
-        env:
-          SIGNED_XPI_PATH: ${{ github.workspace }}/signed-xpi-artifact/simple-wiki-companion.xpi
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             ./scripts/build.sh ${{ matrix.goos }} ${{ matrix.goarch }} true
@@ -141,11 +112,7 @@ jobs:
     # Do not deploy from a partial matrix: with fail-fast: false, a single
     # flaky leg (e.g. nix-cache install failure) must block the deploy so
     # production never ships while other platforms' assets are missing.
-    # always() stops an earlier Sign Extension failure (AMO authorization,
-    # issue #1542) from transitively skipping this job: the binaries are
-    # complete, and production must not fall behind the tag waiting for a
-    # human to dispatch deploy.yml by hand.
-    if: always() && !cancelled() && github.event_name == 'release' && needs.build.result == 'success'
+    if: github.event_name == 'release' && needs.build.result == 'success'
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
