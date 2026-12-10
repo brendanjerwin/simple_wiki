@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -27,6 +28,64 @@ func NewGRPCInstrumentation(metrics *GRPCMetrics, counters RequestCounter) *GRPC
 		tracer:   otel.Tracer("simple_wiki/grpc"),
 		metrics:  metrics,
 		counters: counters,
+	}
+}
+
+// ConnectServerInterceptor returns a Connect v2 server interceptor for tracing
+// and metrics across both unary and streaming RPCs.
+func (g *GRPCInstrumentation) ConnectServerInterceptor() connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			attrs := []attribute.KeyValue{
+				attribute.String(attrRPCSystem, "grpc"),
+				attribute.String(attrRPCMethod, spec.Procedure),
+			}
+			if spec.StreamType != connect.StreamTypeUnary {
+				attrs = append(attrs, attribute.Bool("rpc.grpc.is_streaming", true))
+			}
+
+			ctx, span := g.tracer.Start(ctx, spec.Procedure,
+				trace.WithSpanKind(trace.SpanKindServer),
+				trace.WithAttributes(attrs...),
+			)
+			defer span.End()
+
+			start := time.Now()
+			if g.metrics != nil {
+				g.metrics.RequestStarted(ctx, spec.Procedure)
+			}
+
+			err := next(ctx, spec, stream)
+
+			duration := time.Since(start)
+			statusCode := grpccodes.OK
+			if err != nil {
+				if st, ok := status.FromError(err); ok {
+					statusCode = st.Code()
+				} else if connectCode := connect.CodeOf(err); connectCode != 0 {
+					statusCode = grpccodes.Code(connectCode)
+				}
+				span.SetStatus(codes.Error, err.Error())
+				span.RecordError(err)
+			} else {
+				span.SetStatus(codes.Ok, "")
+			}
+
+			span.SetAttributes(attribute.String(attrRPCStatusCode, statusCode.String()))
+
+			if g.metrics != nil {
+				g.metrics.RequestFinished(ctx, spec.Procedure, statusCode.String(), duration)
+			}
+
+			if g.counters != nil {
+				g.counters.RecordGRPCRequest()
+				if err != nil {
+					g.counters.RecordGRPCError()
+				}
+			}
+
+			return err
+		}
 	}
 }
 

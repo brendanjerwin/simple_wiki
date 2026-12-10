@@ -2,128 +2,108 @@
 package bootstrap_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/grpcreflect/v2"
+	"connectrpc.com/vanguard/vanguardgrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
+	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
 	"github.com/brendanjerwin/simple_wiki/internal/bootstrap"
 	"github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 )
 
-// transcoder coverage guard
+// Connect handler service coverage guard
 //
-// Added after a production bug where two new gRPC services
-// (AgentMetadataService, ScheduledTurnService) were registered on the
-// grpc.Server but missing from the vanguard transcoder's hard-coded
-// serviceNames list. The gRPC transport worked, but Connect / gRPC-Web /
-// HTTP requests fell through to the Gin router's 404 handler. Pre-existing
-// transcoder tests didn't catch it because they verified routing for ONE
-// service at a time, not coverage across the whole server.
-//
-// The guard has two parts:
-//
-//  1. A routing test that takes "what's Register'd on grpcServer" as ground
-//     truth and asserts every one of those services is reachable through
-//     the transcoder.
-//
-//  2. A parity test that asserts the fixture's manual Unimplemented-stub
-//     registrations match what production's v1.Server.RegisterWithServer
-//     registers — so a new service in production cannot drift away from
-//     the fixture. (The routing test alone wouldn't catch this: if both
-//     lists are missing the same service, both stay quietly green.)
-//
-// Why two registrations instead of using production wiring directly: the
-// real Server overrides Unimplemented* methods on every embedded service,
-// so a zero-value Server.GetState would dereference its nil keepConnector
-// and panic when the routing test actually dispatches a request. The
-// fixture uses pure Unimplemented* stubs which return UNIMPLEMENTED
-// cleanly (not 404). The parity test bridges the two.
-var _ = Describe("BuildVanguardTranscoder service coverage", func() {
+// Ensures every service registered by v1.Server.RegisterWithServer is mounted
+// on the Connect v2 HTTP handler and reachable via Connect HTTP/JSON (and does
+// not fall through to the Gin 404 handler).
+var _ = Describe("BuildConnectHandler service coverage", func() {
 	var (
-		grpcServer *grpc.Server
-		handler    http.Handler
+		connectServer *connect.Server
+		handler       http.Handler
 	)
 
 	BeforeEach(func() {
-		grpcServer = grpc.NewServer()
-		// Manually register Unimplemented* stubs. A new gRPC service must
-		// be added here AND to v1.Server.RegisterWithServer; the parity
-		// test below catches that drift.
-		apiv1.RegisterAgentInventoryServiceServer(grpcServer, apiv1.UnimplementedAgentInventoryServiceServer{})
-		apiv1.RegisterAgentMetadataServiceServer(grpcServer, apiv1.UnimplementedAgentMetadataServiceServer{})
-		apiv1.RegisterPageAppServiceServer(grpcServer, apiv1.UnimplementedPageAppServiceServer{})
-		apiv1.RegisterPageAppStateServiceServer(grpcServer, apiv1.UnimplementedPageAppStateServiceServer{})
-		apiv1.RegisterChatServiceServer(grpcServer, apiv1.UnimplementedChatServiceServer{})
-		apiv1.RegisterChecklistServiceServer(grpcServer, apiv1.UnimplementedChecklistServiceServer{})
-		apiv1.RegisterConnectorServiceServer(grpcServer, apiv1.UnimplementedConnectorServiceServer{})
-		apiv1.RegisterFileStorageServiceServer(grpcServer, apiv1.UnimplementedFileStorageServiceServer{})
-		apiv1.RegisterFrontmatterServer(grpcServer, apiv1.UnimplementedFrontmatterServer{})
-		apiv1.RegisterPageHistoryServiceServer(grpcServer, apiv1.UnimplementedPageHistoryServiceServer{})
-		apiv1.RegisterInventoryManagementServiceServer(grpcServer, apiv1.UnimplementedInventoryManagementServiceServer{})
-		apiv1.RegisterMapServiceServer(grpcServer, apiv1.UnimplementedMapServiceServer{})
-		apiv1.RegisterPageImportServiceServer(grpcServer, apiv1.UnimplementedPageImportServiceServer{})
-		apiv1.RegisterPageManagementServiceServer(grpcServer, apiv1.UnimplementedPageManagementServiceServer{})
-		apiv1.RegisterScheduledTurnServiceServer(grpcServer, apiv1.UnimplementedScheduledTurnServiceServer{})
-		apiv1.RegisterSearchServiceServer(grpcServer, apiv1.UnimplementedSearchServiceServer{})
-		apiv1.RegisterSurveyServiceServer(grpcServer, apiv1.UnimplementedSurveyServiceServer{})
-		apiv1.RegisterSystemInfoServiceServer(grpcServer, apiv1.UnimplementedSystemInfoServiceServer{})
+		connectServer = connect.NewServer()
+		registrar := vanguardgrpc.NewServiceRegistrar(connectServer)
 
-		// Fall-through handler returns 404 — our marker for "transcoder
-		// didn't route this request to gRPC". Any non-404 response (including
-		// 5xx from an Unimplemented handler) means routing worked.
+		// Register pure Unimplemented* stubs so dispatching a request returns
+		// UNIMPLEMENTED cleanly rather than dereferencing nil dependencies.
+		// The parity test below ensures this list matches production wiring.
+		apiv1.RegisterAgentInventoryServiceServer(registrar, apiv1.UnimplementedAgentInventoryServiceServer{})
+		apiv1.RegisterAgentMetadataServiceServer(registrar, apiv1.UnimplementedAgentMetadataServiceServer{})
+		apiv1.RegisterPageAppServiceServer(registrar, apiv1.UnimplementedPageAppServiceServer{})
+		apiv1.RegisterPageAppStateServiceServer(registrar, apiv1.UnimplementedPageAppStateServiceServer{})
+		apiv1.RegisterChatServiceServer(registrar, apiv1.UnimplementedChatServiceServer{})
+		apiv1.RegisterChecklistServiceServer(registrar, apiv1.UnimplementedChecklistServiceServer{})
+		apiv1.RegisterConnectorServiceServer(registrar, apiv1.UnimplementedConnectorServiceServer{})
+		apiv1.RegisterFileStorageServiceServer(registrar, apiv1.UnimplementedFileStorageServiceServer{})
+		apiv1.RegisterFrontmatterServer(registrar, apiv1.UnimplementedFrontmatterServer{})
+		apiv1.RegisterPageHistoryServiceServer(registrar, apiv1.UnimplementedPageHistoryServiceServer{})
+		apiv1.RegisterInventoryManagementServiceServer(registrar, apiv1.UnimplementedInventoryManagementServiceServer{})
+		apiv1.RegisterMapServiceServer(registrar, apiv1.UnimplementedMapServiceServer{})
+		apiv1.RegisterPageImportServiceServer(registrar, apiv1.UnimplementedPageImportServiceServer{})
+		apiv1.RegisterPageManagementServiceServer(registrar, apiv1.UnimplementedPageManagementServiceServer{})
+		apiv1.RegisterScheduledTurnServiceServer(registrar, apiv1.UnimplementedScheduledTurnServiceServer{})
+		apiv1.RegisterSearchServiceServer(registrar, apiv1.UnimplementedSearchServiceServer{})
+		apiv1.RegisterSurveyServiceServer(registrar, apiv1.UnimplementedSurveyServiceServer{})
+		apiv1.RegisterSystemInfoServiceServer(registrar, apiv1.UnimplementedSystemInfoServiceServer{})
+
+		// Fall-through handler returns 404 — our marker for "handler didn't
+		// route this request to Connect". Any non-404 response (including 501
+		// from an Unimplemented handler) means routing worked.
 		ginRouter := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.NotFound(w, &http.Request{})
 		})
 
-		var err error
-		handler, err = bootstrap.BuildVanguardTranscoder(grpcServer, ginRouter)
-		Expect(err).NotTo(HaveOccurred())
+		handler = bootstrap.BuildConnectHandler(connectServer, ginRouter)
 	})
 
 	Describe("fixture parity with production wiring", func() {
 		It("should register the same service set that v1.Server.RegisterWithServer registers", func() {
-			fixtureNames := serviceNames(grpcServer)
+			fixtureNames := registeredServiceNames(connectServer)
 
-			productionServer := grpc.NewServer()
-			// A zero-value v1.Server satisfies every apiv1.*ServiceServer
-			// interface via its embedded Unimplemented* types. We never
-			// invoke a handler here — Register* just stashes the impl.
-			(&v1.Server{}).RegisterWithServer(productionServer)
-			productionNames := serviceNames(productionServer)
+			productionServer := connect.NewServer()
+			(&v1.Server{}).RegisterWithServer(vanguardgrpc.NewServiceRegistrar(productionServer))
+			productionNames := registeredServiceNames(productionServer)
 
 			Expect(fixtureNames).To(Equal(productionNames),
 				"Fixture coverage drifted from production. v1.Server.RegisterWithServer registers a service the fixture does not (or vice versa). Sync the fixture above with the RegisterWithServer call.")
 		})
 	})
 
-	Describe("for every service registered with the grpc.Server", func() {
-		It("should route Connect requests to gRPC (not fall through to the 404 handler)", func() {
-			info := grpcServer.GetServiceInfo()
-			missingServices := []string{}
-			for serviceName, svc := range info {
-				// The reflection service is intentionally routed via the
-				// reflector mux ahead of the transcoder — skip it.
+	Describe("for every service registered with the connect.Server", func() {
+		It("should route Connect requests to the registered service (not fall through to the 404 handler)", func() {
+			firstProcedureByService := map[string]string{}
+			for spec := range connectServer.Specs() {
+				serviceName := serviceFromProcedure(spec.Procedure)
 				if strings.HasPrefix(serviceName, "grpc.reflection.") {
 					continue
 				}
-				if len(svc.Methods) == 0 {
+				if spec.StreamType != connect.StreamTypeUnary {
 					continue
 				}
-				method := svc.Methods[0].Name
-				path := "/" + serviceName + "/" + method
-				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+				if _, seen := firstProcedureByService[serviceName]; !seen {
+					firstProcedureByService[serviceName] = spec.Procedure
+				}
+			}
+
+			Expect(firstProcedureByService).NotTo(BeEmpty())
+
+			missingServices := []string{}
+			for serviceName, procedure := range firstProcedureByService {
+				req := httptest.NewRequest(http.MethodPost, procedure, strings.NewReader("{}"))
 				req.Header.Set("Content-Type", "application/json")
-				// Connect's HTTP/JSON transport requires this header — without
-				// it, vanguard treats the request as not-Connect and
-				// (depending on Content-Type) may fall through to the unknown
-				// handler.
 				req.Header.Set("Connect-Protocol-Version", "1")
 				resp := httptest.NewRecorder()
 				handler.ServeHTTP(resp, req)
@@ -132,28 +112,27 @@ var _ = Describe("BuildVanguardTranscoder service coverage", func() {
 				}
 			}
 			Expect(missingServices).To(BeEmpty(),
-				"these services are registered with the grpc.Server but the vanguard transcoder is not routing to them — likely missing from BuildVanguardTranscoder's serviceNames list: %v",
+				"these services are registered on connectServer but BuildConnectHandler did not route Connect requests to them: %v",
 				missingServices)
 		})
 	})
 })
 
-var _ = Describe("BuildVanguardTranscoder strict JSON codec", func() {
-	var (
-		handler http.Handler
-	)
+var _ = Describe("BuildConnectHandler strict JSON codec", func() {
+	var handler http.Handler
 
 	BeforeEach(func() {
-		grpcServer := grpc.NewServer()
-		apiv1.RegisterChecklistServiceServer(grpcServer, apiv1.UnimplementedChecklistServiceServer{})
+		connectServer := connect.NewServer()
+		apiv1.RegisterChecklistServiceServer(
+			vanguardgrpc.NewServiceRegistrar(connectServer),
+			apiv1.UnimplementedChecklistServiceServer{},
+		)
 
 		ginRouter := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.NotFound(w, &http.Request{})
 		})
 
-		var err error
-		handler, err = bootstrap.BuildVanguardTranscoder(grpcServer, ginRouter)
-		Expect(err).NotTo(HaveOccurred())
+		handler = bootstrap.BuildConnectHandler(connectServer, ginRouter)
 	})
 
 	Describe("ChecklistService/UpdateItem", func() {
@@ -187,17 +166,122 @@ var _ = Describe("BuildVanguardTranscoder strict JSON codec", func() {
 	})
 })
 
-// serviceNames returns the set of fully-qualified gRPC service names a
-// grpc.Server has had Register-d to it, sorted for stable comparison.
-// Skips reflection/health meta-services which aren't wired through the
-// vanguard transcoder.
-func serviceNames(srv *grpc.Server) []string {
-	info := srv.GetServiceInfo()
-	out := make([]string, 0, len(info))
-	for name := range info {
+var _ = Describe("BuildConnectHandler multi-protocol support (Connect, gRPC-Web, gRPC, reflection)", func() {
+	var serverURL string
+
+	BeforeEach(func() {
+		connectServer := connect.NewServer()
+		apiv1.RegisterChecklistServiceServer(
+			vanguardgrpc.NewServiceRegistrar(connectServer),
+			apiv1.UnimplementedChecklistServiceServer{},
+		)
+		ginRouter := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.NotFound(w, &http.Request{})
+		})
+
+		handler := bootstrap.BuildConnectHandler(connectServer, ginRouter)
+
+		// Serve HTTP/1.1 + cleartext HTTP/2 (h2c), matching production servers.
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+
+		ts := httptest.NewUnstartedServer(handler)
+		ts.Config.Protocols = protocols
+		ts.Start()
+		DeferCleanup(ts.Close)
+		serverURL = ts.URL
+	})
+
+	newH2CClient := func() *http.Client {
+		protocols := new(http.Protocols)
+		protocols.SetUnencryptedHTTP2(true)
+		return &http.Client{
+			Transport: &http.Transport{Protocols: protocols},
+		}
+	}
+
+	Describe("gRPC-Web client", func() {
+		var err error
+
+		BeforeEach(func() {
+			client := apiv1connect.NewChecklistServiceClient(
+				connect.NewClient(connecthttp.NewTransport(http.DefaultClient, serverURL, connecthttp.WithGRPCWeb())),
+			)
+			_, err = client.GetChecklists(context.Background(), &apiv1.GetChecklistsRequest{Page: "p"})
+		})
+
+		It("should route to the service and return CodeUnimplemented (not 404)", func() {
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented))
+		})
+	})
+
+	Describe("gRPC client over h2c", func() {
+		var err error
+
+		BeforeEach(func() {
+			client := apiv1connect.NewChecklistServiceClient(
+				connect.NewClient(connecthttp.NewTransport(newH2CClient(), serverURL, connecthttp.WithGRPC())),
+			)
+			_, err = client.GetChecklists(context.Background(), &apiv1.GetChecklistsRequest{Page: "p"})
+		})
+
+		It("should route to the service and return CodeUnimplemented", func() {
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented))
+		})
+	})
+
+	Describe("gRPC server reflection over h2c", func() {
+		var (
+			services []string
+			err      error
+		)
+
+		BeforeEach(func() {
+			reflectClient := grpcreflect.NewClient(
+				connect.NewClient(connecthttp.NewTransport(newH2CClient(), serverURL, connecthttp.WithGRPC())),
+			)
+			stream := reflectClient.NewStream(context.Background())
+			DeferCleanup(func() { _ = stream.Close() })
+
+			names, listErr := stream.ListServices()
+			err = listErr
+			for _, n := range names {
+				services = append(services, string(n))
+			}
+		})
+
+		It("should succeed without error", func() {
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("should advertise the registered ChecklistService", func() {
+			Expect(services).To(ContainElement("api.v1.ChecklistService"))
+		})
+	})
+})
+
+func serviceFromProcedure(procedure string) string {
+	trimmed := strings.TrimPrefix(procedure, "/")
+	if idx := strings.IndexByte(trimmed, '/'); idx >= 0 {
+		return trimmed[:idx]
+	}
+	return trimmed
+}
+
+// registeredServiceNames returns the sorted set of fully-qualified service names
+// registered on srv, excluding reflection and health meta-services.
+func registeredServiceNames(srv *connect.Server) []string {
+	seen := map[string]struct{}{}
+	for spec := range srv.Specs() {
+		name := serviceFromProcedure(spec.Procedure)
 		if strings.HasPrefix(name, "grpc.reflection.") || strings.HasPrefix(name, "grpc.health.") {
 			continue
 		}
+		seen[name] = struct{}{}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
 		out = append(out, name)
 	}
 	sort.Strings(out)

@@ -5,86 +5,144 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// ConnectorServiceName is the fully-qualified name of the ConnectorService service.
 	ConnectorServiceName = "api.v1.ConnectorService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ConnectorServiceBeginAuthProcedure is the fully-qualified name of the ConnectorService's
-	// BeginAuth RPC.
+	// ConnectorServiceBeginAuthProcedure is the procedure name of the ConnectorService's BeginAuth RPC.
 	ConnectorServiceBeginAuthProcedure = "/api.v1.ConnectorService/BeginAuth"
-	// ConnectorServiceCompleteAuthProcedure is the fully-qualified name of the ConnectorService's
+	// ConnectorServiceCompleteAuthProcedure is the procedure name of the ConnectorService's
 	// CompleteAuth RPC.
 	ConnectorServiceCompleteAuthProcedure = "/api.v1.ConnectorService/CompleteAuth"
-	// ConnectorServiceDisconnectProcedure is the fully-qualified name of the ConnectorService's
-	// Disconnect RPC.
-	ConnectorServiceDisconnectProcedure = "/api.v1.ConnectorService/Disconnect"
-	// ConnectorServiceGetStateProcedure is the fully-qualified name of the ConnectorService's GetState
+	// ConnectorServiceDisconnectProcedure is the procedure name of the ConnectorService's Disconnect
 	// RPC.
+	ConnectorServiceDisconnectProcedure = "/api.v1.ConnectorService/Disconnect"
+	// ConnectorServiceGetStateProcedure is the procedure name of the ConnectorService's GetState RPC.
 	ConnectorServiceGetStateProcedure = "/api.v1.ConnectorService/GetState"
-	// ConnectorServiceListRemoteListsProcedure is the fully-qualified name of the ConnectorService's
+	// ConnectorServiceListRemoteListsProcedure is the procedure name of the ConnectorService's
 	// ListRemoteLists RPC.
 	ConnectorServiceListRemoteListsProcedure = "/api.v1.ConnectorService/ListRemoteLists"
-	// ConnectorServiceListMyBindingsProcedure is the fully-qualified name of the ConnectorService's
+	// ConnectorServiceListMyBindingsProcedure is the procedure name of the ConnectorService's
 	// ListMyBindings RPC.
 	ConnectorServiceListMyBindingsProcedure = "/api.v1.ConnectorService/ListMyBindings"
-	// ConnectorServiceBindProcedure is the fully-qualified name of the ConnectorService's Bind RPC.
+	// ConnectorServiceBindProcedure is the procedure name of the ConnectorService's Bind RPC.
 	ConnectorServiceBindProcedure = "/api.v1.ConnectorService/Bind"
-	// ConnectorServiceUnbindProcedure is the fully-qualified name of the ConnectorService's Unbind RPC.
+	// ConnectorServiceUnbindProcedure is the procedure name of the ConnectorService's Unbind RPC.
 	ConnectorServiceUnbindProcedure = "/api.v1.ConnectorService/Unbind"
-	// ConnectorServiceSyncNowProcedure is the fully-qualified name of the ConnectorService's SyncNow
-	// RPC.
+	// ConnectorServiceSyncNowProcedure is the procedure name of the ConnectorService's SyncNow RPC.
 	ConnectorServiceSyncNowProcedure = "/api.v1.ConnectorService/SyncNow"
-	// ConnectorServiceGetChecklistBindingStateProcedure is the fully-qualified name of the
-	// ConnectorService's GetChecklistBindingState RPC.
+	// ConnectorServiceGetChecklistBindingStateProcedure is the procedure name of the ConnectorService's
+	// GetChecklistBindingState RPC.
 	ConnectorServiceGetChecklistBindingStateProcedure = "/api.v1.ConnectorService/GetChecklistBindingState"
-	// ConnectorServiceListDeadLettersProcedure is the fully-qualified name of the ConnectorService's
+	// ConnectorServiceListDeadLettersProcedure is the procedure name of the ConnectorService's
 	// ListDeadLetters RPC.
 	ConnectorServiceListDeadLettersProcedure = "/api.v1.ConnectorService/ListDeadLetters"
-	// ConnectorServiceClearDeadLetterProcedure is the fully-qualified name of the ConnectorService's
+	// ConnectorServiceClearDeadLetterProcedure is the procedure name of the ConnectorService's
 	// ClearDeadLetter RPC.
 	ConnectorServiceClearDeadLetterProcedure = "/api.v1.ConnectorService/ClearDeadLetter"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	connectorServiceServiceDescriptor                        = v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService")
-	connectorServiceBeginAuthMethodDescriptor                = connectorServiceServiceDescriptor.Methods().ByName("BeginAuth")
-	connectorServiceCompleteAuthMethodDescriptor             = connectorServiceServiceDescriptor.Methods().ByName("CompleteAuth")
-	connectorServiceDisconnectMethodDescriptor               = connectorServiceServiceDescriptor.Methods().ByName("Disconnect")
-	connectorServiceGetStateMethodDescriptor                 = connectorServiceServiceDescriptor.Methods().ByName("GetState")
-	connectorServiceListRemoteListsMethodDescriptor          = connectorServiceServiceDescriptor.Methods().ByName("ListRemoteLists")
-	connectorServiceListMyBindingsMethodDescriptor           = connectorServiceServiceDescriptor.Methods().ByName("ListMyBindings")
-	connectorServiceBindMethodDescriptor                     = connectorServiceServiceDescriptor.Methods().ByName("Bind")
-	connectorServiceUnbindMethodDescriptor                   = connectorServiceServiceDescriptor.Methods().ByName("Unbind")
-	connectorServiceSyncNowMethodDescriptor                  = connectorServiceServiceDescriptor.Methods().ByName("SyncNow")
-	connectorServiceGetChecklistBindingStateMethodDescriptor = connectorServiceServiceDescriptor.Methods().ByName("GetChecklistBindingState")
-	connectorServiceListDeadLettersMethodDescriptor          = connectorServiceServiceDescriptor.Methods().ByName("ListDeadLetters")
-	connectorServiceClearDeadLetterMethodDescriptor          = connectorServiceServiceDescriptor.Methods().ByName("ClearDeadLetter")
+	connectorServiceBeginAuthSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("BeginAuth"),
+			Procedure:  ConnectorServiceBeginAuthProcedure,
+		}
+	})
+	connectorServiceCompleteAuthSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("CompleteAuth"),
+			Procedure:  ConnectorServiceCompleteAuthProcedure,
+		}
+	})
+	connectorServiceDisconnectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("Disconnect"),
+			Procedure:  ConnectorServiceDisconnectProcedure,
+		}
+	})
+	connectorServiceGetStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("GetState"),
+			Procedure:  ConnectorServiceGetStateProcedure,
+		}
+	})
+	connectorServiceListRemoteListsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("ListRemoteLists"),
+			Procedure:  ConnectorServiceListRemoteListsProcedure,
+		}
+	})
+	connectorServiceListMyBindingsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("ListMyBindings"),
+			Procedure:  ConnectorServiceListMyBindingsProcedure,
+		}
+	})
+	connectorServiceBindSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("Bind"),
+			Procedure:  ConnectorServiceBindProcedure,
+		}
+	})
+	connectorServiceUnbindSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("Unbind"),
+			Procedure:  ConnectorServiceUnbindProcedure,
+		}
+	})
+	connectorServiceSyncNowSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("SyncNow"),
+			Procedure:  ConnectorServiceSyncNowProcedure,
+		}
+	})
+	connectorServiceGetChecklistBindingStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("GetChecklistBindingState"),
+			Procedure:  ConnectorServiceGetChecklistBindingStateProcedure,
+		}
+	})
+	connectorServiceListDeadLettersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("ListDeadLetters"),
+			Procedure:  ConnectorServiceListDeadLettersProcedure,
+		}
+	})
+	connectorServiceClearDeadLetterSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_connector_service_proto.Services().ByName("ConnectorService").Methods().ByName("ClearDeadLetter"),
+			Procedure:  ConnectorServiceClearDeadLetterProcedure,
+		}
+	})
 )
 
 // ConnectorServiceClient is a client for the api.v1.ConnectorService service.
@@ -94,192 +152,37 @@ type ConnectorServiceClient interface {
 	// output; the caller proceeds straight to CompleteAuth with the
 	// browser-captured oauth_token. For Tasks, the response carries the
 	// Google authorization URL (with PKCE challenge + state baked in).
-	BeginAuth(context.Context, *connect.Request[v1.BeginAuthRequest]) (*connect.Response[v1.BeginAuthResponse], error)
+	BeginAuth(context.Context, *v1.BeginAuthRequest) (*v1.BeginAuthResponse, error)
 	// CompleteAuth finalizes auth state for the calling user. For Keep,
 	// exchanges the captured oauth_token for a long-lived master token
 	// via gpsoauth and persists wiki.connectors.google_keep.*. For Tasks,
 	// exchanges the authorization code (matched against state +
 	// code_verifier from BeginAuth) for refresh+access tokens and
 	// persists wiki.connectors.google_tasks.*.
-	CompleteAuth(context.Context, *connect.Request[v1.CompleteAuthRequest]) (*connect.Response[v1.CompleteAuthResponse], error)
-	Disconnect(context.Context, *connect.Request[v1.DisconnectRequest]) (*connect.Response[v1.DisconnectResponse], error)
-	GetState(context.Context, *connect.Request[v1.GetStateRequest]) (*connect.Response[v1.GetStateResponse], error)
+	CompleteAuth(context.Context, *v1.CompleteAuthRequest) (*v1.CompleteAuthResponse, error)
+	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
+	GetState(context.Context, *v1.GetStateRequest) (*v1.GetStateResponse, error)
 	// ListRemoteLists enumerates the lists the calling user owns on the
 	// remote side (Keep notes, Tasks tasklists, etc.). Used to populate
 	// the bind picker in the Checklist component. Returns an
 	// auth-revoked error if credentials no longer work.
-	ListRemoteLists(context.Context, *connect.Request[v1.ListRemoteListsRequest]) (*connect.Response[v1.ListRemoteListsResponse], error)
-	ListMyBindings(context.Context, *connect.Request[v1.ListMyBindingsRequest]) (*connect.Response[v1.ListMyBindingsResponse], error)
-	Bind(context.Context, *connect.Request[v1.BindRequest]) (*connect.Response[v1.BindResponse], error)
-	Unbind(context.Context, *connect.Request[v1.UnbindRequest]) (*connect.Response[v1.UnbindResponse], error)
-	SyncNow(context.Context, *connect.Request[v1.SyncNowRequest]) (*connect.Response[v1.SyncNowResponse], error)
+	ListRemoteLists(context.Context, *v1.ListRemoteListsRequest) (*v1.ListRemoteListsResponse, error)
+	ListMyBindings(context.Context, *v1.ListMyBindingsRequest) (*v1.ListMyBindingsResponse, error)
+	Bind(context.Context, *v1.BindRequest) (*v1.BindResponse, error)
+	Unbind(context.Context, *v1.UnbindRequest) (*v1.UnbindResponse, error)
+	SyncNow(context.Context, *v1.SyncNowRequest) (*v1.SyncNowResponse, error)
 	// GetChecklistBindingState does NOT take connector_kind: at most
 	// one connector owns a given (page, list_name) for a given user, so
 	// the response identifies which connector (if any) is authoritative.
-	GetChecklistBindingState(context.Context, *connect.Request[v1.GetChecklistBindingStateRequest]) (*connect.Response[v1.GetChecklistBindingStateResponse], error)
-	ListDeadLetters(context.Context, *connect.Request[v1.ListDeadLettersRequest]) (*connect.Response[v1.ListDeadLettersResponse], error)
-	ClearDeadLetter(context.Context, *connect.Request[v1.ClearDeadLetterRequest]) (*connect.Response[emptypb.Empty], error)
+	GetChecklistBindingState(context.Context, *v1.GetChecklistBindingStateRequest) (*v1.GetChecklistBindingStateResponse, error)
+	ListDeadLetters(context.Context, *v1.ListDeadLettersRequest) (*v1.ListDeadLettersResponse, error)
+	ClearDeadLetter(context.Context, *v1.ClearDeadLetterRequest) (*emptypb.Empty, error)
 }
 
-// NewConnectorServiceClient constructs a client for the api.v1.ConnectorService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewConnectorServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ConnectorServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &connectorServiceClient{
-		beginAuth: connect.NewClient[v1.BeginAuthRequest, v1.BeginAuthResponse](
-			httpClient,
-			baseURL+ConnectorServiceBeginAuthProcedure,
-			connect.WithSchema(connectorServiceBeginAuthMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		completeAuth: connect.NewClient[v1.CompleteAuthRequest, v1.CompleteAuthResponse](
-			httpClient,
-			baseURL+ConnectorServiceCompleteAuthProcedure,
-			connect.WithSchema(connectorServiceCompleteAuthMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		disconnect: connect.NewClient[v1.DisconnectRequest, v1.DisconnectResponse](
-			httpClient,
-			baseURL+ConnectorServiceDisconnectProcedure,
-			connect.WithSchema(connectorServiceDisconnectMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getState: connect.NewClient[v1.GetStateRequest, v1.GetStateResponse](
-			httpClient,
-			baseURL+ConnectorServiceGetStateProcedure,
-			connect.WithSchema(connectorServiceGetStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listRemoteLists: connect.NewClient[v1.ListRemoteListsRequest, v1.ListRemoteListsResponse](
-			httpClient,
-			baseURL+ConnectorServiceListRemoteListsProcedure,
-			connect.WithSchema(connectorServiceListRemoteListsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listMyBindings: connect.NewClient[v1.ListMyBindingsRequest, v1.ListMyBindingsResponse](
-			httpClient,
-			baseURL+ConnectorServiceListMyBindingsProcedure,
-			connect.WithSchema(connectorServiceListMyBindingsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		bind: connect.NewClient[v1.BindRequest, v1.BindResponse](
-			httpClient,
-			baseURL+ConnectorServiceBindProcedure,
-			connect.WithSchema(connectorServiceBindMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		unbind: connect.NewClient[v1.UnbindRequest, v1.UnbindResponse](
-			httpClient,
-			baseURL+ConnectorServiceUnbindProcedure,
-			connect.WithSchema(connectorServiceUnbindMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		syncNow: connect.NewClient[v1.SyncNowRequest, v1.SyncNowResponse](
-			httpClient,
-			baseURL+ConnectorServiceSyncNowProcedure,
-			connect.WithSchema(connectorServiceSyncNowMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChecklistBindingState: connect.NewClient[v1.GetChecklistBindingStateRequest, v1.GetChecklistBindingStateResponse](
-			httpClient,
-			baseURL+ConnectorServiceGetChecklistBindingStateProcedure,
-			connect.WithSchema(connectorServiceGetChecklistBindingStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listDeadLetters: connect.NewClient[v1.ListDeadLettersRequest, v1.ListDeadLettersResponse](
-			httpClient,
-			baseURL+ConnectorServiceListDeadLettersProcedure,
-			connect.WithSchema(connectorServiceListDeadLettersMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		clearDeadLetter: connect.NewClient[v1.ClearDeadLetterRequest, emptypb.Empty](
-			httpClient,
-			baseURL+ConnectorServiceClearDeadLetterProcedure,
-			connect.WithSchema(connectorServiceClearDeadLetterMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// connectorServiceClient implements ConnectorServiceClient.
-type connectorServiceClient struct {
-	beginAuth                *connect.Client[v1.BeginAuthRequest, v1.BeginAuthResponse]
-	completeAuth             *connect.Client[v1.CompleteAuthRequest, v1.CompleteAuthResponse]
-	disconnect               *connect.Client[v1.DisconnectRequest, v1.DisconnectResponse]
-	getState                 *connect.Client[v1.GetStateRequest, v1.GetStateResponse]
-	listRemoteLists          *connect.Client[v1.ListRemoteListsRequest, v1.ListRemoteListsResponse]
-	listMyBindings           *connect.Client[v1.ListMyBindingsRequest, v1.ListMyBindingsResponse]
-	bind                     *connect.Client[v1.BindRequest, v1.BindResponse]
-	unbind                   *connect.Client[v1.UnbindRequest, v1.UnbindResponse]
-	syncNow                  *connect.Client[v1.SyncNowRequest, v1.SyncNowResponse]
-	getChecklistBindingState *connect.Client[v1.GetChecklistBindingStateRequest, v1.GetChecklistBindingStateResponse]
-	listDeadLetters          *connect.Client[v1.ListDeadLettersRequest, v1.ListDeadLettersResponse]
-	clearDeadLetter          *connect.Client[v1.ClearDeadLetterRequest, emptypb.Empty]
-}
-
-// BeginAuth calls api.v1.ConnectorService.BeginAuth.
-func (c *connectorServiceClient) BeginAuth(ctx context.Context, req *connect.Request[v1.BeginAuthRequest]) (*connect.Response[v1.BeginAuthResponse], error) {
-	return c.beginAuth.CallUnary(ctx, req)
-}
-
-// CompleteAuth calls api.v1.ConnectorService.CompleteAuth.
-func (c *connectorServiceClient) CompleteAuth(ctx context.Context, req *connect.Request[v1.CompleteAuthRequest]) (*connect.Response[v1.CompleteAuthResponse], error) {
-	return c.completeAuth.CallUnary(ctx, req)
-}
-
-// Disconnect calls api.v1.ConnectorService.Disconnect.
-func (c *connectorServiceClient) Disconnect(ctx context.Context, req *connect.Request[v1.DisconnectRequest]) (*connect.Response[v1.DisconnectResponse], error) {
-	return c.disconnect.CallUnary(ctx, req)
-}
-
-// GetState calls api.v1.ConnectorService.GetState.
-func (c *connectorServiceClient) GetState(ctx context.Context, req *connect.Request[v1.GetStateRequest]) (*connect.Response[v1.GetStateResponse], error) {
-	return c.getState.CallUnary(ctx, req)
-}
-
-// ListRemoteLists calls api.v1.ConnectorService.ListRemoteLists.
-func (c *connectorServiceClient) ListRemoteLists(ctx context.Context, req *connect.Request[v1.ListRemoteListsRequest]) (*connect.Response[v1.ListRemoteListsResponse], error) {
-	return c.listRemoteLists.CallUnary(ctx, req)
-}
-
-// ListMyBindings calls api.v1.ConnectorService.ListMyBindings.
-func (c *connectorServiceClient) ListMyBindings(ctx context.Context, req *connect.Request[v1.ListMyBindingsRequest]) (*connect.Response[v1.ListMyBindingsResponse], error) {
-	return c.listMyBindings.CallUnary(ctx, req)
-}
-
-// Bind calls api.v1.ConnectorService.Bind.
-func (c *connectorServiceClient) Bind(ctx context.Context, req *connect.Request[v1.BindRequest]) (*connect.Response[v1.BindResponse], error) {
-	return c.bind.CallUnary(ctx, req)
-}
-
-// Unbind calls api.v1.ConnectorService.Unbind.
-func (c *connectorServiceClient) Unbind(ctx context.Context, req *connect.Request[v1.UnbindRequest]) (*connect.Response[v1.UnbindResponse], error) {
-	return c.unbind.CallUnary(ctx, req)
-}
-
-// SyncNow calls api.v1.ConnectorService.SyncNow.
-func (c *connectorServiceClient) SyncNow(ctx context.Context, req *connect.Request[v1.SyncNowRequest]) (*connect.Response[v1.SyncNowResponse], error) {
-	return c.syncNow.CallUnary(ctx, req)
-}
-
-// GetChecklistBindingState calls api.v1.ConnectorService.GetChecklistBindingState.
-func (c *connectorServiceClient) GetChecklistBindingState(ctx context.Context, req *connect.Request[v1.GetChecklistBindingStateRequest]) (*connect.Response[v1.GetChecklistBindingStateResponse], error) {
-	return c.getChecklistBindingState.CallUnary(ctx, req)
-}
-
-// ListDeadLetters calls api.v1.ConnectorService.ListDeadLetters.
-func (c *connectorServiceClient) ListDeadLetters(ctx context.Context, req *connect.Request[v1.ListDeadLettersRequest]) (*connect.Response[v1.ListDeadLettersResponse], error) {
-	return c.listDeadLetters.CallUnary(ctx, req)
-}
-
-// ClearDeadLetter calls api.v1.ConnectorService.ClearDeadLetter.
-func (c *connectorServiceClient) ClearDeadLetter(ctx context.Context, req *connect.Request[v1.ClearDeadLetterRequest]) (*connect.Response[emptypb.Empty], error) {
-	return c.clearDeadLetter.CallUnary(ctx, req)
+// NewConnectorServiceClient constructs a client for the api.v1.ConnectorService service. Multiple
+// service clients may share a single connect.Client.
+func NewConnectorServiceClient(client *connect.Client) ConnectorServiceClient {
+	return &connectorServiceClient{client: client}
 }
 
 // ConnectorServiceHandler is an implementation of the api.v1.ConnectorService service.
@@ -289,190 +192,346 @@ type ConnectorServiceHandler interface {
 	// output; the caller proceeds straight to CompleteAuth with the
 	// browser-captured oauth_token. For Tasks, the response carries the
 	// Google authorization URL (with PKCE challenge + state baked in).
-	BeginAuth(context.Context, *connect.Request[v1.BeginAuthRequest]) (*connect.Response[v1.BeginAuthResponse], error)
+	BeginAuth(context.Context, *v1.BeginAuthRequest) (*v1.BeginAuthResponse, error)
 	// CompleteAuth finalizes auth state for the calling user. For Keep,
 	// exchanges the captured oauth_token for a long-lived master token
 	// via gpsoauth and persists wiki.connectors.google_keep.*. For Tasks,
 	// exchanges the authorization code (matched against state +
 	// code_verifier from BeginAuth) for refresh+access tokens and
 	// persists wiki.connectors.google_tasks.*.
-	CompleteAuth(context.Context, *connect.Request[v1.CompleteAuthRequest]) (*connect.Response[v1.CompleteAuthResponse], error)
-	Disconnect(context.Context, *connect.Request[v1.DisconnectRequest]) (*connect.Response[v1.DisconnectResponse], error)
-	GetState(context.Context, *connect.Request[v1.GetStateRequest]) (*connect.Response[v1.GetStateResponse], error)
+	CompleteAuth(context.Context, *v1.CompleteAuthRequest) (*v1.CompleteAuthResponse, error)
+	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
+	GetState(context.Context, *v1.GetStateRequest) (*v1.GetStateResponse, error)
 	// ListRemoteLists enumerates the lists the calling user owns on the
 	// remote side (Keep notes, Tasks tasklists, etc.). Used to populate
 	// the bind picker in the Checklist component. Returns an
 	// auth-revoked error if credentials no longer work.
-	ListRemoteLists(context.Context, *connect.Request[v1.ListRemoteListsRequest]) (*connect.Response[v1.ListRemoteListsResponse], error)
-	ListMyBindings(context.Context, *connect.Request[v1.ListMyBindingsRequest]) (*connect.Response[v1.ListMyBindingsResponse], error)
-	Bind(context.Context, *connect.Request[v1.BindRequest]) (*connect.Response[v1.BindResponse], error)
-	Unbind(context.Context, *connect.Request[v1.UnbindRequest]) (*connect.Response[v1.UnbindResponse], error)
-	SyncNow(context.Context, *connect.Request[v1.SyncNowRequest]) (*connect.Response[v1.SyncNowResponse], error)
+	ListRemoteLists(context.Context, *v1.ListRemoteListsRequest) (*v1.ListRemoteListsResponse, error)
+	ListMyBindings(context.Context, *v1.ListMyBindingsRequest) (*v1.ListMyBindingsResponse, error)
+	Bind(context.Context, *v1.BindRequest) (*v1.BindResponse, error)
+	Unbind(context.Context, *v1.UnbindRequest) (*v1.UnbindResponse, error)
+	SyncNow(context.Context, *v1.SyncNowRequest) (*v1.SyncNowResponse, error)
 	// GetChecklistBindingState does NOT take connector_kind: at most
 	// one connector owns a given (page, list_name) for a given user, so
 	// the response identifies which connector (if any) is authoritative.
-	GetChecklistBindingState(context.Context, *connect.Request[v1.GetChecklistBindingStateRequest]) (*connect.Response[v1.GetChecklistBindingStateResponse], error)
-	ListDeadLetters(context.Context, *connect.Request[v1.ListDeadLettersRequest]) (*connect.Response[v1.ListDeadLettersResponse], error)
-	ClearDeadLetter(context.Context, *connect.Request[v1.ClearDeadLetterRequest]) (*connect.Response[emptypb.Empty], error)
+	GetChecklistBindingState(context.Context, *v1.GetChecklistBindingStateRequest) (*v1.GetChecklistBindingStateResponse, error)
+	ListDeadLetters(context.Context, *v1.ListDeadLettersRequest) (*v1.ListDeadLettersResponse, error)
+	ClearDeadLetter(context.Context, *v1.ClearDeadLetterRequest) (*emptypb.Empty, error)
 }
 
-// NewConnectorServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewConnectorServiceHandler(svc ConnectorServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	connectorServiceBeginAuthHandler := connect.NewUnaryHandler(
-		ConnectorServiceBeginAuthProcedure,
-		svc.BeginAuth,
-		connect.WithSchema(connectorServiceBeginAuthMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterConnectorServiceHandler registers svc as the api.v1.ConnectorService implementation on
+// server.
+func RegisterConnectorServiceHandler(server *connect.Server, svc ConnectorServiceHandler) {
+	adapter := connectorServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: connectorServiceBeginAuthSpec(), Handler: adapter.beginAuth},
+		connect.Method{Spec: connectorServiceCompleteAuthSpec(), Handler: adapter.completeAuth},
+		connect.Method{Spec: connectorServiceDisconnectSpec(), Handler: adapter.disconnect},
+		connect.Method{Spec: connectorServiceGetStateSpec(), Handler: adapter.getState},
+		connect.Method{Spec: connectorServiceListRemoteListsSpec(), Handler: adapter.listRemoteLists},
+		connect.Method{Spec: connectorServiceListMyBindingsSpec(), Handler: adapter.listMyBindings},
+		connect.Method{Spec: connectorServiceBindSpec(), Handler: adapter.bind},
+		connect.Method{Spec: connectorServiceUnbindSpec(), Handler: adapter.unbind},
+		connect.Method{Spec: connectorServiceSyncNowSpec(), Handler: adapter.syncNow},
+		connect.Method{Spec: connectorServiceGetChecklistBindingStateSpec(), Handler: adapter.getChecklistBindingState},
+		connect.Method{Spec: connectorServiceListDeadLettersSpec(), Handler: adapter.listDeadLetters},
+		connect.Method{Spec: connectorServiceClearDeadLetterSpec(), Handler: adapter.clearDeadLetter},
 	)
-	connectorServiceCompleteAuthHandler := connect.NewUnaryHandler(
-		ConnectorServiceCompleteAuthProcedure,
-		svc.CompleteAuth,
-		connect.WithSchema(connectorServiceCompleteAuthMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceDisconnectHandler := connect.NewUnaryHandler(
-		ConnectorServiceDisconnectProcedure,
-		svc.Disconnect,
-		connect.WithSchema(connectorServiceDisconnectMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceGetStateHandler := connect.NewUnaryHandler(
-		ConnectorServiceGetStateProcedure,
-		svc.GetState,
-		connect.WithSchema(connectorServiceGetStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceListRemoteListsHandler := connect.NewUnaryHandler(
-		ConnectorServiceListRemoteListsProcedure,
-		svc.ListRemoteLists,
-		connect.WithSchema(connectorServiceListRemoteListsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceListMyBindingsHandler := connect.NewUnaryHandler(
-		ConnectorServiceListMyBindingsProcedure,
-		svc.ListMyBindings,
-		connect.WithSchema(connectorServiceListMyBindingsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceBindHandler := connect.NewUnaryHandler(
-		ConnectorServiceBindProcedure,
-		svc.Bind,
-		connect.WithSchema(connectorServiceBindMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceUnbindHandler := connect.NewUnaryHandler(
-		ConnectorServiceUnbindProcedure,
-		svc.Unbind,
-		connect.WithSchema(connectorServiceUnbindMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceSyncNowHandler := connect.NewUnaryHandler(
-		ConnectorServiceSyncNowProcedure,
-		svc.SyncNow,
-		connect.WithSchema(connectorServiceSyncNowMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceGetChecklistBindingStateHandler := connect.NewUnaryHandler(
-		ConnectorServiceGetChecklistBindingStateProcedure,
-		svc.GetChecklistBindingState,
-		connect.WithSchema(connectorServiceGetChecklistBindingStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceListDeadLettersHandler := connect.NewUnaryHandler(
-		ConnectorServiceListDeadLettersProcedure,
-		svc.ListDeadLetters,
-		connect.WithSchema(connectorServiceListDeadLettersMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	connectorServiceClearDeadLetterHandler := connect.NewUnaryHandler(
-		ConnectorServiceClearDeadLetterProcedure,
-		svc.ClearDeadLetter,
-		connect.WithSchema(connectorServiceClearDeadLetterMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.ConnectorService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case ConnectorServiceBeginAuthProcedure:
-			connectorServiceBeginAuthHandler.ServeHTTP(w, r)
-		case ConnectorServiceCompleteAuthProcedure:
-			connectorServiceCompleteAuthHandler.ServeHTTP(w, r)
-		case ConnectorServiceDisconnectProcedure:
-			connectorServiceDisconnectHandler.ServeHTTP(w, r)
-		case ConnectorServiceGetStateProcedure:
-			connectorServiceGetStateHandler.ServeHTTP(w, r)
-		case ConnectorServiceListRemoteListsProcedure:
-			connectorServiceListRemoteListsHandler.ServeHTTP(w, r)
-		case ConnectorServiceListMyBindingsProcedure:
-			connectorServiceListMyBindingsHandler.ServeHTTP(w, r)
-		case ConnectorServiceBindProcedure:
-			connectorServiceBindHandler.ServeHTTP(w, r)
-		case ConnectorServiceUnbindProcedure:
-			connectorServiceUnbindHandler.ServeHTTP(w, r)
-		case ConnectorServiceSyncNowProcedure:
-			connectorServiceSyncNowHandler.ServeHTTP(w, r)
-		case ConnectorServiceGetChecklistBindingStateProcedure:
-			connectorServiceGetChecklistBindingStateHandler.ServeHTTP(w, r)
-		case ConnectorServiceListDeadLettersProcedure:
-			connectorServiceListDeadLettersHandler.ServeHTTP(w, r)
-		case ConnectorServiceClearDeadLetterProcedure:
-			connectorServiceClearDeadLetterHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedConnectorServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedConnectorServiceHandler struct{}
 
-func (UnimplementedConnectorServiceHandler) BeginAuth(context.Context, *connect.Request[v1.BeginAuthRequest]) (*connect.Response[v1.BeginAuthResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.BeginAuth is not implemented"))
+func (UnimplementedConnectorServiceHandler) BeginAuth(context.Context, *v1.BeginAuthRequest) (*v1.BeginAuthResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.BeginAuth is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) CompleteAuth(context.Context, *connect.Request[v1.CompleteAuthRequest]) (*connect.Response[v1.CompleteAuthResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.CompleteAuth is not implemented"))
+func (UnimplementedConnectorServiceHandler) CompleteAuth(context.Context, *v1.CompleteAuthRequest) (*v1.CompleteAuthResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.CompleteAuth is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) Disconnect(context.Context, *connect.Request[v1.DisconnectRequest]) (*connect.Response[v1.DisconnectResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.Disconnect is not implemented"))
+func (UnimplementedConnectorServiceHandler) Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.Disconnect is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) GetState(context.Context, *connect.Request[v1.GetStateRequest]) (*connect.Response[v1.GetStateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.GetState is not implemented"))
+func (UnimplementedConnectorServiceHandler) GetState(context.Context, *v1.GetStateRequest) (*v1.GetStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.GetState is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) ListRemoteLists(context.Context, *connect.Request[v1.ListRemoteListsRequest]) (*connect.Response[v1.ListRemoteListsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.ListRemoteLists is not implemented"))
+func (UnimplementedConnectorServiceHandler) ListRemoteLists(context.Context, *v1.ListRemoteListsRequest) (*v1.ListRemoteListsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.ListRemoteLists is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) ListMyBindings(context.Context, *connect.Request[v1.ListMyBindingsRequest]) (*connect.Response[v1.ListMyBindingsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.ListMyBindings is not implemented"))
+func (UnimplementedConnectorServiceHandler) ListMyBindings(context.Context, *v1.ListMyBindingsRequest) (*v1.ListMyBindingsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.ListMyBindings is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) Bind(context.Context, *connect.Request[v1.BindRequest]) (*connect.Response[v1.BindResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.Bind is not implemented"))
+func (UnimplementedConnectorServiceHandler) Bind(context.Context, *v1.BindRequest) (*v1.BindResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.Bind is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) Unbind(context.Context, *connect.Request[v1.UnbindRequest]) (*connect.Response[v1.UnbindResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.Unbind is not implemented"))
+func (UnimplementedConnectorServiceHandler) Unbind(context.Context, *v1.UnbindRequest) (*v1.UnbindResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.Unbind is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) SyncNow(context.Context, *connect.Request[v1.SyncNowRequest]) (*connect.Response[v1.SyncNowResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.SyncNow is not implemented"))
+func (UnimplementedConnectorServiceHandler) SyncNow(context.Context, *v1.SyncNowRequest) (*v1.SyncNowResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.SyncNow is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) GetChecklistBindingState(context.Context, *connect.Request[v1.GetChecklistBindingStateRequest]) (*connect.Response[v1.GetChecklistBindingStateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.GetChecklistBindingState is not implemented"))
+func (UnimplementedConnectorServiceHandler) GetChecklistBindingState(context.Context, *v1.GetChecklistBindingStateRequest) (*v1.GetChecklistBindingStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.GetChecklistBindingState is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) ListDeadLetters(context.Context, *connect.Request[v1.ListDeadLettersRequest]) (*connect.Response[v1.ListDeadLettersResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.ListDeadLetters is not implemented"))
+func (UnimplementedConnectorServiceHandler) ListDeadLetters(context.Context, *v1.ListDeadLettersRequest) (*v1.ListDeadLettersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.ListDeadLetters is not implemented")
 }
 
-func (UnimplementedConnectorServiceHandler) ClearDeadLetter(context.Context, *connect.Request[v1.ClearDeadLetterRequest]) (*connect.Response[emptypb.Empty], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ConnectorService.ClearDeadLetter is not implemented"))
+func (UnimplementedConnectorServiceHandler) ClearDeadLetter(context.Context, *v1.ClearDeadLetterRequest) (*emptypb.Empty, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ConnectorService.ClearDeadLetter is not implemented")
+}
+
+type connectorServiceClient struct {
+	client *connect.Client
+}
+
+func (c *connectorServiceClient) BeginAuth(ctx context.Context, req *v1.BeginAuthRequest) (*v1.BeginAuthResponse, error) {
+	var res v1.BeginAuthResponse
+	if err := c.client.CallUnary(ctx, connectorServiceBeginAuthSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) CompleteAuth(ctx context.Context, req *v1.CompleteAuthRequest) (*v1.CompleteAuthResponse, error) {
+	var res v1.CompleteAuthResponse
+	if err := c.client.CallUnary(ctx, connectorServiceCompleteAuthSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) Disconnect(ctx context.Context, req *v1.DisconnectRequest) (*v1.DisconnectResponse, error) {
+	var res v1.DisconnectResponse
+	if err := c.client.CallUnary(ctx, connectorServiceDisconnectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) GetState(ctx context.Context, req *v1.GetStateRequest) (*v1.GetStateResponse, error) {
+	var res v1.GetStateResponse
+	if err := c.client.CallUnary(ctx, connectorServiceGetStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) ListRemoteLists(ctx context.Context, req *v1.ListRemoteListsRequest) (*v1.ListRemoteListsResponse, error) {
+	var res v1.ListRemoteListsResponse
+	if err := c.client.CallUnary(ctx, connectorServiceListRemoteListsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) ListMyBindings(ctx context.Context, req *v1.ListMyBindingsRequest) (*v1.ListMyBindingsResponse, error) {
+	var res v1.ListMyBindingsResponse
+	if err := c.client.CallUnary(ctx, connectorServiceListMyBindingsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) Bind(ctx context.Context, req *v1.BindRequest) (*v1.BindResponse, error) {
+	var res v1.BindResponse
+	if err := c.client.CallUnary(ctx, connectorServiceBindSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) Unbind(ctx context.Context, req *v1.UnbindRequest) (*v1.UnbindResponse, error) {
+	var res v1.UnbindResponse
+	if err := c.client.CallUnary(ctx, connectorServiceUnbindSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) SyncNow(ctx context.Context, req *v1.SyncNowRequest) (*v1.SyncNowResponse, error) {
+	var res v1.SyncNowResponse
+	if err := c.client.CallUnary(ctx, connectorServiceSyncNowSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) GetChecklistBindingState(ctx context.Context, req *v1.GetChecklistBindingStateRequest) (*v1.GetChecklistBindingStateResponse, error) {
+	var res v1.GetChecklistBindingStateResponse
+	if err := c.client.CallUnary(ctx, connectorServiceGetChecklistBindingStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) ListDeadLetters(ctx context.Context, req *v1.ListDeadLettersRequest) (*v1.ListDeadLettersResponse, error) {
+	var res v1.ListDeadLettersResponse
+	if err := c.client.CallUnary(ctx, connectorServiceListDeadLettersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *connectorServiceClient) ClearDeadLetter(ctx context.Context, req *v1.ClearDeadLetterRequest) (*emptypb.Empty, error) {
+	var res emptypb.Empty
+	if err := c.client.CallUnary(ctx, connectorServiceClearDeadLetterSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type connectorServiceHandler struct{ svc ConnectorServiceHandler }
+
+func (h connectorServiceHandler) beginAuth(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BeginAuthRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BeginAuth(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) completeAuth(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteAuthRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteAuth(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) disconnect(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DisconnectRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Disconnect(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) getState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) listRemoteLists(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListRemoteListsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListRemoteLists(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) listMyBindings(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyBindingsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyBindings(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) bind(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BindRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Bind(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) unbind(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UnbindRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Unbind(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) syncNow(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SyncNowRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SyncNow(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) getChecklistBindingState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChecklistBindingStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChecklistBindingState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) listDeadLetters(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListDeadLettersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListDeadLetters(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h connectorServiceHandler) clearDeadLetter(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClearDeadLetterRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClearDeadLetter(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

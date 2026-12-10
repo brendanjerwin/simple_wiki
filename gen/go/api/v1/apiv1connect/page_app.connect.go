@@ -5,20 +5,11 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// PageAppServiceName is the fully-qualified name of the PageAppService service.
@@ -27,358 +18,456 @@ const (
 	PageAppStateServiceName = "api.v1.PageAppStateService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// PageAppServiceGetPageAppProcedure is the fully-qualified name of the PageAppService's GetPageApp
-	// RPC.
+	// PageAppServiceGetPageAppProcedure is the procedure name of the PageAppService's GetPageApp RPC.
 	PageAppServiceGetPageAppProcedure = "/api.v1.PageAppService/GetPageApp"
-	// PageAppServiceSetPageAppProcedure is the fully-qualified name of the PageAppService's SetPageApp
-	// RPC.
+	// PageAppServiceSetPageAppProcedure is the procedure name of the PageAppService's SetPageApp RPC.
 	PageAppServiceSetPageAppProcedure = "/api.v1.PageAppService/SetPageApp"
-	// PageAppServiceClearPageAppProcedure is the fully-qualified name of the PageAppService's
-	// ClearPageApp RPC.
+	// PageAppServiceClearPageAppProcedure is the procedure name of the PageAppService's ClearPageApp
+	// RPC.
 	PageAppServiceClearPageAppProcedure = "/api.v1.PageAppService/ClearPageApp"
-	// PageAppServiceWatchPageAppProcedure is the fully-qualified name of the PageAppService's
-	// WatchPageApp RPC.
+	// PageAppServiceWatchPageAppProcedure is the procedure name of the PageAppService's WatchPageApp
+	// RPC.
 	PageAppServiceWatchPageAppProcedure = "/api.v1.PageAppService/WatchPageApp"
-	// PageAppStateServiceGetPageAppStateProcedure is the fully-qualified name of the
-	// PageAppStateService's GetPageAppState RPC.
+	// PageAppStateServiceGetPageAppStateProcedure is the procedure name of the PageAppStateService's
+	// GetPageAppState RPC.
 	PageAppStateServiceGetPageAppStateProcedure = "/api.v1.PageAppStateService/GetPageAppState"
-	// PageAppStateServiceMergePageAppStateProcedure is the fully-qualified name of the
-	// PageAppStateService's MergePageAppState RPC.
+	// PageAppStateServiceMergePageAppStateProcedure is the procedure name of the PageAppStateService's
+	// MergePageAppState RPC.
 	PageAppStateServiceMergePageAppStateProcedure = "/api.v1.PageAppStateService/MergePageAppState"
-	// PageAppStateServiceDeletePageAppStateProcedure is the fully-qualified name of the
-	// PageAppStateService's DeletePageAppState RPC.
+	// PageAppStateServiceDeletePageAppStateProcedure is the procedure name of the PageAppStateService's
+	// DeletePageAppState RPC.
 	PageAppStateServiceDeletePageAppStateProcedure = "/api.v1.PageAppStateService/DeletePageAppState"
-	// PageAppStateServiceWatchPageAppStateProcedure is the fully-qualified name of the
-	// PageAppStateService's WatchPageAppState RPC.
+	// PageAppStateServiceWatchPageAppStateProcedure is the procedure name of the PageAppStateService's
+	// WatchPageAppState RPC.
 	PageAppStateServiceWatchPageAppStateProcedure = "/api.v1.PageAppStateService/WatchPageAppState"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	pageAppServiceServiceDescriptor                       = v1.File_api_v1_page_app_proto.Services().ByName("PageAppService")
-	pageAppServiceGetPageAppMethodDescriptor              = pageAppServiceServiceDescriptor.Methods().ByName("GetPageApp")
-	pageAppServiceSetPageAppMethodDescriptor              = pageAppServiceServiceDescriptor.Methods().ByName("SetPageApp")
-	pageAppServiceClearPageAppMethodDescriptor            = pageAppServiceServiceDescriptor.Methods().ByName("ClearPageApp")
-	pageAppServiceWatchPageAppMethodDescriptor            = pageAppServiceServiceDescriptor.Methods().ByName("WatchPageApp")
-	pageAppStateServiceServiceDescriptor                  = v1.File_api_v1_page_app_proto.Services().ByName("PageAppStateService")
-	pageAppStateServiceGetPageAppStateMethodDescriptor    = pageAppStateServiceServiceDescriptor.Methods().ByName("GetPageAppState")
-	pageAppStateServiceMergePageAppStateMethodDescriptor  = pageAppStateServiceServiceDescriptor.Methods().ByName("MergePageAppState")
-	pageAppStateServiceDeletePageAppStateMethodDescriptor = pageAppStateServiceServiceDescriptor.Methods().ByName("DeletePageAppState")
-	pageAppStateServiceWatchPageAppStateMethodDescriptor  = pageAppStateServiceServiceDescriptor.Methods().ByName("WatchPageAppState")
+	pageAppServiceGetPageAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppService").Methods().ByName("GetPageApp"),
+			Procedure:  PageAppServiceGetPageAppProcedure,
+		}
+	})
+	pageAppServiceSetPageAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppService").Methods().ByName("SetPageApp"),
+			Procedure:  PageAppServiceSetPageAppProcedure,
+		}
+	})
+	pageAppServiceClearPageAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppService").Methods().ByName("ClearPageApp"),
+			Procedure:  PageAppServiceClearPageAppProcedure,
+		}
+	})
+	pageAppServiceWatchPageAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppService").Methods().ByName("WatchPageApp"),
+			Procedure:  PageAppServiceWatchPageAppProcedure,
+		}
+	})
 )
 
 // PageAppServiceClient is a client for the api.v1.PageAppService service.
 type PageAppServiceClient interface {
 	// GetPageApp — see (api.v1.description).
-	GetPageApp(context.Context, *connect.Request[v1.GetPageAppRequest]) (*connect.Response[v1.GetPageAppResponse], error)
+	GetPageApp(context.Context, *v1.GetPageAppRequest) (*v1.GetPageAppResponse, error)
 	// SetPageApp — see (api.v1.description).
-	SetPageApp(context.Context, *connect.Request[v1.SetPageAppRequest]) (*connect.Response[v1.SetPageAppResponse], error)
+	SetPageApp(context.Context, *v1.SetPageAppRequest) (*v1.SetPageAppResponse, error)
 	// ClearPageApp — see (api.v1.description).
-	ClearPageApp(context.Context, *connect.Request[v1.ClearPageAppRequest]) (*connect.Response[v1.ClearPageAppResponse], error)
+	ClearPageApp(context.Context, *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
-	WatchPageApp(context.Context, *connect.Request[v1.WatchPageAppRequest]) (*connect.ServerStreamForClient[v1.WatchPageAppResponse], error)
+	WatchPageApp(context.Context, *v1.WatchPageAppRequest) (PageAppServiceWatchPageAppClientStream, error)
 }
 
-// NewPageAppServiceClient constructs a client for the api.v1.PageAppService service. By default, it
-// uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and sends
-// uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or
-// connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewPageAppServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) PageAppServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &pageAppServiceClient{
-		getPageApp: connect.NewClient[v1.GetPageAppRequest, v1.GetPageAppResponse](
-			httpClient,
-			baseURL+PageAppServiceGetPageAppProcedure,
-			connect.WithSchema(pageAppServiceGetPageAppMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		setPageApp: connect.NewClient[v1.SetPageAppRequest, v1.SetPageAppResponse](
-			httpClient,
-			baseURL+PageAppServiceSetPageAppProcedure,
-			connect.WithSchema(pageAppServiceSetPageAppMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		clearPageApp: connect.NewClient[v1.ClearPageAppRequest, v1.ClearPageAppResponse](
-			httpClient,
-			baseURL+PageAppServiceClearPageAppProcedure,
-			connect.WithSchema(pageAppServiceClearPageAppMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		watchPageApp: connect.NewClient[v1.WatchPageAppRequest, v1.WatchPageAppResponse](
-			httpClient,
-			baseURL+PageAppServiceWatchPageAppProcedure,
-			connect.WithSchema(pageAppServiceWatchPageAppMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewPageAppServiceClient constructs a client for the api.v1.PageAppService service. Multiple
+// service clients may share a single connect.Client.
+func NewPageAppServiceClient(client *connect.Client) PageAppServiceClient {
+	return &pageAppServiceClient{client: client}
+}
+
+// PageAppServiceWatchPageAppClientStream is the client stream for the PageAppService's WatchPageApp
+// RPC.
+type PageAppServiceWatchPageAppClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PageAppServiceWatchPageAppClientStream) Receive() (*v1.WatchPageAppResponse, error) {
+	var res v1.WatchPageAppResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// pageAppServiceClient implements PageAppServiceClient.
-type pageAppServiceClient struct {
-	getPageApp   *connect.Client[v1.GetPageAppRequest, v1.GetPageAppResponse]
-	setPageApp   *connect.Client[v1.SetPageAppRequest, v1.SetPageAppResponse]
-	clearPageApp *connect.Client[v1.ClearPageAppRequest, v1.ClearPageAppResponse]
-	watchPageApp *connect.Client[v1.WatchPageAppRequest, v1.WatchPageAppResponse]
-}
-
-// GetPageApp calls api.v1.PageAppService.GetPageApp.
-func (c *pageAppServiceClient) GetPageApp(ctx context.Context, req *connect.Request[v1.GetPageAppRequest]) (*connect.Response[v1.GetPageAppResponse], error) {
-	return c.getPageApp.CallUnary(ctx, req)
-}
-
-// SetPageApp calls api.v1.PageAppService.SetPageApp.
-func (c *pageAppServiceClient) SetPageApp(ctx context.Context, req *connect.Request[v1.SetPageAppRequest]) (*connect.Response[v1.SetPageAppResponse], error) {
-	return c.setPageApp.CallUnary(ctx, req)
-}
-
-// ClearPageApp calls api.v1.PageAppService.ClearPageApp.
-func (c *pageAppServiceClient) ClearPageApp(ctx context.Context, req *connect.Request[v1.ClearPageAppRequest]) (*connect.Response[v1.ClearPageAppResponse], error) {
-	return c.clearPageApp.CallUnary(ctx, req)
-}
-
-// WatchPageApp calls api.v1.PageAppService.WatchPageApp.
-func (c *pageAppServiceClient) WatchPageApp(ctx context.Context, req *connect.Request[v1.WatchPageAppRequest]) (*connect.ServerStreamForClient[v1.WatchPageAppResponse], error) {
-	return c.watchPageApp.CallServerStream(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PageAppServiceWatchPageAppClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // PageAppServiceHandler is an implementation of the api.v1.PageAppService service.
 type PageAppServiceHandler interface {
 	// GetPageApp — see (api.v1.description).
-	GetPageApp(context.Context, *connect.Request[v1.GetPageAppRequest]) (*connect.Response[v1.GetPageAppResponse], error)
+	GetPageApp(context.Context, *v1.GetPageAppRequest) (*v1.GetPageAppResponse, error)
 	// SetPageApp — see (api.v1.description).
-	SetPageApp(context.Context, *connect.Request[v1.SetPageAppRequest]) (*connect.Response[v1.SetPageAppResponse], error)
+	SetPageApp(context.Context, *v1.SetPageAppRequest) (*v1.SetPageAppResponse, error)
 	// ClearPageApp — see (api.v1.description).
-	ClearPageApp(context.Context, *connect.Request[v1.ClearPageAppRequest]) (*connect.Response[v1.ClearPageAppResponse], error)
+	ClearPageApp(context.Context, *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
-	WatchPageApp(context.Context, *connect.Request[v1.WatchPageAppRequest], *connect.ServerStream[v1.WatchPageAppResponse]) error
+	WatchPageApp(context.Context, *v1.WatchPageAppRequest, PageAppServiceWatchPageAppServerStream) error
 }
 
-// NewPageAppServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewPageAppServiceHandler(svc PageAppServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	pageAppServiceGetPageAppHandler := connect.NewUnaryHandler(
-		PageAppServiceGetPageAppProcedure,
-		svc.GetPageApp,
-		connect.WithSchema(pageAppServiceGetPageAppMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterPageAppServiceHandler registers svc as the api.v1.PageAppService implementation on
+// server.
+func RegisterPageAppServiceHandler(server *connect.Server, svc PageAppServiceHandler) {
+	adapter := pageAppServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: pageAppServiceGetPageAppSpec(), Handler: adapter.getPageApp},
+		connect.Method{Spec: pageAppServiceSetPageAppSpec(), Handler: adapter.setPageApp},
+		connect.Method{Spec: pageAppServiceClearPageAppSpec(), Handler: adapter.clearPageApp},
+		connect.Method{Spec: pageAppServiceWatchPageAppSpec(), Handler: adapter.watchPageApp},
 	)
-	pageAppServiceSetPageAppHandler := connect.NewUnaryHandler(
-		PageAppServiceSetPageAppProcedure,
-		svc.SetPageApp,
-		connect.WithSchema(pageAppServiceSetPageAppMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageAppServiceClearPageAppHandler := connect.NewUnaryHandler(
-		PageAppServiceClearPageAppProcedure,
-		svc.ClearPageApp,
-		connect.WithSchema(pageAppServiceClearPageAppMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageAppServiceWatchPageAppHandler := connect.NewServerStreamHandler(
-		PageAppServiceWatchPageAppProcedure,
-		svc.WatchPageApp,
-		connect.WithSchema(pageAppServiceWatchPageAppMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.PageAppService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case PageAppServiceGetPageAppProcedure:
-			pageAppServiceGetPageAppHandler.ServeHTTP(w, r)
-		case PageAppServiceSetPageAppProcedure:
-			pageAppServiceSetPageAppHandler.ServeHTTP(w, r)
-		case PageAppServiceClearPageAppProcedure:
-			pageAppServiceClearPageAppHandler.ServeHTTP(w, r)
-		case PageAppServiceWatchPageAppProcedure:
-			pageAppServiceWatchPageAppHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// PageAppServiceWatchPageAppServerStream is the server stream for the PageAppService's WatchPageApp
+// RPC.
+type PageAppServiceWatchPageAppServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PageAppServiceWatchPageAppServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PageAppServiceWatchPageAppServerStream) Send(res *v1.WatchPageAppResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPageAppServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedPageAppServiceHandler struct{}
 
-func (UnimplementedPageAppServiceHandler) GetPageApp(context.Context, *connect.Request[v1.GetPageAppRequest]) (*connect.Response[v1.GetPageAppResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppService.GetPageApp is not implemented"))
+func (UnimplementedPageAppServiceHandler) GetPageApp(context.Context, *v1.GetPageAppRequest) (*v1.GetPageAppResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.GetPageApp is not implemented")
 }
 
-func (UnimplementedPageAppServiceHandler) SetPageApp(context.Context, *connect.Request[v1.SetPageAppRequest]) (*connect.Response[v1.SetPageAppResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppService.SetPageApp is not implemented"))
+func (UnimplementedPageAppServiceHandler) SetPageApp(context.Context, *v1.SetPageAppRequest) (*v1.SetPageAppResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.SetPageApp is not implemented")
 }
 
-func (UnimplementedPageAppServiceHandler) ClearPageApp(context.Context, *connect.Request[v1.ClearPageAppRequest]) (*connect.Response[v1.ClearPageAppResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppService.ClearPageApp is not implemented"))
+func (UnimplementedPageAppServiceHandler) ClearPageApp(context.Context, *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.ClearPageApp is not implemented")
 }
 
-func (UnimplementedPageAppServiceHandler) WatchPageApp(context.Context, *connect.Request[v1.WatchPageAppRequest], *connect.ServerStream[v1.WatchPageAppResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppService.WatchPageApp is not implemented"))
+func (UnimplementedPageAppServiceHandler) WatchPageApp(context.Context, *v1.WatchPageAppRequest, PageAppServiceWatchPageAppServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.WatchPageApp is not implemented")
 }
+
+type pageAppServiceClient struct {
+	client *connect.Client
+}
+
+func (c *pageAppServiceClient) GetPageApp(ctx context.Context, req *v1.GetPageAppRequest) (*v1.GetPageAppResponse, error) {
+	var res v1.GetPageAppResponse
+	if err := c.client.CallUnary(ctx, pageAppServiceGetPageAppSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppServiceClient) SetPageApp(ctx context.Context, req *v1.SetPageAppRequest) (*v1.SetPageAppResponse, error) {
+	var res v1.SetPageAppResponse
+	if err := c.client.CallUnary(ctx, pageAppServiceSetPageAppSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppServiceClient) ClearPageApp(ctx context.Context, req *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error) {
+	var res v1.ClearPageAppResponse
+	if err := c.client.CallUnary(ctx, pageAppServiceClearPageAppSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppServiceClient) WatchPageApp(ctx context.Context, req *v1.WatchPageAppRequest) (PageAppServiceWatchPageAppClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, pageAppServiceWatchPageAppSpec(), req)
+	if err != nil {
+		return PageAppServiceWatchPageAppClientStream{}, err
+	}
+	return PageAppServiceWatchPageAppClientStream{stream: stream}, nil
+}
+
+type pageAppServiceHandler struct{ svc PageAppServiceHandler }
+
+func (h pageAppServiceHandler) getPageApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPageAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPageApp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppServiceHandler) setPageApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetPageAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetPageApp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppServiceHandler) clearPageApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClearPageAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClearPageApp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppServiceHandler) watchPageApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchPageAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchPageApp(ctx, &req, PageAppServiceWatchPageAppServerStream{stream: stream})
+}
+
+var (
+	pageAppStateServiceGetPageAppStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppStateService").Methods().ByName("GetPageAppState"),
+			Procedure:  PageAppStateServiceGetPageAppStateProcedure,
+		}
+	})
+	pageAppStateServiceMergePageAppStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppStateService").Methods().ByName("MergePageAppState"),
+			Procedure:  PageAppStateServiceMergePageAppStateProcedure,
+		}
+	})
+	pageAppStateServiceDeletePageAppStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppStateService").Methods().ByName("DeletePageAppState"),
+			Procedure:  PageAppStateServiceDeletePageAppStateProcedure,
+		}
+	})
+	pageAppStateServiceWatchPageAppStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppStateService").Methods().ByName("WatchPageAppState"),
+			Procedure:  PageAppStateServiceWatchPageAppStateProcedure,
+		}
+	})
+)
 
 // PageAppStateServiceClient is a client for the api.v1.PageAppStateService service.
 type PageAppStateServiceClient interface {
 	// GetPageAppState — see (api.v1.description).
-	GetPageAppState(context.Context, *connect.Request[v1.GetPageAppStateRequest]) (*connect.Response[v1.GetPageAppStateResponse], error)
+	GetPageAppState(context.Context, *v1.GetPageAppStateRequest) (*v1.GetPageAppStateResponse, error)
 	// MergePageAppState — see (api.v1.description).
-	MergePageAppState(context.Context, *connect.Request[v1.MergePageAppStateRequest]) (*connect.Response[v1.MergePageAppStateResponse], error)
+	MergePageAppState(context.Context, *v1.MergePageAppStateRequest) (*v1.MergePageAppStateResponse, error)
 	// DeletePageAppState — see (api.v1.description).
-	DeletePageAppState(context.Context, *connect.Request[v1.DeletePageAppStateRequest]) (*connect.Response[v1.DeletePageAppStateResponse], error)
+	DeletePageAppState(context.Context, *v1.DeletePageAppStateRequest) (*v1.DeletePageAppStateResponse, error)
 	// WatchPageAppState — see (api.v1.description).
-	WatchPageAppState(context.Context, *connect.Request[v1.WatchPageAppStateRequest]) (*connect.ServerStreamForClient[v1.WatchPageAppStateResponse], error)
+	WatchPageAppState(context.Context, *v1.WatchPageAppStateRequest) (PageAppStateServiceWatchPageAppStateClientStream, error)
 }
 
-// NewPageAppStateServiceClient constructs a client for the api.v1.PageAppStateService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewPageAppStateServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) PageAppStateServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &pageAppStateServiceClient{
-		getPageAppState: connect.NewClient[v1.GetPageAppStateRequest, v1.GetPageAppStateResponse](
-			httpClient,
-			baseURL+PageAppStateServiceGetPageAppStateProcedure,
-			connect.WithSchema(pageAppStateServiceGetPageAppStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		mergePageAppState: connect.NewClient[v1.MergePageAppStateRequest, v1.MergePageAppStateResponse](
-			httpClient,
-			baseURL+PageAppStateServiceMergePageAppStateProcedure,
-			connect.WithSchema(pageAppStateServiceMergePageAppStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deletePageAppState: connect.NewClient[v1.DeletePageAppStateRequest, v1.DeletePageAppStateResponse](
-			httpClient,
-			baseURL+PageAppStateServiceDeletePageAppStateProcedure,
-			connect.WithSchema(pageAppStateServiceDeletePageAppStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		watchPageAppState: connect.NewClient[v1.WatchPageAppStateRequest, v1.WatchPageAppStateResponse](
-			httpClient,
-			baseURL+PageAppStateServiceWatchPageAppStateProcedure,
-			connect.WithSchema(pageAppStateServiceWatchPageAppStateMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewPageAppStateServiceClient constructs a client for the api.v1.PageAppStateService service.
+// Multiple service clients may share a single connect.Client.
+func NewPageAppStateServiceClient(client *connect.Client) PageAppStateServiceClient {
+	return &pageAppStateServiceClient{client: client}
+}
+
+// PageAppStateServiceWatchPageAppStateClientStream is the client stream for the
+// PageAppStateService's WatchPageAppState RPC.
+type PageAppStateServiceWatchPageAppStateClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PageAppStateServiceWatchPageAppStateClientStream) Receive() (*v1.WatchPageAppStateResponse, error) {
+	var res v1.WatchPageAppStateResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// pageAppStateServiceClient implements PageAppStateServiceClient.
-type pageAppStateServiceClient struct {
-	getPageAppState    *connect.Client[v1.GetPageAppStateRequest, v1.GetPageAppStateResponse]
-	mergePageAppState  *connect.Client[v1.MergePageAppStateRequest, v1.MergePageAppStateResponse]
-	deletePageAppState *connect.Client[v1.DeletePageAppStateRequest, v1.DeletePageAppStateResponse]
-	watchPageAppState  *connect.Client[v1.WatchPageAppStateRequest, v1.WatchPageAppStateResponse]
-}
-
-// GetPageAppState calls api.v1.PageAppStateService.GetPageAppState.
-func (c *pageAppStateServiceClient) GetPageAppState(ctx context.Context, req *connect.Request[v1.GetPageAppStateRequest]) (*connect.Response[v1.GetPageAppStateResponse], error) {
-	return c.getPageAppState.CallUnary(ctx, req)
-}
-
-// MergePageAppState calls api.v1.PageAppStateService.MergePageAppState.
-func (c *pageAppStateServiceClient) MergePageAppState(ctx context.Context, req *connect.Request[v1.MergePageAppStateRequest]) (*connect.Response[v1.MergePageAppStateResponse], error) {
-	return c.mergePageAppState.CallUnary(ctx, req)
-}
-
-// DeletePageAppState calls api.v1.PageAppStateService.DeletePageAppState.
-func (c *pageAppStateServiceClient) DeletePageAppState(ctx context.Context, req *connect.Request[v1.DeletePageAppStateRequest]) (*connect.Response[v1.DeletePageAppStateResponse], error) {
-	return c.deletePageAppState.CallUnary(ctx, req)
-}
-
-// WatchPageAppState calls api.v1.PageAppStateService.WatchPageAppState.
-func (c *pageAppStateServiceClient) WatchPageAppState(ctx context.Context, req *connect.Request[v1.WatchPageAppStateRequest]) (*connect.ServerStreamForClient[v1.WatchPageAppStateResponse], error) {
-	return c.watchPageAppState.CallServerStream(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PageAppStateServiceWatchPageAppStateClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // PageAppStateServiceHandler is an implementation of the api.v1.PageAppStateService service.
 type PageAppStateServiceHandler interface {
 	// GetPageAppState — see (api.v1.description).
-	GetPageAppState(context.Context, *connect.Request[v1.GetPageAppStateRequest]) (*connect.Response[v1.GetPageAppStateResponse], error)
+	GetPageAppState(context.Context, *v1.GetPageAppStateRequest) (*v1.GetPageAppStateResponse, error)
 	// MergePageAppState — see (api.v1.description).
-	MergePageAppState(context.Context, *connect.Request[v1.MergePageAppStateRequest]) (*connect.Response[v1.MergePageAppStateResponse], error)
+	MergePageAppState(context.Context, *v1.MergePageAppStateRequest) (*v1.MergePageAppStateResponse, error)
 	// DeletePageAppState — see (api.v1.description).
-	DeletePageAppState(context.Context, *connect.Request[v1.DeletePageAppStateRequest]) (*connect.Response[v1.DeletePageAppStateResponse], error)
+	DeletePageAppState(context.Context, *v1.DeletePageAppStateRequest) (*v1.DeletePageAppStateResponse, error)
 	// WatchPageAppState — see (api.v1.description).
-	WatchPageAppState(context.Context, *connect.Request[v1.WatchPageAppStateRequest], *connect.ServerStream[v1.WatchPageAppStateResponse]) error
+	WatchPageAppState(context.Context, *v1.WatchPageAppStateRequest, PageAppStateServiceWatchPageAppStateServerStream) error
 }
 
-// NewPageAppStateServiceHandler builds an HTTP handler from the service implementation. It returns
-// the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewPageAppStateServiceHandler(svc PageAppStateServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	pageAppStateServiceGetPageAppStateHandler := connect.NewUnaryHandler(
-		PageAppStateServiceGetPageAppStateProcedure,
-		svc.GetPageAppState,
-		connect.WithSchema(pageAppStateServiceGetPageAppStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterPageAppStateServiceHandler registers svc as the api.v1.PageAppStateService implementation
+// on server.
+func RegisterPageAppStateServiceHandler(server *connect.Server, svc PageAppStateServiceHandler) {
+	adapter := pageAppStateServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: pageAppStateServiceGetPageAppStateSpec(), Handler: adapter.getPageAppState},
+		connect.Method{Spec: pageAppStateServiceMergePageAppStateSpec(), Handler: adapter.mergePageAppState},
+		connect.Method{Spec: pageAppStateServiceDeletePageAppStateSpec(), Handler: adapter.deletePageAppState},
+		connect.Method{Spec: pageAppStateServiceWatchPageAppStateSpec(), Handler: adapter.watchPageAppState},
 	)
-	pageAppStateServiceMergePageAppStateHandler := connect.NewUnaryHandler(
-		PageAppStateServiceMergePageAppStateProcedure,
-		svc.MergePageAppState,
-		connect.WithSchema(pageAppStateServiceMergePageAppStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageAppStateServiceDeletePageAppStateHandler := connect.NewUnaryHandler(
-		PageAppStateServiceDeletePageAppStateProcedure,
-		svc.DeletePageAppState,
-		connect.WithSchema(pageAppStateServiceDeletePageAppStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageAppStateServiceWatchPageAppStateHandler := connect.NewServerStreamHandler(
-		PageAppStateServiceWatchPageAppStateProcedure,
-		svc.WatchPageAppState,
-		connect.WithSchema(pageAppStateServiceWatchPageAppStateMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.PageAppStateService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case PageAppStateServiceGetPageAppStateProcedure:
-			pageAppStateServiceGetPageAppStateHandler.ServeHTTP(w, r)
-		case PageAppStateServiceMergePageAppStateProcedure:
-			pageAppStateServiceMergePageAppStateHandler.ServeHTTP(w, r)
-		case PageAppStateServiceDeletePageAppStateProcedure:
-			pageAppStateServiceDeletePageAppStateHandler.ServeHTTP(w, r)
-		case PageAppStateServiceWatchPageAppStateProcedure:
-			pageAppStateServiceWatchPageAppStateHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// PageAppStateServiceWatchPageAppStateServerStream is the server stream for the
+// PageAppStateService's WatchPageAppState RPC.
+type PageAppStateServiceWatchPageAppStateServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PageAppStateServiceWatchPageAppStateServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PageAppStateServiceWatchPageAppStateServerStream) Send(res *v1.WatchPageAppStateResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPageAppStateServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedPageAppStateServiceHandler struct{}
 
-func (UnimplementedPageAppStateServiceHandler) GetPageAppState(context.Context, *connect.Request[v1.GetPageAppStateRequest]) (*connect.Response[v1.GetPageAppStateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppStateService.GetPageAppState is not implemented"))
+func (UnimplementedPageAppStateServiceHandler) GetPageAppState(context.Context, *v1.GetPageAppStateRequest) (*v1.GetPageAppStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppStateService.GetPageAppState is not implemented")
 }
 
-func (UnimplementedPageAppStateServiceHandler) MergePageAppState(context.Context, *connect.Request[v1.MergePageAppStateRequest]) (*connect.Response[v1.MergePageAppStateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppStateService.MergePageAppState is not implemented"))
+func (UnimplementedPageAppStateServiceHandler) MergePageAppState(context.Context, *v1.MergePageAppStateRequest) (*v1.MergePageAppStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppStateService.MergePageAppState is not implemented")
 }
 
-func (UnimplementedPageAppStateServiceHandler) DeletePageAppState(context.Context, *connect.Request[v1.DeletePageAppStateRequest]) (*connect.Response[v1.DeletePageAppStateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppStateService.DeletePageAppState is not implemented"))
+func (UnimplementedPageAppStateServiceHandler) DeletePageAppState(context.Context, *v1.DeletePageAppStateRequest) (*v1.DeletePageAppStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppStateService.DeletePageAppState is not implemented")
 }
 
-func (UnimplementedPageAppStateServiceHandler) WatchPageAppState(context.Context, *connect.Request[v1.WatchPageAppStateRequest], *connect.ServerStream[v1.WatchPageAppStateResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageAppStateService.WatchPageAppState is not implemented"))
+func (UnimplementedPageAppStateServiceHandler) WatchPageAppState(context.Context, *v1.WatchPageAppStateRequest, PageAppStateServiceWatchPageAppStateServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppStateService.WatchPageAppState is not implemented")
+}
+
+type pageAppStateServiceClient struct {
+	client *connect.Client
+}
+
+func (c *pageAppStateServiceClient) GetPageAppState(ctx context.Context, req *v1.GetPageAppStateRequest) (*v1.GetPageAppStateResponse, error) {
+	var res v1.GetPageAppStateResponse
+	if err := c.client.CallUnary(ctx, pageAppStateServiceGetPageAppStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppStateServiceClient) MergePageAppState(ctx context.Context, req *v1.MergePageAppStateRequest) (*v1.MergePageAppStateResponse, error) {
+	var res v1.MergePageAppStateResponse
+	if err := c.client.CallUnary(ctx, pageAppStateServiceMergePageAppStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppStateServiceClient) DeletePageAppState(ctx context.Context, req *v1.DeletePageAppStateRequest) (*v1.DeletePageAppStateResponse, error) {
+	var res v1.DeletePageAppStateResponse
+	if err := c.client.CallUnary(ctx, pageAppStateServiceDeletePageAppStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageAppStateServiceClient) WatchPageAppState(ctx context.Context, req *v1.WatchPageAppStateRequest) (PageAppStateServiceWatchPageAppStateClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, pageAppStateServiceWatchPageAppStateSpec(), req)
+	if err != nil {
+		return PageAppStateServiceWatchPageAppStateClientStream{}, err
+	}
+	return PageAppStateServiceWatchPageAppStateClientStream{stream: stream}, nil
+}
+
+type pageAppStateServiceHandler struct{ svc PageAppStateServiceHandler }
+
+func (h pageAppStateServiceHandler) getPageAppState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPageAppStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPageAppState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppStateServiceHandler) mergePageAppState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MergePageAppStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MergePageAppState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppStateServiceHandler) deletePageAppState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeletePageAppStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeletePageAppState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageAppStateServiceHandler) watchPageAppState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchPageAppStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchPageAppState(ctx, &req, PageAppStateServiceWatchPageAppStateServerStream{stream: stream})
 }

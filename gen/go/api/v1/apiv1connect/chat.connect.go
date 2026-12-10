@@ -5,735 +5,972 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// ChatServiceName is the fully-qualified name of the ChatService service.
 	ChatServiceName = "api.v1.ChatService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ChatServiceSendMessageProcedure is the fully-qualified name of the ChatService's SendMessage RPC.
+	// ChatServiceSendMessageProcedure is the procedure name of the ChatService's SendMessage RPC.
 	ChatServiceSendMessageProcedure = "/api.v1.ChatService/SendMessage"
-	// ChatServiceSubscribeChatProcedure is the fully-qualified name of the ChatService's SubscribeChat
-	// RPC.
+	// ChatServiceSubscribeChatProcedure is the procedure name of the ChatService's SubscribeChat RPC.
 	ChatServiceSubscribeChatProcedure = "/api.v1.ChatService/SubscribeChat"
-	// ChatServiceSendChatReplyProcedure is the fully-qualified name of the ChatService's SendChatReply
-	// RPC.
+	// ChatServiceSendChatReplyProcedure is the procedure name of the ChatService's SendChatReply RPC.
 	ChatServiceSendChatReplyProcedure = "/api.v1.ChatService/SendChatReply"
-	// ChatServiceEditChatMessageProcedure is the fully-qualified name of the ChatService's
-	// EditChatMessage RPC.
-	ChatServiceEditChatMessageProcedure = "/api.v1.ChatService/EditChatMessage"
-	// ChatServiceReactToMessageProcedure is the fully-qualified name of the ChatService's
-	// ReactToMessage RPC.
-	ChatServiceReactToMessageProcedure = "/api.v1.ChatService/ReactToMessage"
-	// ChatServiceClearChatProcedure is the fully-qualified name of the ChatService's ClearChat RPC.
-	ChatServiceClearChatProcedure = "/api.v1.ChatService/ClearChat"
-	// ChatServiceGetChatStatusProcedure is the fully-qualified name of the ChatService's GetChatStatus
+	// ChatServiceEditChatMessageProcedure is the procedure name of the ChatService's EditChatMessage
 	// RPC.
+	ChatServiceEditChatMessageProcedure = "/api.v1.ChatService/EditChatMessage"
+	// ChatServiceReactToMessageProcedure is the procedure name of the ChatService's ReactToMessage RPC.
+	ChatServiceReactToMessageProcedure = "/api.v1.ChatService/ReactToMessage"
+	// ChatServiceClearChatProcedure is the procedure name of the ChatService's ClearChat RPC.
+	ChatServiceClearChatProcedure = "/api.v1.ChatService/ClearChat"
+	// ChatServiceGetChatStatusProcedure is the procedure name of the ChatService's GetChatStatus RPC.
 	ChatServiceGetChatStatusProcedure = "/api.v1.ChatService/GetChatStatus"
-	// ChatServiceSubscribePageChatMessagesProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceSubscribePageChatMessagesProcedure is the procedure name of the ChatService's
 	// SubscribePageChatMessages RPC.
 	ChatServiceSubscribePageChatMessagesProcedure = "/api.v1.ChatService/SubscribePageChatMessages"
-	// ChatServiceSubscribeInstanceRequestsProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceSubscribeInstanceRequestsProcedure is the procedure name of the ChatService's
 	// SubscribeInstanceRequests RPC.
 	ChatServiceSubscribeInstanceRequestsProcedure = "/api.v1.ChatService/SubscribeInstanceRequests"
-	// ChatServiceSendToolCallNotificationProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceSendToolCallNotificationProcedure is the procedure name of the ChatService's
 	// SendToolCallNotification RPC.
 	ChatServiceSendToolCallNotificationProcedure = "/api.v1.ChatService/SendToolCallNotification"
-	// ChatServiceSendPlanNotificationProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceSendPlanNotificationProcedure is the procedure name of the ChatService's
 	// SendPlanNotification RPC.
 	ChatServiceSendPlanNotificationProcedure = "/api.v1.ChatService/SendPlanNotification"
-	// ChatServiceSendTurnStatusProcedure is the fully-qualified name of the ChatService's
-	// SendTurnStatus RPC.
+	// ChatServiceSendTurnStatusProcedure is the procedure name of the ChatService's SendTurnStatus RPC.
 	ChatServiceSendTurnStatusProcedure = "/api.v1.ChatService/SendTurnStatus"
-	// ChatServiceCancelAgentPromptProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceCancelAgentPromptProcedure is the procedure name of the ChatService's
 	// CancelAgentPrompt RPC.
 	ChatServiceCancelAgentPromptProcedure = "/api.v1.ChatService/CancelAgentPrompt"
-	// ChatServiceSubscribePageCancellationsProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceSubscribePageCancellationsProcedure is the procedure name of the ChatService's
 	// SubscribePageCancellations RPC.
 	ChatServiceSubscribePageCancellationsProcedure = "/api.v1.ChatService/SubscribePageCancellations"
-	// ChatServiceRespondToPermissionProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceRespondToPermissionProcedure is the procedure name of the ChatService's
 	// RespondToPermission RPC.
 	ChatServiceRespondToPermissionProcedure = "/api.v1.ChatService/RespondToPermission"
-	// ChatServiceRequestPermissionFromUserProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceRequestPermissionFromUserProcedure is the procedure name of the ChatService's
 	// RequestPermissionFromUser RPC.
 	ChatServiceRequestPermissionFromUserProcedure = "/api.v1.ChatService/RequestPermissionFromUser"
-	// ChatServiceGetChatMessagesProcedure is the fully-qualified name of the ChatService's
-	// GetChatMessages RPC.
+	// ChatServiceGetChatMessagesProcedure is the procedure name of the ChatService's GetChatMessages
+	// RPC.
 	ChatServiceGetChatMessagesProcedure = "/api.v1.ChatService/GetChatMessages"
-	// ChatServiceNotifyAgentAttachedProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceNotifyAgentAttachedProcedure is the procedure name of the ChatService's
 	// NotifyAgentAttached RPC.
 	ChatServiceNotifyAgentAttachedProcedure = "/api.v1.ChatService/NotifyAgentAttached"
-	// ChatServiceGetChatAttachmentProcedure is the fully-qualified name of the ChatService's
+	// ChatServiceGetChatAttachmentProcedure is the procedure name of the ChatService's
 	// GetChatAttachment RPC.
 	ChatServiceGetChatAttachmentProcedure = "/api.v1.ChatService/GetChatAttachment"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	chatServiceServiceDescriptor                          = v1.File_api_v1_chat_proto.Services().ByName("ChatService")
-	chatServiceSendMessageMethodDescriptor                = chatServiceServiceDescriptor.Methods().ByName("SendMessage")
-	chatServiceSubscribeChatMethodDescriptor              = chatServiceServiceDescriptor.Methods().ByName("SubscribeChat")
-	chatServiceSendChatReplyMethodDescriptor              = chatServiceServiceDescriptor.Methods().ByName("SendChatReply")
-	chatServiceEditChatMessageMethodDescriptor            = chatServiceServiceDescriptor.Methods().ByName("EditChatMessage")
-	chatServiceReactToMessageMethodDescriptor             = chatServiceServiceDescriptor.Methods().ByName("ReactToMessage")
-	chatServiceClearChatMethodDescriptor                  = chatServiceServiceDescriptor.Methods().ByName("ClearChat")
-	chatServiceGetChatStatusMethodDescriptor              = chatServiceServiceDescriptor.Methods().ByName("GetChatStatus")
-	chatServiceSubscribePageChatMessagesMethodDescriptor  = chatServiceServiceDescriptor.Methods().ByName("SubscribePageChatMessages")
-	chatServiceSubscribeInstanceRequestsMethodDescriptor  = chatServiceServiceDescriptor.Methods().ByName("SubscribeInstanceRequests")
-	chatServiceSendToolCallNotificationMethodDescriptor   = chatServiceServiceDescriptor.Methods().ByName("SendToolCallNotification")
-	chatServiceSendPlanNotificationMethodDescriptor       = chatServiceServiceDescriptor.Methods().ByName("SendPlanNotification")
-	chatServiceSendTurnStatusMethodDescriptor             = chatServiceServiceDescriptor.Methods().ByName("SendTurnStatus")
-	chatServiceCancelAgentPromptMethodDescriptor          = chatServiceServiceDescriptor.Methods().ByName("CancelAgentPrompt")
-	chatServiceSubscribePageCancellationsMethodDescriptor = chatServiceServiceDescriptor.Methods().ByName("SubscribePageCancellations")
-	chatServiceRespondToPermissionMethodDescriptor        = chatServiceServiceDescriptor.Methods().ByName("RespondToPermission")
-	chatServiceRequestPermissionFromUserMethodDescriptor  = chatServiceServiceDescriptor.Methods().ByName("RequestPermissionFromUser")
-	chatServiceGetChatMessagesMethodDescriptor            = chatServiceServiceDescriptor.Methods().ByName("GetChatMessages")
-	chatServiceNotifyAgentAttachedMethodDescriptor        = chatServiceServiceDescriptor.Methods().ByName("NotifyAgentAttached")
-	chatServiceGetChatAttachmentMethodDescriptor          = chatServiceServiceDescriptor.Methods().ByName("GetChatAttachment")
+	chatServiceSendMessageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendMessage"),
+			Procedure:  ChatServiceSendMessageProcedure,
+		}
+	})
+	chatServiceSubscribeChatSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SubscribeChat"),
+			Procedure:  ChatServiceSubscribeChatProcedure,
+		}
+	})
+	chatServiceSendChatReplySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendChatReply"),
+			Procedure:  ChatServiceSendChatReplyProcedure,
+		}
+	})
+	chatServiceEditChatMessageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("EditChatMessage"),
+			Procedure:  ChatServiceEditChatMessageProcedure,
+		}
+	})
+	chatServiceReactToMessageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("ReactToMessage"),
+			Procedure:  ChatServiceReactToMessageProcedure,
+		}
+	})
+	chatServiceClearChatSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("ClearChat"),
+			Procedure:  ChatServiceClearChatProcedure,
+		}
+	})
+	chatServiceGetChatStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("GetChatStatus"),
+			Procedure:  ChatServiceGetChatStatusProcedure,
+		}
+	})
+	chatServiceSubscribePageChatMessagesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SubscribePageChatMessages"),
+			Procedure:  ChatServiceSubscribePageChatMessagesProcedure,
+		}
+	})
+	chatServiceSubscribeInstanceRequestsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SubscribeInstanceRequests"),
+			Procedure:  ChatServiceSubscribeInstanceRequestsProcedure,
+		}
+	})
+	chatServiceSendToolCallNotificationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendToolCallNotification"),
+			Procedure:  ChatServiceSendToolCallNotificationProcedure,
+		}
+	})
+	chatServiceSendPlanNotificationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendPlanNotification"),
+			Procedure:  ChatServiceSendPlanNotificationProcedure,
+		}
+	})
+	chatServiceSendTurnStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendTurnStatus"),
+			Procedure:  ChatServiceSendTurnStatusProcedure,
+		}
+	})
+	chatServiceCancelAgentPromptSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("CancelAgentPrompt"),
+			Procedure:  ChatServiceCancelAgentPromptProcedure,
+		}
+	})
+	chatServiceSubscribePageCancellationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SubscribePageCancellations"),
+			Procedure:  ChatServiceSubscribePageCancellationsProcedure,
+		}
+	})
+	chatServiceRespondToPermissionSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("RespondToPermission"),
+			Procedure:  ChatServiceRespondToPermissionProcedure,
+		}
+	})
+	chatServiceRequestPermissionFromUserSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("RequestPermissionFromUser"),
+			Procedure:  ChatServiceRequestPermissionFromUserProcedure,
+		}
+	})
+	chatServiceGetChatMessagesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("GetChatMessages"),
+			Procedure:  ChatServiceGetChatMessagesProcedure,
+		}
+	})
+	chatServiceNotifyAgentAttachedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("NotifyAgentAttached"),
+			Procedure:  ChatServiceNotifyAgentAttachedProcedure,
+		}
+	})
+	chatServiceGetChatAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("GetChatAttachment"),
+			Procedure:  ChatServiceGetChatAttachmentProcedure,
+		}
+	})
 )
 
 // ChatServiceClient is a client for the api.v1.ChatService service.
 type ChatServiceClient interface {
 	// SendMessage sends a user chat message in the context of a page.
 	// Returns the assigned message ID.
-	SendMessage(context.Context, *connect.Request[v1.SendChatMessageRequest]) (*connect.Response[v1.SendChatMessageResponse], error)
+	SendMessage(context.Context, *v1.SendChatMessageRequest) (*v1.SendChatMessageResponse, error)
 	// SubscribeChat subscribes to all chat events for a page.
 	// Replays existing buffer contents on connect, then streams new events.
-	SubscribeChat(context.Context, *connect.Request[v1.SubscribeChatRequest]) (*connect.ServerStreamForClient[v1.ChatEvent], error)
+	SubscribeChat(context.Context, *v1.SubscribeChatRequest) (ChatServiceSubscribeChatClientStream, error)
 	// SendChatReply is called by the pool daemon when the agent uses the reply tool.
 	// Accepts optional reply_to message ID for threading.
-	SendChatReply(context.Context, *connect.Request[v1.SendChatReplyRequest]) (*connect.Response[v1.SendChatReplyResponse], error)
+	SendChatReply(context.Context, *v1.SendChatReplyRequest) (*v1.SendChatReplyResponse, error)
 	// EditChatMessage is called by the pool daemon when the agent uses the edit_message tool.
-	EditChatMessage(context.Context, *connect.Request[v1.EditChatMessageRequest]) (*connect.Response[v1.EditChatMessageResponse], error)
+	EditChatMessage(context.Context, *v1.EditChatMessageRequest) (*v1.EditChatMessageResponse, error)
 	// ReactToMessage is called by the pool daemon when the agent uses the react tool.
 	// Adds an emoji reaction to a message.
-	ReactToMessage(context.Context, *connect.Request[v1.ReactToMessageRequest]) (*connect.Response[v1.ReactToMessageResponse], error)
+	ReactToMessage(context.Context, *v1.ReactToMessageRequest) (*v1.ReactToMessageResponse, error)
 	// ClearChat clears the visible chat history for a page.
-	ClearChat(context.Context, *connect.Request[v1.ClearChatRequest]) (*connect.Response[v1.ClearChatResponse], error)
+	ClearChat(context.Context, *v1.ClearChatRequest) (*v1.ClearChatResponse, error)
 	// GetChatStatus returns whether an agent is currently connected for a page.
 	// Used by the chat panel to disable the UI when no agent is available.
-	GetChatStatus(context.Context, *connect.Request[v1.GetChatStatusRequest]) (*connect.Response[v1.GetChatStatusResponse], error)
+	GetChatStatus(context.Context, *v1.GetChatStatusRequest) (*v1.GetChatStatusResponse, error)
 	// SubscribePageChatMessages is called by wiki-cli mcp --page at startup.
 	// Streams new user messages for a specific page only.
-	SubscribePageChatMessages(context.Context, *connect.Request[v1.SubscribePageChatMessagesRequest]) (*connect.ServerStreamForClient[v1.ChatMessage], error)
+	SubscribePageChatMessages(context.Context, *v1.SubscribePageChatMessagesRequest) (ChatServiceSubscribePageChatMessagesClientStream, error)
 	// SubscribeInstanceRequests is called by the wiki-cli pool daemon.
 	// Streams page names that need an agent instance spawned.
-	SubscribeInstanceRequests(context.Context, *connect.Request[v1.SubscribeInstanceRequestsRequest]) (*connect.ServerStreamForClient[v1.InstanceRequest], error)
+	SubscribeInstanceRequests(context.Context, *v1.SubscribeInstanceRequestsRequest) (ChatServiceSubscribeInstanceRequestsClientStream, error)
 	// SendToolCallNotification is called by the pool daemon or ACP client
 	// when the agent invokes a tool. The notification is broadcast to page subscribers.
-	SendToolCallNotification(context.Context, *connect.Request[v1.SendToolCallNotificationRequest]) (*connect.Response[v1.SendToolCallNotificationResponse], error)
+	SendToolCallNotification(context.Context, *v1.SendToolCallNotificationRequest) (*v1.SendToolCallNotificationResponse, error)
 	// SendPlanNotification is called by the pool daemon or ACP client when the
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
-	SendPlanNotification(context.Context, *connect.Request[v1.SendPlanNotificationRequest]) (*connect.Response[v1.SendPlanNotificationResponse], error)
+	SendPlanNotification(context.Context, *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
-	SendTurnStatus(context.Context, *connect.Request[v1.SendTurnStatusRequest]) (*connect.Response[v1.SendTurnStatusResponse], error)
+	SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error)
 	// CancelAgentPrompt cancels an in-progress agent prompt for a page.
 	// Called by the frontend "Stop" button.
-	CancelAgentPrompt(context.Context, *connect.Request[v1.CancelAgentPromptRequest]) (*connect.Response[v1.CancelAgentPromptResponse], error)
+	CancelAgentPrompt(context.Context, *v1.CancelAgentPromptRequest) (*v1.CancelAgentPromptResponse, error)
 	// SubscribePageCancellations is called by the pool daemon per page.
 	// Streams a signal when CancelAgentPrompt is called for that page.
-	SubscribePageCancellations(context.Context, *connect.Request[v1.SubscribePageCancellationsRequest]) (*connect.ServerStreamForClient[v1.PageCancellation], error)
+	SubscribePageCancellations(context.Context, *v1.SubscribePageCancellationsRequest) (ChatServiceSubscribePageCancellationsClientStream, error)
 	// RespondToPermission is called by the frontend when the user responds to a permission request.
-	RespondToPermission(context.Context, *connect.Request[v1.RespondToPermissionRequest]) (*connect.Response[v1.RespondToPermissionResponse], error)
+	RespondToPermission(context.Context, *v1.RespondToPermissionRequest) (*v1.RespondToPermissionResponse, error)
 	// RequestPermissionFromUser is called by the pool daemon to forward a permission request
 	// to the user via chat and block until the user responds.
-	RequestPermissionFromUser(context.Context, *connect.Request[v1.RequestPermissionFromUserRequest]) (*connect.Response[v1.RequestPermissionFromUserResponse], error)
+	RequestPermissionFromUser(context.Context, *v1.RequestPermissionFromUserRequest) (*v1.RequestPermissionFromUserResponse, error)
 	// GetChatMessages returns recent messages from a page's chat buffer, oldest
 	// first. Called by the pool daemon at instance-spawn for transcript
 	// hand-off: when the page's bound agent differs from the reaped agent, the
 	// recent transcript is prepended as context text on the new agent's first
 	// forwarded prompt. Additive; SubscribePageChatMessages' replay-one-user-
 	// message semantics are unchanged.
-	GetChatMessages(context.Context, *connect.Request[v1.GetChatMessagesRequest]) (*connect.Response[v1.GetChatMessagesResponse], error)
+	GetChatMessages(context.Context, *v1.GetChatMessagesRequest) (*v1.GetChatMessagesResponse, error)
 	// NotifyAgentAttached is called by the pool daemon after it successfully
 	// attaches an agent to a page (and with an empty agent_id on detach).
 	// Feeds the EFFECTIVE agent reported by GetChatStatus so the UI can
 	// surface desired-vs-effective divergence during a switch.
-	NotifyAgentAttached(context.Context, *connect.Request[v1.NotifyAgentAttachedRequest]) (*connect.Response[v1.NotifyAgentAttachedResponse], error)
+	NotifyAgentAttached(context.Context, *v1.NotifyAgentAttachedRequest) (*v1.NotifyAgentAttachedResponse, error)
 	// GetChatAttachment is called by the pool daemon to retrieve attachment bytes
 	// by ID so they can be forwarded to the agent as image content blocks.
 	// The pool daemon has no session credential, so this is the only way it
 	// can access attachment data without widening session auth.
-	GetChatAttachment(context.Context, *connect.Request[v1.GetChatAttachmentRequest]) (*connect.Response[v1.GetChatAttachmentResponse], error)
+	GetChatAttachment(context.Context, *v1.GetChatAttachmentRequest) (*v1.GetChatAttachmentResponse, error)
 }
 
-// NewChatServiceClient constructs a client for the api.v1.ChatService service. By default, it uses
-// the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and sends
-// uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or
-// connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewChatServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ChatServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &chatServiceClient{
-		sendMessage: connect.NewClient[v1.SendChatMessageRequest, v1.SendChatMessageResponse](
-			httpClient,
-			baseURL+ChatServiceSendMessageProcedure,
-			connect.WithSchema(chatServiceSendMessageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		subscribeChat: connect.NewClient[v1.SubscribeChatRequest, v1.ChatEvent](
-			httpClient,
-			baseURL+ChatServiceSubscribeChatProcedure,
-			connect.WithSchema(chatServiceSubscribeChatMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		sendChatReply: connect.NewClient[v1.SendChatReplyRequest, v1.SendChatReplyResponse](
-			httpClient,
-			baseURL+ChatServiceSendChatReplyProcedure,
-			connect.WithSchema(chatServiceSendChatReplyMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		editChatMessage: connect.NewClient[v1.EditChatMessageRequest, v1.EditChatMessageResponse](
-			httpClient,
-			baseURL+ChatServiceEditChatMessageProcedure,
-			connect.WithSchema(chatServiceEditChatMessageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		reactToMessage: connect.NewClient[v1.ReactToMessageRequest, v1.ReactToMessageResponse](
-			httpClient,
-			baseURL+ChatServiceReactToMessageProcedure,
-			connect.WithSchema(chatServiceReactToMessageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		clearChat: connect.NewClient[v1.ClearChatRequest, v1.ClearChatResponse](
-			httpClient,
-			baseURL+ChatServiceClearChatProcedure,
-			connect.WithSchema(chatServiceClearChatMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChatStatus: connect.NewClient[v1.GetChatStatusRequest, v1.GetChatStatusResponse](
-			httpClient,
-			baseURL+ChatServiceGetChatStatusProcedure,
-			connect.WithSchema(chatServiceGetChatStatusMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		subscribePageChatMessages: connect.NewClient[v1.SubscribePageChatMessagesRequest, v1.ChatMessage](
-			httpClient,
-			baseURL+ChatServiceSubscribePageChatMessagesProcedure,
-			connect.WithSchema(chatServiceSubscribePageChatMessagesMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		subscribeInstanceRequests: connect.NewClient[v1.SubscribeInstanceRequestsRequest, v1.InstanceRequest](
-			httpClient,
-			baseURL+ChatServiceSubscribeInstanceRequestsProcedure,
-			connect.WithSchema(chatServiceSubscribeInstanceRequestsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		sendToolCallNotification: connect.NewClient[v1.SendToolCallNotificationRequest, v1.SendToolCallNotificationResponse](
-			httpClient,
-			baseURL+ChatServiceSendToolCallNotificationProcedure,
-			connect.WithSchema(chatServiceSendToolCallNotificationMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		sendPlanNotification: connect.NewClient[v1.SendPlanNotificationRequest, v1.SendPlanNotificationResponse](
-			httpClient,
-			baseURL+ChatServiceSendPlanNotificationProcedure,
-			connect.WithSchema(chatServiceSendPlanNotificationMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		sendTurnStatus: connect.NewClient[v1.SendTurnStatusRequest, v1.SendTurnStatusResponse](
-			httpClient,
-			baseURL+ChatServiceSendTurnStatusProcedure,
-			connect.WithSchema(chatServiceSendTurnStatusMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		cancelAgentPrompt: connect.NewClient[v1.CancelAgentPromptRequest, v1.CancelAgentPromptResponse](
-			httpClient,
-			baseURL+ChatServiceCancelAgentPromptProcedure,
-			connect.WithSchema(chatServiceCancelAgentPromptMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		subscribePageCancellations: connect.NewClient[v1.SubscribePageCancellationsRequest, v1.PageCancellation](
-			httpClient,
-			baseURL+ChatServiceSubscribePageCancellationsProcedure,
-			connect.WithSchema(chatServiceSubscribePageCancellationsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		respondToPermission: connect.NewClient[v1.RespondToPermissionRequest, v1.RespondToPermissionResponse](
-			httpClient,
-			baseURL+ChatServiceRespondToPermissionProcedure,
-			connect.WithSchema(chatServiceRespondToPermissionMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		requestPermissionFromUser: connect.NewClient[v1.RequestPermissionFromUserRequest, v1.RequestPermissionFromUserResponse](
-			httpClient,
-			baseURL+ChatServiceRequestPermissionFromUserProcedure,
-			connect.WithSchema(chatServiceRequestPermissionFromUserMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChatMessages: connect.NewClient[v1.GetChatMessagesRequest, v1.GetChatMessagesResponse](
-			httpClient,
-			baseURL+ChatServiceGetChatMessagesProcedure,
-			connect.WithSchema(chatServiceGetChatMessagesMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		notifyAgentAttached: connect.NewClient[v1.NotifyAgentAttachedRequest, v1.NotifyAgentAttachedResponse](
-			httpClient,
-			baseURL+ChatServiceNotifyAgentAttachedProcedure,
-			connect.WithSchema(chatServiceNotifyAgentAttachedMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChatAttachment: connect.NewClient[v1.GetChatAttachmentRequest, v1.GetChatAttachmentResponse](
-			httpClient,
-			baseURL+ChatServiceGetChatAttachmentProcedure,
-			connect.WithSchema(chatServiceGetChatAttachmentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// NewChatServiceClient constructs a client for the api.v1.ChatService service. Multiple service
+// clients may share a single connect.Client.
+func NewChatServiceClient(client *connect.Client) ChatServiceClient {
+	return &chatServiceClient{client: client}
+}
+
+// ChatServiceSubscribeChatClientStream is the client stream for the ChatService's SubscribeChat
+// RPC.
+type ChatServiceSubscribeChatClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ChatServiceSubscribeChatClientStream) Receive() (*v1.ChatEvent, error) {
+	var res v1.ChatEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// chatServiceClient implements ChatServiceClient.
-type chatServiceClient struct {
-	sendMessage                *connect.Client[v1.SendChatMessageRequest, v1.SendChatMessageResponse]
-	subscribeChat              *connect.Client[v1.SubscribeChatRequest, v1.ChatEvent]
-	sendChatReply              *connect.Client[v1.SendChatReplyRequest, v1.SendChatReplyResponse]
-	editChatMessage            *connect.Client[v1.EditChatMessageRequest, v1.EditChatMessageResponse]
-	reactToMessage             *connect.Client[v1.ReactToMessageRequest, v1.ReactToMessageResponse]
-	clearChat                  *connect.Client[v1.ClearChatRequest, v1.ClearChatResponse]
-	getChatStatus              *connect.Client[v1.GetChatStatusRequest, v1.GetChatStatusResponse]
-	subscribePageChatMessages  *connect.Client[v1.SubscribePageChatMessagesRequest, v1.ChatMessage]
-	subscribeInstanceRequests  *connect.Client[v1.SubscribeInstanceRequestsRequest, v1.InstanceRequest]
-	sendToolCallNotification   *connect.Client[v1.SendToolCallNotificationRequest, v1.SendToolCallNotificationResponse]
-	sendPlanNotification       *connect.Client[v1.SendPlanNotificationRequest, v1.SendPlanNotificationResponse]
-	sendTurnStatus             *connect.Client[v1.SendTurnStatusRequest, v1.SendTurnStatusResponse]
-	cancelAgentPrompt          *connect.Client[v1.CancelAgentPromptRequest, v1.CancelAgentPromptResponse]
-	subscribePageCancellations *connect.Client[v1.SubscribePageCancellationsRequest, v1.PageCancellation]
-	respondToPermission        *connect.Client[v1.RespondToPermissionRequest, v1.RespondToPermissionResponse]
-	requestPermissionFromUser  *connect.Client[v1.RequestPermissionFromUserRequest, v1.RequestPermissionFromUserResponse]
-	getChatMessages            *connect.Client[v1.GetChatMessagesRequest, v1.GetChatMessagesResponse]
-	notifyAgentAttached        *connect.Client[v1.NotifyAgentAttachedRequest, v1.NotifyAgentAttachedResponse]
-	getChatAttachment          *connect.Client[v1.GetChatAttachmentRequest, v1.GetChatAttachmentResponse]
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ChatServiceSubscribeChatClientStream) Close() error {
+	return s.stream.Close()
 }
 
-// SendMessage calls api.v1.ChatService.SendMessage.
-func (c *chatServiceClient) SendMessage(ctx context.Context, req *connect.Request[v1.SendChatMessageRequest]) (*connect.Response[v1.SendChatMessageResponse], error) {
-	return c.sendMessage.CallUnary(ctx, req)
+// ChatServiceSubscribePageChatMessagesClientStream is the client stream for the ChatService's
+// SubscribePageChatMessages RPC.
+type ChatServiceSubscribePageChatMessagesClientStream struct {
+	stream connect.ClientStream
 }
 
-// SubscribeChat calls api.v1.ChatService.SubscribeChat.
-func (c *chatServiceClient) SubscribeChat(ctx context.Context, req *connect.Request[v1.SubscribeChatRequest]) (*connect.ServerStreamForClient[v1.ChatEvent], error) {
-	return c.subscribeChat.CallServerStream(ctx, req)
+// Receive returns the next response message from the server.
+func (s ChatServiceSubscribePageChatMessagesClientStream) Receive() (*v1.ChatMessage, error) {
+	var res v1.ChatMessage
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
-// SendChatReply calls api.v1.ChatService.SendChatReply.
-func (c *chatServiceClient) SendChatReply(ctx context.Context, req *connect.Request[v1.SendChatReplyRequest]) (*connect.Response[v1.SendChatReplyResponse], error) {
-	return c.sendChatReply.CallUnary(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ChatServiceSubscribePageChatMessagesClientStream) Close() error {
+	return s.stream.Close()
 }
 
-// EditChatMessage calls api.v1.ChatService.EditChatMessage.
-func (c *chatServiceClient) EditChatMessage(ctx context.Context, req *connect.Request[v1.EditChatMessageRequest]) (*connect.Response[v1.EditChatMessageResponse], error) {
-	return c.editChatMessage.CallUnary(ctx, req)
+// ChatServiceSubscribeInstanceRequestsClientStream is the client stream for the ChatService's
+// SubscribeInstanceRequests RPC.
+type ChatServiceSubscribeInstanceRequestsClientStream struct {
+	stream connect.ClientStream
 }
 
-// ReactToMessage calls api.v1.ChatService.ReactToMessage.
-func (c *chatServiceClient) ReactToMessage(ctx context.Context, req *connect.Request[v1.ReactToMessageRequest]) (*connect.Response[v1.ReactToMessageResponse], error) {
-	return c.reactToMessage.CallUnary(ctx, req)
+// Receive returns the next response message from the server.
+func (s ChatServiceSubscribeInstanceRequestsClientStream) Receive() (*v1.InstanceRequest, error) {
+	var res v1.InstanceRequest
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
-// ClearChat calls api.v1.ChatService.ClearChat.
-func (c *chatServiceClient) ClearChat(ctx context.Context, req *connect.Request[v1.ClearChatRequest]) (*connect.Response[v1.ClearChatResponse], error) {
-	return c.clearChat.CallUnary(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ChatServiceSubscribeInstanceRequestsClientStream) Close() error {
+	return s.stream.Close()
 }
 
-// GetChatStatus calls api.v1.ChatService.GetChatStatus.
-func (c *chatServiceClient) GetChatStatus(ctx context.Context, req *connect.Request[v1.GetChatStatusRequest]) (*connect.Response[v1.GetChatStatusResponse], error) {
-	return c.getChatStatus.CallUnary(ctx, req)
+// ChatServiceSubscribePageCancellationsClientStream is the client stream for the ChatService's
+// SubscribePageCancellations RPC.
+type ChatServiceSubscribePageCancellationsClientStream struct {
+	stream connect.ClientStream
 }
 
-// SubscribePageChatMessages calls api.v1.ChatService.SubscribePageChatMessages.
-func (c *chatServiceClient) SubscribePageChatMessages(ctx context.Context, req *connect.Request[v1.SubscribePageChatMessagesRequest]) (*connect.ServerStreamForClient[v1.ChatMessage], error) {
-	return c.subscribePageChatMessages.CallServerStream(ctx, req)
+// Receive returns the next response message from the server.
+func (s ChatServiceSubscribePageCancellationsClientStream) Receive() (*v1.PageCancellation, error) {
+	var res v1.PageCancellation
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
-// SubscribeInstanceRequests calls api.v1.ChatService.SubscribeInstanceRequests.
-func (c *chatServiceClient) SubscribeInstanceRequests(ctx context.Context, req *connect.Request[v1.SubscribeInstanceRequestsRequest]) (*connect.ServerStreamForClient[v1.InstanceRequest], error) {
-	return c.subscribeInstanceRequests.CallServerStream(ctx, req)
-}
-
-// SendToolCallNotification calls api.v1.ChatService.SendToolCallNotification.
-func (c *chatServiceClient) SendToolCallNotification(ctx context.Context, req *connect.Request[v1.SendToolCallNotificationRequest]) (*connect.Response[v1.SendToolCallNotificationResponse], error) {
-	return c.sendToolCallNotification.CallUnary(ctx, req)
-}
-
-// SendPlanNotification calls api.v1.ChatService.SendPlanNotification.
-func (c *chatServiceClient) SendPlanNotification(ctx context.Context, req *connect.Request[v1.SendPlanNotificationRequest]) (*connect.Response[v1.SendPlanNotificationResponse], error) {
-	return c.sendPlanNotification.CallUnary(ctx, req)
-}
-
-// SendTurnStatus calls api.v1.ChatService.SendTurnStatus.
-func (c *chatServiceClient) SendTurnStatus(ctx context.Context, req *connect.Request[v1.SendTurnStatusRequest]) (*connect.Response[v1.SendTurnStatusResponse], error) {
-	return c.sendTurnStatus.CallUnary(ctx, req)
-}
-
-// CancelAgentPrompt calls api.v1.ChatService.CancelAgentPrompt.
-func (c *chatServiceClient) CancelAgentPrompt(ctx context.Context, req *connect.Request[v1.CancelAgentPromptRequest]) (*connect.Response[v1.CancelAgentPromptResponse], error) {
-	return c.cancelAgentPrompt.CallUnary(ctx, req)
-}
-
-// SubscribePageCancellations calls api.v1.ChatService.SubscribePageCancellations.
-func (c *chatServiceClient) SubscribePageCancellations(ctx context.Context, req *connect.Request[v1.SubscribePageCancellationsRequest]) (*connect.ServerStreamForClient[v1.PageCancellation], error) {
-	return c.subscribePageCancellations.CallServerStream(ctx, req)
-}
-
-// RespondToPermission calls api.v1.ChatService.RespondToPermission.
-func (c *chatServiceClient) RespondToPermission(ctx context.Context, req *connect.Request[v1.RespondToPermissionRequest]) (*connect.Response[v1.RespondToPermissionResponse], error) {
-	return c.respondToPermission.CallUnary(ctx, req)
-}
-
-// RequestPermissionFromUser calls api.v1.ChatService.RequestPermissionFromUser.
-func (c *chatServiceClient) RequestPermissionFromUser(ctx context.Context, req *connect.Request[v1.RequestPermissionFromUserRequest]) (*connect.Response[v1.RequestPermissionFromUserResponse], error) {
-	return c.requestPermissionFromUser.CallUnary(ctx, req)
-}
-
-// GetChatMessages calls api.v1.ChatService.GetChatMessages.
-func (c *chatServiceClient) GetChatMessages(ctx context.Context, req *connect.Request[v1.GetChatMessagesRequest]) (*connect.Response[v1.GetChatMessagesResponse], error) {
-	return c.getChatMessages.CallUnary(ctx, req)
-}
-
-// NotifyAgentAttached calls api.v1.ChatService.NotifyAgentAttached.
-func (c *chatServiceClient) NotifyAgentAttached(ctx context.Context, req *connect.Request[v1.NotifyAgentAttachedRequest]) (*connect.Response[v1.NotifyAgentAttachedResponse], error) {
-	return c.notifyAgentAttached.CallUnary(ctx, req)
-}
-
-// GetChatAttachment calls api.v1.ChatService.GetChatAttachment.
-func (c *chatServiceClient) GetChatAttachment(ctx context.Context, req *connect.Request[v1.GetChatAttachmentRequest]) (*connect.Response[v1.GetChatAttachmentResponse], error) {
-	return c.getChatAttachment.CallUnary(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ChatServiceSubscribePageCancellationsClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ChatServiceHandler is an implementation of the api.v1.ChatService service.
 type ChatServiceHandler interface {
 	// SendMessage sends a user chat message in the context of a page.
 	// Returns the assigned message ID.
-	SendMessage(context.Context, *connect.Request[v1.SendChatMessageRequest]) (*connect.Response[v1.SendChatMessageResponse], error)
+	SendMessage(context.Context, *v1.SendChatMessageRequest) (*v1.SendChatMessageResponse, error)
 	// SubscribeChat subscribes to all chat events for a page.
 	// Replays existing buffer contents on connect, then streams new events.
-	SubscribeChat(context.Context, *connect.Request[v1.SubscribeChatRequest], *connect.ServerStream[v1.ChatEvent]) error
+	SubscribeChat(context.Context, *v1.SubscribeChatRequest, ChatServiceSubscribeChatServerStream) error
 	// SendChatReply is called by the pool daemon when the agent uses the reply tool.
 	// Accepts optional reply_to message ID for threading.
-	SendChatReply(context.Context, *connect.Request[v1.SendChatReplyRequest]) (*connect.Response[v1.SendChatReplyResponse], error)
+	SendChatReply(context.Context, *v1.SendChatReplyRequest) (*v1.SendChatReplyResponse, error)
 	// EditChatMessage is called by the pool daemon when the agent uses the edit_message tool.
-	EditChatMessage(context.Context, *connect.Request[v1.EditChatMessageRequest]) (*connect.Response[v1.EditChatMessageResponse], error)
+	EditChatMessage(context.Context, *v1.EditChatMessageRequest) (*v1.EditChatMessageResponse, error)
 	// ReactToMessage is called by the pool daemon when the agent uses the react tool.
 	// Adds an emoji reaction to a message.
-	ReactToMessage(context.Context, *connect.Request[v1.ReactToMessageRequest]) (*connect.Response[v1.ReactToMessageResponse], error)
+	ReactToMessage(context.Context, *v1.ReactToMessageRequest) (*v1.ReactToMessageResponse, error)
 	// ClearChat clears the visible chat history for a page.
-	ClearChat(context.Context, *connect.Request[v1.ClearChatRequest]) (*connect.Response[v1.ClearChatResponse], error)
+	ClearChat(context.Context, *v1.ClearChatRequest) (*v1.ClearChatResponse, error)
 	// GetChatStatus returns whether an agent is currently connected for a page.
 	// Used by the chat panel to disable the UI when no agent is available.
-	GetChatStatus(context.Context, *connect.Request[v1.GetChatStatusRequest]) (*connect.Response[v1.GetChatStatusResponse], error)
+	GetChatStatus(context.Context, *v1.GetChatStatusRequest) (*v1.GetChatStatusResponse, error)
 	// SubscribePageChatMessages is called by wiki-cli mcp --page at startup.
 	// Streams new user messages for a specific page only.
-	SubscribePageChatMessages(context.Context, *connect.Request[v1.SubscribePageChatMessagesRequest], *connect.ServerStream[v1.ChatMessage]) error
+	SubscribePageChatMessages(context.Context, *v1.SubscribePageChatMessagesRequest, ChatServiceSubscribePageChatMessagesServerStream) error
 	// SubscribeInstanceRequests is called by the wiki-cli pool daemon.
 	// Streams page names that need an agent instance spawned.
-	SubscribeInstanceRequests(context.Context, *connect.Request[v1.SubscribeInstanceRequestsRequest], *connect.ServerStream[v1.InstanceRequest]) error
+	SubscribeInstanceRequests(context.Context, *v1.SubscribeInstanceRequestsRequest, ChatServiceSubscribeInstanceRequestsServerStream) error
 	// SendToolCallNotification is called by the pool daemon or ACP client
 	// when the agent invokes a tool. The notification is broadcast to page subscribers.
-	SendToolCallNotification(context.Context, *connect.Request[v1.SendToolCallNotificationRequest]) (*connect.Response[v1.SendToolCallNotificationResponse], error)
+	SendToolCallNotification(context.Context, *v1.SendToolCallNotificationRequest) (*v1.SendToolCallNotificationResponse, error)
 	// SendPlanNotification is called by the pool daemon or ACP client when the
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
-	SendPlanNotification(context.Context, *connect.Request[v1.SendPlanNotificationRequest]) (*connect.Response[v1.SendPlanNotificationResponse], error)
+	SendPlanNotification(context.Context, *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
-	SendTurnStatus(context.Context, *connect.Request[v1.SendTurnStatusRequest]) (*connect.Response[v1.SendTurnStatusResponse], error)
+	SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error)
 	// CancelAgentPrompt cancels an in-progress agent prompt for a page.
 	// Called by the frontend "Stop" button.
-	CancelAgentPrompt(context.Context, *connect.Request[v1.CancelAgentPromptRequest]) (*connect.Response[v1.CancelAgentPromptResponse], error)
+	CancelAgentPrompt(context.Context, *v1.CancelAgentPromptRequest) (*v1.CancelAgentPromptResponse, error)
 	// SubscribePageCancellations is called by the pool daemon per page.
 	// Streams a signal when CancelAgentPrompt is called for that page.
-	SubscribePageCancellations(context.Context, *connect.Request[v1.SubscribePageCancellationsRequest], *connect.ServerStream[v1.PageCancellation]) error
+	SubscribePageCancellations(context.Context, *v1.SubscribePageCancellationsRequest, ChatServiceSubscribePageCancellationsServerStream) error
 	// RespondToPermission is called by the frontend when the user responds to a permission request.
-	RespondToPermission(context.Context, *connect.Request[v1.RespondToPermissionRequest]) (*connect.Response[v1.RespondToPermissionResponse], error)
+	RespondToPermission(context.Context, *v1.RespondToPermissionRequest) (*v1.RespondToPermissionResponse, error)
 	// RequestPermissionFromUser is called by the pool daemon to forward a permission request
 	// to the user via chat and block until the user responds.
-	RequestPermissionFromUser(context.Context, *connect.Request[v1.RequestPermissionFromUserRequest]) (*connect.Response[v1.RequestPermissionFromUserResponse], error)
+	RequestPermissionFromUser(context.Context, *v1.RequestPermissionFromUserRequest) (*v1.RequestPermissionFromUserResponse, error)
 	// GetChatMessages returns recent messages from a page's chat buffer, oldest
 	// first. Called by the pool daemon at instance-spawn for transcript
 	// hand-off: when the page's bound agent differs from the reaped agent, the
 	// recent transcript is prepended as context text on the new agent's first
 	// forwarded prompt. Additive; SubscribePageChatMessages' replay-one-user-
 	// message semantics are unchanged.
-	GetChatMessages(context.Context, *connect.Request[v1.GetChatMessagesRequest]) (*connect.Response[v1.GetChatMessagesResponse], error)
+	GetChatMessages(context.Context, *v1.GetChatMessagesRequest) (*v1.GetChatMessagesResponse, error)
 	// NotifyAgentAttached is called by the pool daemon after it successfully
 	// attaches an agent to a page (and with an empty agent_id on detach).
 	// Feeds the EFFECTIVE agent reported by GetChatStatus so the UI can
 	// surface desired-vs-effective divergence during a switch.
-	NotifyAgentAttached(context.Context, *connect.Request[v1.NotifyAgentAttachedRequest]) (*connect.Response[v1.NotifyAgentAttachedResponse], error)
+	NotifyAgentAttached(context.Context, *v1.NotifyAgentAttachedRequest) (*v1.NotifyAgentAttachedResponse, error)
 	// GetChatAttachment is called by the pool daemon to retrieve attachment bytes
 	// by ID so they can be forwarded to the agent as image content blocks.
 	// The pool daemon has no session credential, so this is the only way it
 	// can access attachment data without widening session auth.
-	GetChatAttachment(context.Context, *connect.Request[v1.GetChatAttachmentRequest]) (*connect.Response[v1.GetChatAttachmentResponse], error)
+	GetChatAttachment(context.Context, *v1.GetChatAttachmentRequest) (*v1.GetChatAttachmentResponse, error)
 }
 
-// NewChatServiceHandler builds an HTTP handler from the service implementation. It returns the path
-// on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewChatServiceHandler(svc ChatServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	chatServiceSendMessageHandler := connect.NewUnaryHandler(
-		ChatServiceSendMessageProcedure,
-		svc.SendMessage,
-		connect.WithSchema(chatServiceSendMessageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterChatServiceHandler registers svc as the api.v1.ChatService implementation on server.
+func RegisterChatServiceHandler(server *connect.Server, svc ChatServiceHandler) {
+	adapter := chatServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: chatServiceSendMessageSpec(), Handler: adapter.sendMessage},
+		connect.Method{Spec: chatServiceSubscribeChatSpec(), Handler: adapter.subscribeChat},
+		connect.Method{Spec: chatServiceSendChatReplySpec(), Handler: adapter.sendChatReply},
+		connect.Method{Spec: chatServiceEditChatMessageSpec(), Handler: adapter.editChatMessage},
+		connect.Method{Spec: chatServiceReactToMessageSpec(), Handler: adapter.reactToMessage},
+		connect.Method{Spec: chatServiceClearChatSpec(), Handler: adapter.clearChat},
+		connect.Method{Spec: chatServiceGetChatStatusSpec(), Handler: adapter.getChatStatus},
+		connect.Method{Spec: chatServiceSubscribePageChatMessagesSpec(), Handler: adapter.subscribePageChatMessages},
+		connect.Method{Spec: chatServiceSubscribeInstanceRequestsSpec(), Handler: adapter.subscribeInstanceRequests},
+		connect.Method{Spec: chatServiceSendToolCallNotificationSpec(), Handler: adapter.sendToolCallNotification},
+		connect.Method{Spec: chatServiceSendPlanNotificationSpec(), Handler: adapter.sendPlanNotification},
+		connect.Method{Spec: chatServiceSendTurnStatusSpec(), Handler: adapter.sendTurnStatus},
+		connect.Method{Spec: chatServiceCancelAgentPromptSpec(), Handler: adapter.cancelAgentPrompt},
+		connect.Method{Spec: chatServiceSubscribePageCancellationsSpec(), Handler: adapter.subscribePageCancellations},
+		connect.Method{Spec: chatServiceRespondToPermissionSpec(), Handler: adapter.respondToPermission},
+		connect.Method{Spec: chatServiceRequestPermissionFromUserSpec(), Handler: adapter.requestPermissionFromUser},
+		connect.Method{Spec: chatServiceGetChatMessagesSpec(), Handler: adapter.getChatMessages},
+		connect.Method{Spec: chatServiceNotifyAgentAttachedSpec(), Handler: adapter.notifyAgentAttached},
+		connect.Method{Spec: chatServiceGetChatAttachmentSpec(), Handler: adapter.getChatAttachment},
 	)
-	chatServiceSubscribeChatHandler := connect.NewServerStreamHandler(
-		ChatServiceSubscribeChatProcedure,
-		svc.SubscribeChat,
-		connect.WithSchema(chatServiceSubscribeChatMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSendChatReplyHandler := connect.NewUnaryHandler(
-		ChatServiceSendChatReplyProcedure,
-		svc.SendChatReply,
-		connect.WithSchema(chatServiceSendChatReplyMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceEditChatMessageHandler := connect.NewUnaryHandler(
-		ChatServiceEditChatMessageProcedure,
-		svc.EditChatMessage,
-		connect.WithSchema(chatServiceEditChatMessageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceReactToMessageHandler := connect.NewUnaryHandler(
-		ChatServiceReactToMessageProcedure,
-		svc.ReactToMessage,
-		connect.WithSchema(chatServiceReactToMessageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceClearChatHandler := connect.NewUnaryHandler(
-		ChatServiceClearChatProcedure,
-		svc.ClearChat,
-		connect.WithSchema(chatServiceClearChatMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceGetChatStatusHandler := connect.NewUnaryHandler(
-		ChatServiceGetChatStatusProcedure,
-		svc.GetChatStatus,
-		connect.WithSchema(chatServiceGetChatStatusMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSubscribePageChatMessagesHandler := connect.NewServerStreamHandler(
-		ChatServiceSubscribePageChatMessagesProcedure,
-		svc.SubscribePageChatMessages,
-		connect.WithSchema(chatServiceSubscribePageChatMessagesMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSubscribeInstanceRequestsHandler := connect.NewServerStreamHandler(
-		ChatServiceSubscribeInstanceRequestsProcedure,
-		svc.SubscribeInstanceRequests,
-		connect.WithSchema(chatServiceSubscribeInstanceRequestsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSendToolCallNotificationHandler := connect.NewUnaryHandler(
-		ChatServiceSendToolCallNotificationProcedure,
-		svc.SendToolCallNotification,
-		connect.WithSchema(chatServiceSendToolCallNotificationMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSendPlanNotificationHandler := connect.NewUnaryHandler(
-		ChatServiceSendPlanNotificationProcedure,
-		svc.SendPlanNotification,
-		connect.WithSchema(chatServiceSendPlanNotificationMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSendTurnStatusHandler := connect.NewUnaryHandler(
-		ChatServiceSendTurnStatusProcedure,
-		svc.SendTurnStatus,
-		connect.WithSchema(chatServiceSendTurnStatusMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceCancelAgentPromptHandler := connect.NewUnaryHandler(
-		ChatServiceCancelAgentPromptProcedure,
-		svc.CancelAgentPrompt,
-		connect.WithSchema(chatServiceCancelAgentPromptMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceSubscribePageCancellationsHandler := connect.NewServerStreamHandler(
-		ChatServiceSubscribePageCancellationsProcedure,
-		svc.SubscribePageCancellations,
-		connect.WithSchema(chatServiceSubscribePageCancellationsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceRespondToPermissionHandler := connect.NewUnaryHandler(
-		ChatServiceRespondToPermissionProcedure,
-		svc.RespondToPermission,
-		connect.WithSchema(chatServiceRespondToPermissionMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceRequestPermissionFromUserHandler := connect.NewUnaryHandler(
-		ChatServiceRequestPermissionFromUserProcedure,
-		svc.RequestPermissionFromUser,
-		connect.WithSchema(chatServiceRequestPermissionFromUserMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceGetChatMessagesHandler := connect.NewUnaryHandler(
-		ChatServiceGetChatMessagesProcedure,
-		svc.GetChatMessages,
-		connect.WithSchema(chatServiceGetChatMessagesMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceNotifyAgentAttachedHandler := connect.NewUnaryHandler(
-		ChatServiceNotifyAgentAttachedProcedure,
-		svc.NotifyAgentAttached,
-		connect.WithSchema(chatServiceNotifyAgentAttachedMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	chatServiceGetChatAttachmentHandler := connect.NewUnaryHandler(
-		ChatServiceGetChatAttachmentProcedure,
-		svc.GetChatAttachment,
-		connect.WithSchema(chatServiceGetChatAttachmentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.ChatService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case ChatServiceSendMessageProcedure:
-			chatServiceSendMessageHandler.ServeHTTP(w, r)
-		case ChatServiceSubscribeChatProcedure:
-			chatServiceSubscribeChatHandler.ServeHTTP(w, r)
-		case ChatServiceSendChatReplyProcedure:
-			chatServiceSendChatReplyHandler.ServeHTTP(w, r)
-		case ChatServiceEditChatMessageProcedure:
-			chatServiceEditChatMessageHandler.ServeHTTP(w, r)
-		case ChatServiceReactToMessageProcedure:
-			chatServiceReactToMessageHandler.ServeHTTP(w, r)
-		case ChatServiceClearChatProcedure:
-			chatServiceClearChatHandler.ServeHTTP(w, r)
-		case ChatServiceGetChatStatusProcedure:
-			chatServiceGetChatStatusHandler.ServeHTTP(w, r)
-		case ChatServiceSubscribePageChatMessagesProcedure:
-			chatServiceSubscribePageChatMessagesHandler.ServeHTTP(w, r)
-		case ChatServiceSubscribeInstanceRequestsProcedure:
-			chatServiceSubscribeInstanceRequestsHandler.ServeHTTP(w, r)
-		case ChatServiceSendToolCallNotificationProcedure:
-			chatServiceSendToolCallNotificationHandler.ServeHTTP(w, r)
-		case ChatServiceSendPlanNotificationProcedure:
-			chatServiceSendPlanNotificationHandler.ServeHTTP(w, r)
-		case ChatServiceSendTurnStatusProcedure:
-			chatServiceSendTurnStatusHandler.ServeHTTP(w, r)
-		case ChatServiceCancelAgentPromptProcedure:
-			chatServiceCancelAgentPromptHandler.ServeHTTP(w, r)
-		case ChatServiceSubscribePageCancellationsProcedure:
-			chatServiceSubscribePageCancellationsHandler.ServeHTTP(w, r)
-		case ChatServiceRespondToPermissionProcedure:
-			chatServiceRespondToPermissionHandler.ServeHTTP(w, r)
-		case ChatServiceRequestPermissionFromUserProcedure:
-			chatServiceRequestPermissionFromUserHandler.ServeHTTP(w, r)
-		case ChatServiceGetChatMessagesProcedure:
-			chatServiceGetChatMessagesHandler.ServeHTTP(w, r)
-		case ChatServiceNotifyAgentAttachedProcedure:
-			chatServiceNotifyAgentAttachedHandler.ServeHTTP(w, r)
-		case ChatServiceGetChatAttachmentProcedure:
-			chatServiceGetChatAttachmentHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// ChatServiceSubscribeChatServerStream is the server stream for the ChatService's SubscribeChat
+// RPC.
+type ChatServiceSubscribeChatServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ChatServiceSubscribeChatServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ChatServiceSubscribeChatServerStream) Send(res *v1.ChatEvent) error {
+	return s.stream.Send(res)
+}
+
+// ChatServiceSubscribePageChatMessagesServerStream is the server stream for the ChatService's
+// SubscribePageChatMessages RPC.
+type ChatServiceSubscribePageChatMessagesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ChatServiceSubscribePageChatMessagesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ChatServiceSubscribePageChatMessagesServerStream) Send(res *v1.ChatMessage) error {
+	return s.stream.Send(res)
+}
+
+// ChatServiceSubscribeInstanceRequestsServerStream is the server stream for the ChatService's
+// SubscribeInstanceRequests RPC.
+type ChatServiceSubscribeInstanceRequestsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ChatServiceSubscribeInstanceRequestsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ChatServiceSubscribeInstanceRequestsServerStream) Send(res *v1.InstanceRequest) error {
+	return s.stream.Send(res)
+}
+
+// ChatServiceSubscribePageCancellationsServerStream is the server stream for the ChatService's
+// SubscribePageCancellations RPC.
+type ChatServiceSubscribePageCancellationsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ChatServiceSubscribePageCancellationsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ChatServiceSubscribePageCancellationsServerStream) Send(res *v1.PageCancellation) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedChatServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedChatServiceHandler struct{}
 
-func (UnimplementedChatServiceHandler) SendMessage(context.Context, *connect.Request[v1.SendChatMessageRequest]) (*connect.Response[v1.SendChatMessageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SendMessage is not implemented"))
+func (UnimplementedChatServiceHandler) SendMessage(context.Context, *v1.SendChatMessageRequest) (*v1.SendChatMessageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendMessage is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SubscribeChat(context.Context, *connect.Request[v1.SubscribeChatRequest], *connect.ServerStream[v1.ChatEvent]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SubscribeChat is not implemented"))
+func (UnimplementedChatServiceHandler) SubscribeChat(context.Context, *v1.SubscribeChatRequest, ChatServiceSubscribeChatServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SubscribeChat is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SendChatReply(context.Context, *connect.Request[v1.SendChatReplyRequest]) (*connect.Response[v1.SendChatReplyResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SendChatReply is not implemented"))
+func (UnimplementedChatServiceHandler) SendChatReply(context.Context, *v1.SendChatReplyRequest) (*v1.SendChatReplyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendChatReply is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) EditChatMessage(context.Context, *connect.Request[v1.EditChatMessageRequest]) (*connect.Response[v1.EditChatMessageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.EditChatMessage is not implemented"))
+func (UnimplementedChatServiceHandler) EditChatMessage(context.Context, *v1.EditChatMessageRequest) (*v1.EditChatMessageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.EditChatMessage is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) ReactToMessage(context.Context, *connect.Request[v1.ReactToMessageRequest]) (*connect.Response[v1.ReactToMessageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.ReactToMessage is not implemented"))
+func (UnimplementedChatServiceHandler) ReactToMessage(context.Context, *v1.ReactToMessageRequest) (*v1.ReactToMessageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.ReactToMessage is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) ClearChat(context.Context, *connect.Request[v1.ClearChatRequest]) (*connect.Response[v1.ClearChatResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.ClearChat is not implemented"))
+func (UnimplementedChatServiceHandler) ClearChat(context.Context, *v1.ClearChatRequest) (*v1.ClearChatResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.ClearChat is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) GetChatStatus(context.Context, *connect.Request[v1.GetChatStatusRequest]) (*connect.Response[v1.GetChatStatusResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.GetChatStatus is not implemented"))
+func (UnimplementedChatServiceHandler) GetChatStatus(context.Context, *v1.GetChatStatusRequest) (*v1.GetChatStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.GetChatStatus is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SubscribePageChatMessages(context.Context, *connect.Request[v1.SubscribePageChatMessagesRequest], *connect.ServerStream[v1.ChatMessage]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SubscribePageChatMessages is not implemented"))
+func (UnimplementedChatServiceHandler) SubscribePageChatMessages(context.Context, *v1.SubscribePageChatMessagesRequest, ChatServiceSubscribePageChatMessagesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SubscribePageChatMessages is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SubscribeInstanceRequests(context.Context, *connect.Request[v1.SubscribeInstanceRequestsRequest], *connect.ServerStream[v1.InstanceRequest]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SubscribeInstanceRequests is not implemented"))
+func (UnimplementedChatServiceHandler) SubscribeInstanceRequests(context.Context, *v1.SubscribeInstanceRequestsRequest, ChatServiceSubscribeInstanceRequestsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SubscribeInstanceRequests is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SendToolCallNotification(context.Context, *connect.Request[v1.SendToolCallNotificationRequest]) (*connect.Response[v1.SendToolCallNotificationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SendToolCallNotification is not implemented"))
+func (UnimplementedChatServiceHandler) SendToolCallNotification(context.Context, *v1.SendToolCallNotificationRequest) (*v1.SendToolCallNotificationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendToolCallNotification is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SendPlanNotification(context.Context, *connect.Request[v1.SendPlanNotificationRequest]) (*connect.Response[v1.SendPlanNotificationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SendPlanNotification is not implemented"))
+func (UnimplementedChatServiceHandler) SendPlanNotification(context.Context, *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendPlanNotification is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SendTurnStatus(context.Context, *connect.Request[v1.SendTurnStatusRequest]) (*connect.Response[v1.SendTurnStatusResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SendTurnStatus is not implemented"))
+func (UnimplementedChatServiceHandler) SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendTurnStatus is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) CancelAgentPrompt(context.Context, *connect.Request[v1.CancelAgentPromptRequest]) (*connect.Response[v1.CancelAgentPromptResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.CancelAgentPrompt is not implemented"))
+func (UnimplementedChatServiceHandler) CancelAgentPrompt(context.Context, *v1.CancelAgentPromptRequest) (*v1.CancelAgentPromptResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.CancelAgentPrompt is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SubscribePageCancellations(context.Context, *connect.Request[v1.SubscribePageCancellationsRequest], *connect.ServerStream[v1.PageCancellation]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.SubscribePageCancellations is not implemented"))
+func (UnimplementedChatServiceHandler) SubscribePageCancellations(context.Context, *v1.SubscribePageCancellationsRequest, ChatServiceSubscribePageCancellationsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SubscribePageCancellations is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) RespondToPermission(context.Context, *connect.Request[v1.RespondToPermissionRequest]) (*connect.Response[v1.RespondToPermissionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.RespondToPermission is not implemented"))
+func (UnimplementedChatServiceHandler) RespondToPermission(context.Context, *v1.RespondToPermissionRequest) (*v1.RespondToPermissionResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.RespondToPermission is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) RequestPermissionFromUser(context.Context, *connect.Request[v1.RequestPermissionFromUserRequest]) (*connect.Response[v1.RequestPermissionFromUserResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.RequestPermissionFromUser is not implemented"))
+func (UnimplementedChatServiceHandler) RequestPermissionFromUser(context.Context, *v1.RequestPermissionFromUserRequest) (*v1.RequestPermissionFromUserResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.RequestPermissionFromUser is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) GetChatMessages(context.Context, *connect.Request[v1.GetChatMessagesRequest]) (*connect.Response[v1.GetChatMessagesResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.GetChatMessages is not implemented"))
+func (UnimplementedChatServiceHandler) GetChatMessages(context.Context, *v1.GetChatMessagesRequest) (*v1.GetChatMessagesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.GetChatMessages is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) NotifyAgentAttached(context.Context, *connect.Request[v1.NotifyAgentAttachedRequest]) (*connect.Response[v1.NotifyAgentAttachedResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.NotifyAgentAttached is not implemented"))
+func (UnimplementedChatServiceHandler) NotifyAgentAttached(context.Context, *v1.NotifyAgentAttachedRequest) (*v1.NotifyAgentAttachedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.NotifyAgentAttached is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) GetChatAttachment(context.Context, *connect.Request[v1.GetChatAttachmentRequest]) (*connect.Response[v1.GetChatAttachmentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.ChatService.GetChatAttachment is not implemented"))
+func (UnimplementedChatServiceHandler) GetChatAttachment(context.Context, *v1.GetChatAttachmentRequest) (*v1.GetChatAttachmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.GetChatAttachment is not implemented")
+}
+
+type chatServiceClient struct {
+	client *connect.Client
+}
+
+func (c *chatServiceClient) SendMessage(ctx context.Context, req *v1.SendChatMessageRequest) (*v1.SendChatMessageResponse, error) {
+	var res v1.SendChatMessageResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendMessageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) SubscribeChat(ctx context.Context, req *v1.SubscribeChatRequest) (ChatServiceSubscribeChatClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, chatServiceSubscribeChatSpec(), req)
+	if err != nil {
+		return ChatServiceSubscribeChatClientStream{}, err
+	}
+	return ChatServiceSubscribeChatClientStream{stream: stream}, nil
+}
+
+func (c *chatServiceClient) SendChatReply(ctx context.Context, req *v1.SendChatReplyRequest) (*v1.SendChatReplyResponse, error) {
+	var res v1.SendChatReplyResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendChatReplySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) EditChatMessage(ctx context.Context, req *v1.EditChatMessageRequest) (*v1.EditChatMessageResponse, error) {
+	var res v1.EditChatMessageResponse
+	if err := c.client.CallUnary(ctx, chatServiceEditChatMessageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) ReactToMessage(ctx context.Context, req *v1.ReactToMessageRequest) (*v1.ReactToMessageResponse, error) {
+	var res v1.ReactToMessageResponse
+	if err := c.client.CallUnary(ctx, chatServiceReactToMessageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) ClearChat(ctx context.Context, req *v1.ClearChatRequest) (*v1.ClearChatResponse, error) {
+	var res v1.ClearChatResponse
+	if err := c.client.CallUnary(ctx, chatServiceClearChatSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) GetChatStatus(ctx context.Context, req *v1.GetChatStatusRequest) (*v1.GetChatStatusResponse, error) {
+	var res v1.GetChatStatusResponse
+	if err := c.client.CallUnary(ctx, chatServiceGetChatStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) SubscribePageChatMessages(ctx context.Context, req *v1.SubscribePageChatMessagesRequest) (ChatServiceSubscribePageChatMessagesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, chatServiceSubscribePageChatMessagesSpec(), req)
+	if err != nil {
+		return ChatServiceSubscribePageChatMessagesClientStream{}, err
+	}
+	return ChatServiceSubscribePageChatMessagesClientStream{stream: stream}, nil
+}
+
+func (c *chatServiceClient) SubscribeInstanceRequests(ctx context.Context, req *v1.SubscribeInstanceRequestsRequest) (ChatServiceSubscribeInstanceRequestsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, chatServiceSubscribeInstanceRequestsSpec(), req)
+	if err != nil {
+		return ChatServiceSubscribeInstanceRequestsClientStream{}, err
+	}
+	return ChatServiceSubscribeInstanceRequestsClientStream{stream: stream}, nil
+}
+
+func (c *chatServiceClient) SendToolCallNotification(ctx context.Context, req *v1.SendToolCallNotificationRequest) (*v1.SendToolCallNotificationResponse, error) {
+	var res v1.SendToolCallNotificationResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendToolCallNotificationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) SendPlanNotification(ctx context.Context, req *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error) {
+	var res v1.SendPlanNotificationResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendPlanNotificationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) SendTurnStatus(ctx context.Context, req *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error) {
+	var res v1.SendTurnStatusResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendTurnStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) CancelAgentPrompt(ctx context.Context, req *v1.CancelAgentPromptRequest) (*v1.CancelAgentPromptResponse, error) {
+	var res v1.CancelAgentPromptResponse
+	if err := c.client.CallUnary(ctx, chatServiceCancelAgentPromptSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) SubscribePageCancellations(ctx context.Context, req *v1.SubscribePageCancellationsRequest) (ChatServiceSubscribePageCancellationsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, chatServiceSubscribePageCancellationsSpec(), req)
+	if err != nil {
+		return ChatServiceSubscribePageCancellationsClientStream{}, err
+	}
+	return ChatServiceSubscribePageCancellationsClientStream{stream: stream}, nil
+}
+
+func (c *chatServiceClient) RespondToPermission(ctx context.Context, req *v1.RespondToPermissionRequest) (*v1.RespondToPermissionResponse, error) {
+	var res v1.RespondToPermissionResponse
+	if err := c.client.CallUnary(ctx, chatServiceRespondToPermissionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) RequestPermissionFromUser(ctx context.Context, req *v1.RequestPermissionFromUserRequest) (*v1.RequestPermissionFromUserResponse, error) {
+	var res v1.RequestPermissionFromUserResponse
+	if err := c.client.CallUnary(ctx, chatServiceRequestPermissionFromUserSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) GetChatMessages(ctx context.Context, req *v1.GetChatMessagesRequest) (*v1.GetChatMessagesResponse, error) {
+	var res v1.GetChatMessagesResponse
+	if err := c.client.CallUnary(ctx, chatServiceGetChatMessagesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) NotifyAgentAttached(ctx context.Context, req *v1.NotifyAgentAttachedRequest) (*v1.NotifyAgentAttachedResponse, error) {
+	var res v1.NotifyAgentAttachedResponse
+	if err := c.client.CallUnary(ctx, chatServiceNotifyAgentAttachedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *chatServiceClient) GetChatAttachment(ctx context.Context, req *v1.GetChatAttachmentRequest) (*v1.GetChatAttachmentResponse, error) {
+	var res v1.GetChatAttachmentResponse
+	if err := c.client.CallUnary(ctx, chatServiceGetChatAttachmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type chatServiceHandler struct{ svc ChatServiceHandler }
+
+func (h chatServiceHandler) sendMessage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendChatMessageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendMessage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) subscribeChat(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribeChatRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SubscribeChat(ctx, &req, ChatServiceSubscribeChatServerStream{stream: stream})
+}
+
+func (h chatServiceHandler) sendChatReply(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendChatReplyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendChatReply(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) editChatMessage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EditChatMessageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EditChatMessage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) reactToMessage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReactToMessageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReactToMessage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) clearChat(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClearChatRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClearChat(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) getChatStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChatStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChatStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) subscribePageChatMessages(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribePageChatMessagesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SubscribePageChatMessages(ctx, &req, ChatServiceSubscribePageChatMessagesServerStream{stream: stream})
+}
+
+func (h chatServiceHandler) subscribeInstanceRequests(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribeInstanceRequestsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SubscribeInstanceRequests(ctx, &req, ChatServiceSubscribeInstanceRequestsServerStream{stream: stream})
+}
+
+func (h chatServiceHandler) sendToolCallNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendToolCallNotificationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendToolCallNotification(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) sendPlanNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendPlanNotificationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendPlanNotification(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) sendTurnStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendTurnStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendTurnStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) cancelAgentPrompt(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelAgentPromptRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelAgentPrompt(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) subscribePageCancellations(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SubscribePageCancellationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SubscribePageCancellations(ctx, &req, ChatServiceSubscribePageCancellationsServerStream{stream: stream})
+}
+
+func (h chatServiceHandler) respondToPermission(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RespondToPermissionRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RespondToPermission(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) requestPermissionFromUser(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RequestPermissionFromUserRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RequestPermissionFromUser(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) getChatMessages(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChatMessagesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChatMessages(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) notifyAgentAttached(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NotifyAgentAttachedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.NotifyAgentAttached(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h chatServiceHandler) getChatAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChatAttachmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChatAttachment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

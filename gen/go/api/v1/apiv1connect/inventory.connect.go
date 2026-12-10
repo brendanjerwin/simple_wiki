@@ -5,20 +5,11 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// InventoryManagementServiceName is the fully-qualified name of the InventoryManagementService
@@ -26,188 +17,205 @@ const (
 	InventoryManagementServiceName = "api.v1.InventoryManagementService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// InventoryManagementServiceCreateInventoryItemProcedure is the fully-qualified name of the
+	// InventoryManagementServiceCreateInventoryItemProcedure is the procedure name of the
 	// InventoryManagementService's CreateInventoryItem RPC.
 	InventoryManagementServiceCreateInventoryItemProcedure = "/api.v1.InventoryManagementService/CreateInventoryItem"
-	// InventoryManagementServiceMoveInventoryItemProcedure is the fully-qualified name of the
+	// InventoryManagementServiceMoveInventoryItemProcedure is the procedure name of the
 	// InventoryManagementService's MoveInventoryItem RPC.
 	InventoryManagementServiceMoveInventoryItemProcedure = "/api.v1.InventoryManagementService/MoveInventoryItem"
-	// InventoryManagementServiceListContainerContentsProcedure is the fully-qualified name of the
+	// InventoryManagementServiceListContainerContentsProcedure is the procedure name of the
 	// InventoryManagementService's ListContainerContents RPC.
 	InventoryManagementServiceListContainerContentsProcedure = "/api.v1.InventoryManagementService/ListContainerContents"
-	// InventoryManagementServiceFindItemLocationProcedure is the fully-qualified name of the
+	// InventoryManagementServiceFindItemLocationProcedure is the procedure name of the
 	// InventoryManagementService's FindItemLocation RPC.
 	InventoryManagementServiceFindItemLocationProcedure = "/api.v1.InventoryManagementService/FindItemLocation"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	inventoryManagementServiceServiceDescriptor                     = v1.File_api_v1_inventory_proto.Services().ByName("InventoryManagementService")
-	inventoryManagementServiceCreateInventoryItemMethodDescriptor   = inventoryManagementServiceServiceDescriptor.Methods().ByName("CreateInventoryItem")
-	inventoryManagementServiceMoveInventoryItemMethodDescriptor     = inventoryManagementServiceServiceDescriptor.Methods().ByName("MoveInventoryItem")
-	inventoryManagementServiceListContainerContentsMethodDescriptor = inventoryManagementServiceServiceDescriptor.Methods().ByName("ListContainerContents")
-	inventoryManagementServiceFindItemLocationMethodDescriptor      = inventoryManagementServiceServiceDescriptor.Methods().ByName("FindItemLocation")
+	inventoryManagementServiceCreateInventoryItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_inventory_proto.Services().ByName("InventoryManagementService").Methods().ByName("CreateInventoryItem"),
+			Procedure:  InventoryManagementServiceCreateInventoryItemProcedure,
+		}
+	})
+	inventoryManagementServiceMoveInventoryItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_inventory_proto.Services().ByName("InventoryManagementService").Methods().ByName("MoveInventoryItem"),
+			Procedure:  InventoryManagementServiceMoveInventoryItemProcedure,
+		}
+	})
+	inventoryManagementServiceListContainerContentsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_inventory_proto.Services().ByName("InventoryManagementService").Methods().ByName("ListContainerContents"),
+			Procedure:  InventoryManagementServiceListContainerContentsProcedure,
+		}
+	})
+	inventoryManagementServiceFindItemLocationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_inventory_proto.Services().ByName("InventoryManagementService").Methods().ByName("FindItemLocation"),
+			Procedure:  InventoryManagementServiceFindItemLocationProcedure,
+		}
+	})
 )
 
 // InventoryManagementServiceClient is a client for the api.v1.InventoryManagementService service.
 type InventoryManagementServiceClient interface {
 	// CreateInventoryItem — see (api.v1.description).
-	CreateInventoryItem(context.Context, *connect.Request[v1.CreateInventoryItemRequest]) (*connect.Response[v1.CreateInventoryItemResponse], error)
+	CreateInventoryItem(context.Context, *v1.CreateInventoryItemRequest) (*v1.CreateInventoryItemResponse, error)
 	// MoveInventoryItem — see (api.v1.description).
-	MoveInventoryItem(context.Context, *connect.Request[v1.MoveInventoryItemRequest]) (*connect.Response[v1.MoveInventoryItemResponse], error)
+	MoveInventoryItem(context.Context, *v1.MoveInventoryItemRequest) (*v1.MoveInventoryItemResponse, error)
 	// ListContainerContents — see (api.v1.description).
-	ListContainerContents(context.Context, *connect.Request[v1.ListContainerContentsRequest]) (*connect.Response[v1.ListContainerContentsResponse], error)
+	ListContainerContents(context.Context, *v1.ListContainerContentsRequest) (*v1.ListContainerContentsResponse, error)
 	// FindItemLocation — see (api.v1.description).
-	FindItemLocation(context.Context, *connect.Request[v1.FindItemLocationRequest]) (*connect.Response[v1.FindItemLocationResponse], error)
+	FindItemLocation(context.Context, *v1.FindItemLocationRequest) (*v1.FindItemLocationResponse, error)
 }
 
 // NewInventoryManagementServiceClient constructs a client for the api.v1.InventoryManagementService
-// service. By default, it uses the Connect protocol with the binary Protobuf Codec, asks for
-// gzipped responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply
-// the connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewInventoryManagementServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) InventoryManagementServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &inventoryManagementServiceClient{
-		createInventoryItem: connect.NewClient[v1.CreateInventoryItemRequest, v1.CreateInventoryItemResponse](
-			httpClient,
-			baseURL+InventoryManagementServiceCreateInventoryItemProcedure,
-			connect.WithSchema(inventoryManagementServiceCreateInventoryItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		moveInventoryItem: connect.NewClient[v1.MoveInventoryItemRequest, v1.MoveInventoryItemResponse](
-			httpClient,
-			baseURL+InventoryManagementServiceMoveInventoryItemProcedure,
-			connect.WithSchema(inventoryManagementServiceMoveInventoryItemMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listContainerContents: connect.NewClient[v1.ListContainerContentsRequest, v1.ListContainerContentsResponse](
-			httpClient,
-			baseURL+InventoryManagementServiceListContainerContentsProcedure,
-			connect.WithSchema(inventoryManagementServiceListContainerContentsMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		findItemLocation: connect.NewClient[v1.FindItemLocationRequest, v1.FindItemLocationResponse](
-			httpClient,
-			baseURL+InventoryManagementServiceFindItemLocationProcedure,
-			connect.WithSchema(inventoryManagementServiceFindItemLocationMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// inventoryManagementServiceClient implements InventoryManagementServiceClient.
-type inventoryManagementServiceClient struct {
-	createInventoryItem   *connect.Client[v1.CreateInventoryItemRequest, v1.CreateInventoryItemResponse]
-	moveInventoryItem     *connect.Client[v1.MoveInventoryItemRequest, v1.MoveInventoryItemResponse]
-	listContainerContents *connect.Client[v1.ListContainerContentsRequest, v1.ListContainerContentsResponse]
-	findItemLocation      *connect.Client[v1.FindItemLocationRequest, v1.FindItemLocationResponse]
-}
-
-// CreateInventoryItem calls api.v1.InventoryManagementService.CreateInventoryItem.
-func (c *inventoryManagementServiceClient) CreateInventoryItem(ctx context.Context, req *connect.Request[v1.CreateInventoryItemRequest]) (*connect.Response[v1.CreateInventoryItemResponse], error) {
-	return c.createInventoryItem.CallUnary(ctx, req)
-}
-
-// MoveInventoryItem calls api.v1.InventoryManagementService.MoveInventoryItem.
-func (c *inventoryManagementServiceClient) MoveInventoryItem(ctx context.Context, req *connect.Request[v1.MoveInventoryItemRequest]) (*connect.Response[v1.MoveInventoryItemResponse], error) {
-	return c.moveInventoryItem.CallUnary(ctx, req)
-}
-
-// ListContainerContents calls api.v1.InventoryManagementService.ListContainerContents.
-func (c *inventoryManagementServiceClient) ListContainerContents(ctx context.Context, req *connect.Request[v1.ListContainerContentsRequest]) (*connect.Response[v1.ListContainerContentsResponse], error) {
-	return c.listContainerContents.CallUnary(ctx, req)
-}
-
-// FindItemLocation calls api.v1.InventoryManagementService.FindItemLocation.
-func (c *inventoryManagementServiceClient) FindItemLocation(ctx context.Context, req *connect.Request[v1.FindItemLocationRequest]) (*connect.Response[v1.FindItemLocationResponse], error) {
-	return c.findItemLocation.CallUnary(ctx, req)
+// service. Multiple service clients may share a single connect.Client.
+func NewInventoryManagementServiceClient(client *connect.Client) InventoryManagementServiceClient {
+	return &inventoryManagementServiceClient{client: client}
 }
 
 // InventoryManagementServiceHandler is an implementation of the api.v1.InventoryManagementService
 // service.
 type InventoryManagementServiceHandler interface {
 	// CreateInventoryItem — see (api.v1.description).
-	CreateInventoryItem(context.Context, *connect.Request[v1.CreateInventoryItemRequest]) (*connect.Response[v1.CreateInventoryItemResponse], error)
+	CreateInventoryItem(context.Context, *v1.CreateInventoryItemRequest) (*v1.CreateInventoryItemResponse, error)
 	// MoveInventoryItem — see (api.v1.description).
-	MoveInventoryItem(context.Context, *connect.Request[v1.MoveInventoryItemRequest]) (*connect.Response[v1.MoveInventoryItemResponse], error)
+	MoveInventoryItem(context.Context, *v1.MoveInventoryItemRequest) (*v1.MoveInventoryItemResponse, error)
 	// ListContainerContents — see (api.v1.description).
-	ListContainerContents(context.Context, *connect.Request[v1.ListContainerContentsRequest]) (*connect.Response[v1.ListContainerContentsResponse], error)
+	ListContainerContents(context.Context, *v1.ListContainerContentsRequest) (*v1.ListContainerContentsResponse, error)
 	// FindItemLocation — see (api.v1.description).
-	FindItemLocation(context.Context, *connect.Request[v1.FindItemLocationRequest]) (*connect.Response[v1.FindItemLocationResponse], error)
+	FindItemLocation(context.Context, *v1.FindItemLocationRequest) (*v1.FindItemLocationResponse, error)
 }
 
-// NewInventoryManagementServiceHandler builds an HTTP handler from the service implementation. It
-// returns the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewInventoryManagementServiceHandler(svc InventoryManagementServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	inventoryManagementServiceCreateInventoryItemHandler := connect.NewUnaryHandler(
-		InventoryManagementServiceCreateInventoryItemProcedure,
-		svc.CreateInventoryItem,
-		connect.WithSchema(inventoryManagementServiceCreateInventoryItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterInventoryManagementServiceHandler registers svc as the api.v1.InventoryManagementService
+// implementation on server.
+func RegisterInventoryManagementServiceHandler(server *connect.Server, svc InventoryManagementServiceHandler) {
+	adapter := inventoryManagementServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: inventoryManagementServiceCreateInventoryItemSpec(), Handler: adapter.createInventoryItem},
+		connect.Method{Spec: inventoryManagementServiceMoveInventoryItemSpec(), Handler: adapter.moveInventoryItem},
+		connect.Method{Spec: inventoryManagementServiceListContainerContentsSpec(), Handler: adapter.listContainerContents},
+		connect.Method{Spec: inventoryManagementServiceFindItemLocationSpec(), Handler: adapter.findItemLocation},
 	)
-	inventoryManagementServiceMoveInventoryItemHandler := connect.NewUnaryHandler(
-		InventoryManagementServiceMoveInventoryItemProcedure,
-		svc.MoveInventoryItem,
-		connect.WithSchema(inventoryManagementServiceMoveInventoryItemMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryManagementServiceListContainerContentsHandler := connect.NewUnaryHandler(
-		InventoryManagementServiceListContainerContentsProcedure,
-		svc.ListContainerContents,
-		connect.WithSchema(inventoryManagementServiceListContainerContentsMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryManagementServiceFindItemLocationHandler := connect.NewUnaryHandler(
-		InventoryManagementServiceFindItemLocationProcedure,
-		svc.FindItemLocation,
-		connect.WithSchema(inventoryManagementServiceFindItemLocationMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.InventoryManagementService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case InventoryManagementServiceCreateInventoryItemProcedure:
-			inventoryManagementServiceCreateInventoryItemHandler.ServeHTTP(w, r)
-		case InventoryManagementServiceMoveInventoryItemProcedure:
-			inventoryManagementServiceMoveInventoryItemHandler.ServeHTTP(w, r)
-		case InventoryManagementServiceListContainerContentsProcedure:
-			inventoryManagementServiceListContainerContentsHandler.ServeHTTP(w, r)
-		case InventoryManagementServiceFindItemLocationProcedure:
-			inventoryManagementServiceFindItemLocationHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedInventoryManagementServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedInventoryManagementServiceHandler struct{}
 
-func (UnimplementedInventoryManagementServiceHandler) CreateInventoryItem(context.Context, *connect.Request[v1.CreateInventoryItemRequest]) (*connect.Response[v1.CreateInventoryItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.InventoryManagementService.CreateInventoryItem is not implemented"))
+func (UnimplementedInventoryManagementServiceHandler) CreateInventoryItem(context.Context, *v1.CreateInventoryItemRequest) (*v1.CreateInventoryItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.InventoryManagementService.CreateInventoryItem is not implemented")
 }
 
-func (UnimplementedInventoryManagementServiceHandler) MoveInventoryItem(context.Context, *connect.Request[v1.MoveInventoryItemRequest]) (*connect.Response[v1.MoveInventoryItemResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.InventoryManagementService.MoveInventoryItem is not implemented"))
+func (UnimplementedInventoryManagementServiceHandler) MoveInventoryItem(context.Context, *v1.MoveInventoryItemRequest) (*v1.MoveInventoryItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.InventoryManagementService.MoveInventoryItem is not implemented")
 }
 
-func (UnimplementedInventoryManagementServiceHandler) ListContainerContents(context.Context, *connect.Request[v1.ListContainerContentsRequest]) (*connect.Response[v1.ListContainerContentsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.InventoryManagementService.ListContainerContents is not implemented"))
+func (UnimplementedInventoryManagementServiceHandler) ListContainerContents(context.Context, *v1.ListContainerContentsRequest) (*v1.ListContainerContentsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.InventoryManagementService.ListContainerContents is not implemented")
 }
 
-func (UnimplementedInventoryManagementServiceHandler) FindItemLocation(context.Context, *connect.Request[v1.FindItemLocationRequest]) (*connect.Response[v1.FindItemLocationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.InventoryManagementService.FindItemLocation is not implemented"))
+func (UnimplementedInventoryManagementServiceHandler) FindItemLocation(context.Context, *v1.FindItemLocationRequest) (*v1.FindItemLocationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.InventoryManagementService.FindItemLocation is not implemented")
+}
+
+type inventoryManagementServiceClient struct {
+	client *connect.Client
+}
+
+func (c *inventoryManagementServiceClient) CreateInventoryItem(ctx context.Context, req *v1.CreateInventoryItemRequest) (*v1.CreateInventoryItemResponse, error) {
+	var res v1.CreateInventoryItemResponse
+	if err := c.client.CallUnary(ctx, inventoryManagementServiceCreateInventoryItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *inventoryManagementServiceClient) MoveInventoryItem(ctx context.Context, req *v1.MoveInventoryItemRequest) (*v1.MoveInventoryItemResponse, error) {
+	var res v1.MoveInventoryItemResponse
+	if err := c.client.CallUnary(ctx, inventoryManagementServiceMoveInventoryItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *inventoryManagementServiceClient) ListContainerContents(ctx context.Context, req *v1.ListContainerContentsRequest) (*v1.ListContainerContentsResponse, error) {
+	var res v1.ListContainerContentsResponse
+	if err := c.client.CallUnary(ctx, inventoryManagementServiceListContainerContentsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *inventoryManagementServiceClient) FindItemLocation(ctx context.Context, req *v1.FindItemLocationRequest) (*v1.FindItemLocationResponse, error) {
+	var res v1.FindItemLocationResponse
+	if err := c.client.CallUnary(ctx, inventoryManagementServiceFindItemLocationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type inventoryManagementServiceHandler struct {
+	svc InventoryManagementServiceHandler
+}
+
+func (h inventoryManagementServiceHandler) createInventoryItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateInventoryItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateInventoryItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h inventoryManagementServiceHandler) moveInventoryItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MoveInventoryItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MoveInventoryItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h inventoryManagementServiceHandler) listContainerContents(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListContainerContentsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListContainerContents(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h inventoryManagementServiceHandler) findItemLocation(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FindItemLocationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FindItemLocation(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

@@ -14,8 +14,8 @@ plugins:
     out: gen/go
     opt: paths=source_relative
 
-  # Connect-Go plugin for Go Connect clients
-  - plugin: buf.build/connectrpc/go:v1.17.0
+  # Connect-Go v2 plugin for Go Connect clients and servers
+  - plugin: buf.build/connectrpc/go:v2.1.0
     out: gen/go
     opt: paths=source_relative
 

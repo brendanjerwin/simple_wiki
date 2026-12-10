@@ -13,12 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect"
-	"connectrpc.com/grpcreflect"
-	"connectrpc.com/vanguard"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
+	"connectrpc.com/grpcreflect/v2"
+	"connectrpc.com/vanguard/vanguardgrpc"
 
 	historyindex "github.com/brendanjerwin/simple_wiki/index/history"
 	"github.com/brendanjerwin/simple_wiki/internal/caldav"
@@ -41,7 +40,6 @@ import (
 	"github.com/brendanjerwin/simple_wiki/wikipage"
 	"github.com/gin-gonic/gin"
 	"github.com/jcelliott/lumber"
-	"google.golang.org/grpc"
 )
 
 // cleartextHTTP2Protocols returns the set of protocols that allow a server
@@ -364,41 +362,34 @@ func createHTTPObservabilityMiddleware(counters observability.RequestCounter, lo
 	return httpInstrumentation.GinMiddleware()
 }
 
-// buildGRPCInterceptors creates the gRPC interceptor chains for observability and identity.
-func buildGRPCInterceptors(
+// buildConnectInterceptors creates the Connect v2 server interceptor chain for
+// observability, Tailscale identity, and request logging.
+func buildConnectInterceptors(
 	identityResolver tailscale.IdentityResolver,
 	identityOptions identityMetadataOptions,
-	loggingInterceptor grpc.UnaryServerInterceptor,
+	loggingInterceptor connect.ServerInterceptor,
 	counters observability.RequestCounter,
 	logger *lumber.ConsoleLogger,
-) ([]grpc.UnaryServerInterceptor, []grpc.StreamServerInterceptor, error) {
-	var unaryInterceptors []grpc.UnaryServerInterceptor
-	var streamInterceptors []grpc.StreamServerInterceptor
+) ([]connect.ServerInterceptor, error) {
+	var interceptors []connect.ServerInterceptor
 
 	grpcMetrics, err := observability.NewGRPCMetrics()
 	if err != nil {
 		logger.Warn("Failed to create gRPC metrics, continuing without: %v", err)
 	}
 	grpcInstrumentation := observability.NewGRPCInstrumentation(grpcMetrics, counters)
-	unaryInterceptors = append(unaryInterceptors, grpcInstrumentation.UnaryServerInterceptor())
-	streamInterceptors = append(streamInterceptors, grpcInstrumentation.StreamServerInterceptor())
+	interceptors = append(interceptors, grpcInstrumentation.ConnectServerInterceptor())
 
 	if identityResolver != nil || identityOptions.TrustMetadata {
-		unaryIdentity, err := tailscale.IdentityInterceptor(identityResolver, logger)
+		identityInterceptor, err := tailscale.ConnectIdentityInterceptor(identityResolver, logger)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create unary identity interceptor: %w", err)
+			return nil, fmt.Errorf("failed to create identity interceptor: %w", err)
 		}
-		unaryInterceptors = append(unaryInterceptors, unaryIdentity)
-
-		streamIdentity, err := tailscale.IdentityStreamInterceptor(identityResolver, logger)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create stream identity interceptor: %w", err)
-		}
-		streamInterceptors = append(streamInterceptors, streamIdentity)
+		interceptors = append(interceptors, identityInterceptor)
 	}
-	unaryInterceptors = append(unaryInterceptors, loggingInterceptor)
+	interceptors = append(interceptors, loggingInterceptor)
 
-	return unaryInterceptors, streamInterceptors, nil
+	return interceptors, nil
 }
 
 func createMultiplexedHandler(
@@ -429,17 +420,14 @@ func createMultiplexedHandler(
 	// Create router with middleware already attached (before routes)
 	ginRouter := site.GinRouter(middleware...)
 
-	grpcServer, grpcAPIServer, err := setupGRPCServer(
+	connectServer, grpcAPIServer, err := setupConnectServer(
 		site, commit, buildTime, identityResolver, identityOptions, counters, logger,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	transcoder, err := BuildVanguardTranscoder(grpcServer, ginRouter)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create vanguard transcoder: %w", err)
-	}
+	rpcHandler := BuildConnectHandler(connectServer, ginRouter, buildConnectMountOptions(site.MaxUploadSize)...)
 
 	// Only Tailscale Serve proxies /mcp over loopback while preserving the
 	// original Host header; mcp-go's DNS-rebinding guard would 403 every
@@ -472,7 +460,7 @@ func createMultiplexedHandler(
 	// is added to gRPC handlers in the future, it should also be applied here.
 	outerMux.Handle("/mcp", mcpHandler)
 	outerMux.Handle("/mcp/catalog", wikimcp.NewServiceCatalogHandler(serviceDescriptions))
-	outerMux.Handle("/", transcoder)
+	outerMux.Handle("/", rpcHandler)
 
 	return outerMux, metricsCleanup, nil
 }
@@ -512,43 +500,21 @@ func setupWikiMetrics(site *server.Site, logger *lumber.ConsoleLogger) (observab
 	return counters, cleanup
 }
 
-// BuildVanguardTranscoder creates an http.Handler that multiplexes Connect, gRPC, gRPC-Web,
-// ConnectRPC reflection, and regular HTTP traffic. Reflection is routed before vanguard
-// because vanguard cannot resolve the proto schema for the reflection meta-service and
-// would return 505. Non-RPC requests fall through to the Gin router.
-func BuildVanguardTranscoder(grpcServer *grpc.Server, ginRouter http.Handler) (http.Handler, error) {
-	// grpcServer only speaks gRPC; tell vanguard to use gRPC+proto on the backend leg.
-	grpcOpts := []vanguard.ServiceOption{
-		vanguard.WithTargetProtocols(vanguard.ProtocolGRPC),
-		vanguard.WithTargetCodecs(vanguard.CodecProto),
-	}
+// BuildConnectHandler creates an http.Handler that multiplexes Connect, gRPC,
+// gRPC-Web, gRPC server reflection, and regular HTTP traffic on a single mux.
+// Reflection is registered directly on connectServer via grpcreflect/v2 so all
+// registered procedures are reflected automatically. Non-RPC paths fall through
+// to the Gin router with RFC 9110 section 9.3.2 HEAD-to-GET normalization.
+func BuildConnectHandler(connectServer *connect.Server, ginRouter http.Handler, opts ...connecthttp.Option) http.Handler {
+	grpcreflect.Register(connectServer)
 
-	// Single source of truth for service names to avoid drift between Vanguard and reflection.
-	serviceNames := []string{
-		"api.v1.AgentInventoryService",
-		"api.v1.AgentMetadataService",
-		"api.v1.PageAppService",
-		"api.v1.PageAppStateService",
-		"api.v1.ChatService",
-		"api.v1.ChecklistService",
-		"api.v1.ConnectorService",
-		"api.v1.FileStorageService",
-		"api.v1.Frontmatter",
-		"api.v1.PageHistoryService",
-		"api.v1.InventoryManagementService",
-		"api.v1.MapService",
-		"api.v1.PageImportService",
-		"api.v1.PageManagementService",
-		"api.v1.ScheduledTurnService",
-		"api.v1.SearchService",
-		"api.v1.SurveyService",
-		"api.v1.SystemInfoService",
+	mountOpts := []connecthttp.Option{
+		connecthttp.WithCodecs(connectproto.NewBinaryCodec(), newStrictJSONCodec()),
 	}
+	mountOpts = append(mountOpts, opts...)
 
-	services := make([]*vanguard.Service, 0, len(serviceNames))
-	for _, name := range serviceNames {
-		services = append(services, vanguard.NewService(name, grpcServer, grpcOpts...))
-	}
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, connectServer, mountOpts...)
 
 	// Non-RPC paths fall through to Gin. Gin matches routes per HTTP method and
 	// never synthesizes HEAD from GET, so a HEAD probe of a GET-only route (the
@@ -561,26 +527,9 @@ func BuildVanguardTranscoder(grpcServer *grpc.Server, ginRouter http.Handler) (h
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ginRouter.ServeHTTP(w, asGetRequest(r))
 	})
+	mux.Handle("/", fallback)
 
-	transcoder, err := vanguard.NewTranscoder(
-		services,
-		vanguard.WithUnknownHandler(fallback),
-		vanguard.WithCodec(newStrictJSONCodec),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	// ConnectRPC reflection handlers speak Connect protocol natively over HTTP/1.1 —
-	// no vanguard transcoding needed. They must be routed before vanguard because vanguard
-	// intercepts all /{service}/{method} paths and would return 505 for unregistered services.
-	reflector := grpcreflect.NewStaticReflector(serviceNames...)
-	mux := http.NewServeMux()
-	mux.Handle(grpcreflect.NewHandlerV1(reflector))
-	mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
-	mux.Handle("/", transcoder)
-
-	return mux, nil
+	return mux
 }
 
 // asGetRequest returns r unchanged unless it is a HEAD request, in which case
@@ -597,39 +546,16 @@ func asGetRequest(r *http.Request) *http.Request {
 	return getRequest
 }
 
-// strictJSONCodec wraps Vanguard's JSONCodec and promotes JSON unmarshal errors
-// to connect.CodeInvalidArgument. The default codec silently discards unknown
-// fields (DiscardUnknown: true), which allowed callers to send misnamed fields
-// like "item_uid" and receive a 200 success response. With DiscardUnknown: false,
-// protojson returns an error for unknown fields, and this wrapper ensures that
-// error surfaces to the client as INVALID_ARGUMENT (HTTP 400) rather than the
-// opaque INTERNAL (HTTP 500) that Vanguard would produce for a raw codec error.
-type strictJSONCodec struct {
-	vanguard.JSONCodec
-}
-
-func (c strictJSONCodec) Unmarshal(data []byte, msg proto.Message) error {
-	if err := c.JSONCodec.Unmarshal(data, msg); err != nil {
-		return connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	return nil
-}
-
-func (c strictJSONCodec) UnmarshalField(data []byte, msg proto.Message, field protoreflect.FieldDescriptor) error {
-	if err := c.JSONCodec.UnmarshalField(data, msg, field); err != nil {
-		return connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	return nil
-}
-
-// newStrictJSONCodec is the vanguard.WithCodec factory for strictJSONCodec.
-func newStrictJSONCodec(res vanguard.TypeResolver) vanguard.Codec {
-	return strictJSONCodec{
-		JSONCodec: vanguard.JSONCodec{
-			MarshalOptions:   protojson.MarshalOptions{Resolver: res, EmitUnpopulated: true},
-			UnmarshalOptions: protojson.UnmarshalOptions{Resolver: res, DiscardUnknown: false},
-		},
-	}
+// newStrictJSONCodec returns a Connect v2 protobuf JSON codec that rejects
+// unknown JSON fields (DiscardUnknown: false) and emits default-valued fields
+// (EmitUnpopulated: true). Rejecting unknown fields prevents callers from
+// silently getting 200 OK when sending misnamed fields like "item_uid";
+// connecthttp maps UnmarshalRead errors to INVALID_ARGUMENT (HTTP 400).
+func newStrictJSONCodec() *connectproto.JSONCodec {
+	codec := connectproto.NewJSONCodec()
+	codec.MarshalOptions.EmitUnpopulated = true
+	codec.UnmarshalOptions.DiscardUnknown = false
+	return codec
 }
 
 // keepOutboundSyncQueueDepth bounds the per-worker queue for Keep
@@ -782,11 +708,12 @@ func (a *historySearcherAdapter) SearchHistory(filter grpcapi.HistorySearchFilte
 	return adapted, nil
 }
 
-// setupGRPCServer creates and configures the gRPC server with interceptors.
-// It returns both the gRPC transport server and the underlying API server for direct in-process calls.
+// setupConnectServer creates and configures the Connect v2 server with
+// interceptors and registers all API services via vanguardgrpc. It returns both
+// the Connect server and the underlying API server for direct in-process calls.
 //
 //revive:disable-next-line:function-length
-func setupGRPCServer(
+func setupConnectServer(
 	site *server.Site,
 	commit string,
 	buildTime time.Time,
@@ -794,7 +721,7 @@ func setupGRPCServer(
 	identityOptions identityMetadataOptions,
 	counters observability.RequestCounter,
 	logger *lumber.ConsoleLogger,
-) (*grpc.Server, *grpcapi.Server, error) {
+) (*connect.Server, *grpcapi.Server, error) {
 	// Create chat buffer manager for per-page chat message storage
 	chatBufferMgr := chatbuffer.NewManager()
 
@@ -930,30 +857,29 @@ func setupGRPCServer(
 			WithTasksAuthURLBuilder(tasksWiring.authURLBuilder)
 	}
 
-	unaryInterceptors, streamInterceptors, err := buildGRPCInterceptors(
-		identityResolver, identityOptions, grpcAPIServer.LoggingInterceptor(), counters, logger,
+	interceptors, err := buildConnectInterceptors(
+		identityResolver, identityOptions, grpcAPIServer.ConnectLoggingInterceptor(), counters, logger,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	grpcServer := grpc.NewServer(buildGRPCServerOptions(site.MaxUploadSize, unaryInterceptors, streamInterceptors)...)
-	grpcAPIServer.RegisterWithServer(grpcServer)
+	connectServer := connect.NewServer(interceptors...)
+	grpcAPIServer.RegisterWithServer(vanguardgrpc.NewServiceRegistrar(connectServer))
 
-	return grpcServer, grpcAPIServer, nil
+	return connectServer, grpcAPIServer, nil
 }
 
-// buildGRPCServerOptions constructs the slice of grpc.ServerOption for the gRPC server.
-// MaxUploadSize == 0 means no limit; the MaxRecvMsgSize option is omitted in that case.
-func buildGRPCServerOptions(maxUploadSizeMB uint, unaryInterceptors []grpc.UnaryServerInterceptor, streamInterceptors []grpc.StreamServerInterceptor) []grpc.ServerOption {
-	opts := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(unaryInterceptors...),
-		grpc.ChainStreamInterceptor(streamInterceptors...),
+// buildConnectMountOptions constructs the connecthttp.Option slice for mounting
+// the Connect server. MaxUploadSize == 0 means no explicit read cap; otherwise
+// WithReadMaxBytes limits incoming RPC message payloads to maxUploadSizeMB MiB.
+func buildConnectMountOptions(maxUploadSizeMB uint) []connecthttp.Option {
+	if maxUploadSizeMB == 0 {
+		return nil
 	}
-	if maxUploadSizeMB > 0 {
-		opts = append(opts, grpc.MaxRecvMsgSize(int(maxUploadSizeMB)*1024*1024))
+	return []connecthttp.Option{
+		connecthttp.WithReadMaxBytes(int(maxUploadSizeMB) * 1024 * 1024),
 	}
-	return opts
 }
 
 // metricsPersistJob triggers async metrics persistence via the job queue.

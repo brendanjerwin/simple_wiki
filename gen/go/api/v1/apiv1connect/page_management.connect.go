@@ -5,687 +5,831 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// PageManagementServiceName is the fully-qualified name of the PageManagementService service.
 	PageManagementServiceName = "api.v1.PageManagementService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// PageManagementServiceCreatePageProcedure is the fully-qualified name of the
-	// PageManagementService's CreatePage RPC.
+	// PageManagementServiceCreatePageProcedure is the procedure name of the PageManagementService's
+	// CreatePage RPC.
 	PageManagementServiceCreatePageProcedure = "/api.v1.PageManagementService/CreatePage"
-	// PageManagementServiceReadPageProcedure is the fully-qualified name of the PageManagementService's
+	// PageManagementServiceReadPageProcedure is the procedure name of the PageManagementService's
 	// ReadPage RPC.
 	PageManagementServiceReadPageProcedure = "/api.v1.PageManagementService/ReadPage"
-	// PageManagementServiceRenderPageProcedure is the fully-qualified name of the
-	// PageManagementService's RenderPage RPC.
+	// PageManagementServiceRenderPageProcedure is the procedure name of the PageManagementService's
+	// RenderPage RPC.
 	PageManagementServiceRenderPageProcedure = "/api.v1.PageManagementService/RenderPage"
-	// PageManagementServiceUpdatePageProcedure is the fully-qualified name of the
-	// PageManagementService's UpdatePage RPC.
+	// PageManagementServiceUpdatePageProcedure is the procedure name of the PageManagementService's
+	// UpdatePage RPC.
 	PageManagementServiceUpdatePageProcedure = "/api.v1.PageManagementService/UpdatePage"
-	// PageManagementServiceUpdatePageContentProcedure is the fully-qualified name of the
+	// PageManagementServiceUpdatePageContentProcedure is the procedure name of the
 	// PageManagementService's UpdatePageContent RPC.
 	PageManagementServiceUpdatePageContentProcedure = "/api.v1.PageManagementService/UpdatePageContent"
-	// PageManagementServiceUpdateWholePageProcedure is the fully-qualified name of the
+	// PageManagementServiceUpdateWholePageProcedure is the procedure name of the
 	// PageManagementService's UpdateWholePage RPC.
 	PageManagementServiceUpdateWholePageProcedure = "/api.v1.PageManagementService/UpdateWholePage"
-	// PageManagementServiceDeletePageProcedure is the fully-qualified name of the
-	// PageManagementService's DeletePage RPC.
+	// PageManagementServiceDeletePageProcedure is the procedure name of the PageManagementService's
+	// DeletePage RPC.
 	PageManagementServiceDeletePageProcedure = "/api.v1.PageManagementService/DeletePage"
-	// PageManagementServiceListTrashProcedure is the fully-qualified name of the
-	// PageManagementService's ListTrash RPC.
+	// PageManagementServiceListTrashProcedure is the procedure name of the PageManagementService's
+	// ListTrash RPC.
 	PageManagementServiceListTrashProcedure = "/api.v1.PageManagementService/ListTrash"
-	// PageManagementServiceRestorePageProcedure is the fully-qualified name of the
-	// PageManagementService's RestorePage RPC.
+	// PageManagementServiceRestorePageProcedure is the procedure name of the PageManagementService's
+	// RestorePage RPC.
 	PageManagementServiceRestorePageProcedure = "/api.v1.PageManagementService/RestorePage"
-	// PageManagementServicePurgePageProcedure is the fully-qualified name of the
-	// PageManagementService's PurgePage RPC.
+	// PageManagementServicePurgePageProcedure is the procedure name of the PageManagementService's
+	// PurgePage RPC.
 	PageManagementServicePurgePageProcedure = "/api.v1.PageManagementService/PurgePage"
-	// PageManagementServiceEmptyTrashProcedure is the fully-qualified name of the
-	// PageManagementService's EmptyTrash RPC.
+	// PageManagementServiceEmptyTrashProcedure is the procedure name of the PageManagementService's
+	// EmptyTrash RPC.
 	PageManagementServiceEmptyTrashProcedure = "/api.v1.PageManagementService/EmptyTrash"
-	// PageManagementServiceClearPageContentProcedure is the fully-qualified name of the
+	// PageManagementServiceClearPageContentProcedure is the procedure name of the
 	// PageManagementService's ClearPageContent RPC.
 	PageManagementServiceClearPageContentProcedure = "/api.v1.PageManagementService/ClearPageContent"
-	// PageManagementServiceGenerateIdentifierProcedure is the fully-qualified name of the
+	// PageManagementServiceGenerateIdentifierProcedure is the procedure name of the
 	// PageManagementService's GenerateIdentifier RPC.
 	PageManagementServiceGenerateIdentifierProcedure = "/api.v1.PageManagementService/GenerateIdentifier"
-	// PageManagementServiceListTemplatesProcedure is the fully-qualified name of the
-	// PageManagementService's ListTemplates RPC.
+	// PageManagementServiceListTemplatesProcedure is the procedure name of the PageManagementService's
+	// ListTemplates RPC.
 	PageManagementServiceListTemplatesProcedure = "/api.v1.PageManagementService/ListTemplates"
-	// PageManagementServiceWatchPageProcedure is the fully-qualified name of the
-	// PageManagementService's WatchPage RPC.
+	// PageManagementServiceWatchPageProcedure is the procedure name of the PageManagementService's
+	// WatchPage RPC.
 	PageManagementServiceWatchPageProcedure = "/api.v1.PageManagementService/WatchPage"
-	// PageManagementServiceRenderMarkdownProcedure is the fully-qualified name of the
-	// PageManagementService's RenderMarkdown RPC.
+	// PageManagementServiceRenderMarkdownProcedure is the procedure name of the PageManagementService's
+	// RenderMarkdown RPC.
 	PageManagementServiceRenderMarkdownProcedure = "/api.v1.PageManagementService/RenderMarkdown"
-	// PageManagementServiceReadPageOutlineProcedure is the fully-qualified name of the
+	// PageManagementServiceReadPageOutlineProcedure is the procedure name of the
 	// PageManagementService's ReadPageOutline RPC.
 	PageManagementServiceReadPageOutlineProcedure = "/api.v1.PageManagementService/ReadPageOutline"
-	// PageManagementServiceReadPageSectionProcedure is the fully-qualified name of the
+	// PageManagementServiceReadPageSectionProcedure is the procedure name of the
 	// PageManagementService's ReadPageSection RPC.
 	PageManagementServiceReadPageSectionProcedure = "/api.v1.PageManagementService/ReadPageSection"
-	// PageManagementServiceWritePageSectionProcedure is the fully-qualified name of the
+	// PageManagementServiceWritePageSectionProcedure is the procedure name of the
 	// PageManagementService's WritePageSection RPC.
 	PageManagementServiceWritePageSectionProcedure = "/api.v1.PageManagementService/WritePageSection"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	pageManagementServiceServiceDescriptor                  = v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService")
-	pageManagementServiceCreatePageMethodDescriptor         = pageManagementServiceServiceDescriptor.Methods().ByName("CreatePage")
-	pageManagementServiceReadPageMethodDescriptor           = pageManagementServiceServiceDescriptor.Methods().ByName("ReadPage")
-	pageManagementServiceRenderPageMethodDescriptor         = pageManagementServiceServiceDescriptor.Methods().ByName("RenderPage")
-	pageManagementServiceUpdatePageMethodDescriptor         = pageManagementServiceServiceDescriptor.Methods().ByName("UpdatePage")
-	pageManagementServiceUpdatePageContentMethodDescriptor  = pageManagementServiceServiceDescriptor.Methods().ByName("UpdatePageContent")
-	pageManagementServiceUpdateWholePageMethodDescriptor    = pageManagementServiceServiceDescriptor.Methods().ByName("UpdateWholePage")
-	pageManagementServiceDeletePageMethodDescriptor         = pageManagementServiceServiceDescriptor.Methods().ByName("DeletePage")
-	pageManagementServiceListTrashMethodDescriptor          = pageManagementServiceServiceDescriptor.Methods().ByName("ListTrash")
-	pageManagementServiceRestorePageMethodDescriptor        = pageManagementServiceServiceDescriptor.Methods().ByName("RestorePage")
-	pageManagementServicePurgePageMethodDescriptor          = pageManagementServiceServiceDescriptor.Methods().ByName("PurgePage")
-	pageManagementServiceEmptyTrashMethodDescriptor         = pageManagementServiceServiceDescriptor.Methods().ByName("EmptyTrash")
-	pageManagementServiceClearPageContentMethodDescriptor   = pageManagementServiceServiceDescriptor.Methods().ByName("ClearPageContent")
-	pageManagementServiceGenerateIdentifierMethodDescriptor = pageManagementServiceServiceDescriptor.Methods().ByName("GenerateIdentifier")
-	pageManagementServiceListTemplatesMethodDescriptor      = pageManagementServiceServiceDescriptor.Methods().ByName("ListTemplates")
-	pageManagementServiceWatchPageMethodDescriptor          = pageManagementServiceServiceDescriptor.Methods().ByName("WatchPage")
-	pageManagementServiceRenderMarkdownMethodDescriptor     = pageManagementServiceServiceDescriptor.Methods().ByName("RenderMarkdown")
-	pageManagementServiceReadPageOutlineMethodDescriptor    = pageManagementServiceServiceDescriptor.Methods().ByName("ReadPageOutline")
-	pageManagementServiceReadPageSectionMethodDescriptor    = pageManagementServiceServiceDescriptor.Methods().ByName("ReadPageSection")
-	pageManagementServiceWritePageSectionMethodDescriptor   = pageManagementServiceServiceDescriptor.Methods().ByName("WritePageSection")
+	pageManagementServiceCreatePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("CreatePage"),
+			Procedure:  PageManagementServiceCreatePageProcedure,
+		}
+	})
+	pageManagementServiceReadPageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ReadPage"),
+			Procedure:  PageManagementServiceReadPageProcedure,
+		}
+	})
+	pageManagementServiceRenderPageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("RenderPage"),
+			Procedure:  PageManagementServiceRenderPageProcedure,
+		}
+	})
+	pageManagementServiceUpdatePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("UpdatePage"),
+			Procedure:  PageManagementServiceUpdatePageProcedure,
+		}
+	})
+	pageManagementServiceUpdatePageContentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("UpdatePageContent"),
+			Procedure:  PageManagementServiceUpdatePageContentProcedure,
+		}
+	})
+	pageManagementServiceUpdateWholePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("UpdateWholePage"),
+			Procedure:  PageManagementServiceUpdateWholePageProcedure,
+		}
+	})
+	pageManagementServiceDeletePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("DeletePage"),
+			Procedure:  PageManagementServiceDeletePageProcedure,
+		}
+	})
+	pageManagementServiceListTrashSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ListTrash"),
+			Procedure:  PageManagementServiceListTrashProcedure,
+		}
+	})
+	pageManagementServiceRestorePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("RestorePage"),
+			Procedure:  PageManagementServiceRestorePageProcedure,
+		}
+	})
+	pageManagementServicePurgePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("PurgePage"),
+			Procedure:  PageManagementServicePurgePageProcedure,
+		}
+	})
+	pageManagementServiceEmptyTrashSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("EmptyTrash"),
+			Procedure:  PageManagementServiceEmptyTrashProcedure,
+		}
+	})
+	pageManagementServiceClearPageContentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ClearPageContent"),
+			Procedure:  PageManagementServiceClearPageContentProcedure,
+		}
+	})
+	pageManagementServiceGenerateIdentifierSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("GenerateIdentifier"),
+			Procedure:  PageManagementServiceGenerateIdentifierProcedure,
+		}
+	})
+	pageManagementServiceListTemplatesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ListTemplates"),
+			Procedure:  PageManagementServiceListTemplatesProcedure,
+		}
+	})
+	pageManagementServiceWatchPageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("WatchPage"),
+			Procedure:  PageManagementServiceWatchPageProcedure,
+		}
+	})
+	pageManagementServiceRenderMarkdownSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("RenderMarkdown"),
+			Procedure:  PageManagementServiceRenderMarkdownProcedure,
+		}
+	})
+	pageManagementServiceReadPageOutlineSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ReadPageOutline"),
+			Procedure:  PageManagementServiceReadPageOutlineProcedure,
+		}
+	})
+	pageManagementServiceReadPageSectionSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("ReadPageSection"),
+			Procedure:  PageManagementServiceReadPageSectionProcedure,
+		}
+	})
+	pageManagementServiceWritePageSectionSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_page_management_proto.Services().ByName("PageManagementService").Methods().ByName("WritePageSection"),
+			Procedure:  PageManagementServiceWritePageSectionProcedure,
+		}
+	})
 )
 
 // PageManagementServiceClient is a client for the api.v1.PageManagementService service.
 type PageManagementServiceClient interface {
 	// CreatePage — see (api.v1.description).
-	CreatePage(context.Context, *connect.Request[v1.CreatePageRequest]) (*connect.Response[v1.CreatePageResponse], error)
+	CreatePage(context.Context, *v1.CreatePageRequest) (*v1.CreatePageResponse, error)
 	// ReadPage — see (api.v1.description).
-	ReadPage(context.Context, *connect.Request[v1.ReadPageRequest]) (*connect.Response[v1.ReadPageResponse], error)
+	ReadPage(context.Context, *v1.ReadPageRequest) (*v1.ReadPageResponse, error)
 	// RenderPage — see (api.v1.description).
-	RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error)
+	RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error)
 	// UpdatePage — see (api.v1.description).
-	UpdatePage(context.Context, *connect.Request[v1.UpdatePageRequest]) (*connect.Response[v1.UpdatePageResponse], error)
+	UpdatePage(context.Context, *v1.UpdatePageRequest) (*v1.UpdatePageResponse, error)
 	// UpdatePageContent — see (api.v1.description).
-	UpdatePageContent(context.Context, *connect.Request[v1.UpdatePageContentRequest]) (*connect.Response[v1.UpdatePageContentResponse], error)
+	UpdatePageContent(context.Context, *v1.UpdatePageContentRequest) (*v1.UpdatePageContentResponse, error)
 	// UpdateWholePage — see (api.v1.description).
-	UpdateWholePage(context.Context, *connect.Request[v1.UpdateWholePageRequest]) (*connect.Response[v1.UpdateWholePageResponse], error)
+	UpdateWholePage(context.Context, *v1.UpdateWholePageRequest) (*v1.UpdateWholePageResponse, error)
 	// DeletePage — see (api.v1.description).
-	DeletePage(context.Context, *connect.Request[v1.DeletePageRequest]) (*connect.Response[v1.DeletePageResponse], error)
+	DeletePage(context.Context, *v1.DeletePageRequest) (*v1.DeletePageResponse, error)
 	// ListTrash — see (api.v1.description).
-	ListTrash(context.Context, *connect.Request[v1.ListTrashRequest]) (*connect.Response[v1.ListTrashResponse], error)
+	ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error)
 	// RestorePage — see (api.v1.description).
-	RestorePage(context.Context, *connect.Request[v1.RestorePageRequest]) (*connect.Response[v1.RestorePageResponse], error)
+	RestorePage(context.Context, *v1.RestorePageRequest) (*v1.RestorePageResponse, error)
 	// PurgePage — see (api.v1.description).
-	PurgePage(context.Context, *connect.Request[v1.PurgePageRequest]) (*connect.Response[v1.PurgePageResponse], error)
+	PurgePage(context.Context, *v1.PurgePageRequest) (*v1.PurgePageResponse, error)
 	// EmptyTrash — see (api.v1.description).
-	EmptyTrash(context.Context, *connect.Request[v1.EmptyTrashRequest]) (*connect.Response[v1.EmptyTrashResponse], error)
+	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
 	// ClearPageContent — see (api.v1.description).
-	ClearPageContent(context.Context, *connect.Request[v1.ClearPageContentRequest]) (*connect.Response[v1.ClearPageContentResponse], error)
+	ClearPageContent(context.Context, *v1.ClearPageContentRequest) (*v1.ClearPageContentResponse, error)
 	// GenerateIdentifier — see (api.v1.description).
-	GenerateIdentifier(context.Context, *connect.Request[v1.GenerateIdentifierRequest]) (*connect.Response[v1.GenerateIdentifierResponse], error)
+	GenerateIdentifier(context.Context, *v1.GenerateIdentifierRequest) (*v1.GenerateIdentifierResponse, error)
 	// ListTemplates — see (api.v1.description).
-	ListTemplates(context.Context, *connect.Request[v1.ListTemplatesRequest]) (*connect.Response[v1.ListTemplatesResponse], error)
+	ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error)
 	// WatchPage — see (api.v1.description).
-	WatchPage(context.Context, *connect.Request[v1.WatchPageRequest]) (*connect.ServerStreamForClient[v1.WatchPageResponse], error)
+	WatchPage(context.Context, *v1.WatchPageRequest) (PageManagementServiceWatchPageClientStream, error)
 	// RenderMarkdown — see (api.v1.description).
-	RenderMarkdown(context.Context, *connect.Request[v1.RenderMarkdownRequest]) (*connect.Response[v1.RenderMarkdownResponse], error)
+	RenderMarkdown(context.Context, *v1.RenderMarkdownRequest) (*v1.RenderMarkdownResponse, error)
 	// ReadPageOutline — see (api.v1.description).
-	ReadPageOutline(context.Context, *connect.Request[v1.ReadPageOutlineRequest]) (*connect.Response[v1.ReadPageOutlineResponse], error)
+	ReadPageOutline(context.Context, *v1.ReadPageOutlineRequest) (*v1.ReadPageOutlineResponse, error)
 	// ReadPageSection — see (api.v1.description).
-	ReadPageSection(context.Context, *connect.Request[v1.ReadPageSectionRequest]) (*connect.Response[v1.ReadPageSectionResponse], error)
+	ReadPageSection(context.Context, *v1.ReadPageSectionRequest) (*v1.ReadPageSectionResponse, error)
 	// WritePageSection — see (api.v1.description).
-	WritePageSection(context.Context, *connect.Request[v1.WritePageSectionRequest]) (*connect.Response[v1.WritePageSectionResponse], error)
+	WritePageSection(context.Context, *v1.WritePageSectionRequest) (*v1.WritePageSectionResponse, error)
 }
 
 // NewPageManagementServiceClient constructs a client for the api.v1.PageManagementService service.
-// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
-// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewPageManagementServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) PageManagementServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &pageManagementServiceClient{
-		createPage: connect.NewClient[v1.CreatePageRequest, v1.CreatePageResponse](
-			httpClient,
-			baseURL+PageManagementServiceCreatePageProcedure,
-			connect.WithSchema(pageManagementServiceCreatePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		readPage: connect.NewClient[v1.ReadPageRequest, v1.ReadPageResponse](
-			httpClient,
-			baseURL+PageManagementServiceReadPageProcedure,
-			connect.WithSchema(pageManagementServiceReadPageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		renderPage: connect.NewClient[v1.RenderPageRequest, v1.RenderPageResponse](
-			httpClient,
-			baseURL+PageManagementServiceRenderPageProcedure,
-			connect.WithSchema(pageManagementServiceRenderPageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updatePage: connect.NewClient[v1.UpdatePageRequest, v1.UpdatePageResponse](
-			httpClient,
-			baseURL+PageManagementServiceUpdatePageProcedure,
-			connect.WithSchema(pageManagementServiceUpdatePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updatePageContent: connect.NewClient[v1.UpdatePageContentRequest, v1.UpdatePageContentResponse](
-			httpClient,
-			baseURL+PageManagementServiceUpdatePageContentProcedure,
-			connect.WithSchema(pageManagementServiceUpdatePageContentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updateWholePage: connect.NewClient[v1.UpdateWholePageRequest, v1.UpdateWholePageResponse](
-			httpClient,
-			baseURL+PageManagementServiceUpdateWholePageProcedure,
-			connect.WithSchema(pageManagementServiceUpdateWholePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deletePage: connect.NewClient[v1.DeletePageRequest, v1.DeletePageResponse](
-			httpClient,
-			baseURL+PageManagementServiceDeletePageProcedure,
-			connect.WithSchema(pageManagementServiceDeletePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listTrash: connect.NewClient[v1.ListTrashRequest, v1.ListTrashResponse](
-			httpClient,
-			baseURL+PageManagementServiceListTrashProcedure,
-			connect.WithSchema(pageManagementServiceListTrashMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		restorePage: connect.NewClient[v1.RestorePageRequest, v1.RestorePageResponse](
-			httpClient,
-			baseURL+PageManagementServiceRestorePageProcedure,
-			connect.WithSchema(pageManagementServiceRestorePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		purgePage: connect.NewClient[v1.PurgePageRequest, v1.PurgePageResponse](
-			httpClient,
-			baseURL+PageManagementServicePurgePageProcedure,
-			connect.WithSchema(pageManagementServicePurgePageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		emptyTrash: connect.NewClient[v1.EmptyTrashRequest, v1.EmptyTrashResponse](
-			httpClient,
-			baseURL+PageManagementServiceEmptyTrashProcedure,
-			connect.WithSchema(pageManagementServiceEmptyTrashMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		clearPageContent: connect.NewClient[v1.ClearPageContentRequest, v1.ClearPageContentResponse](
-			httpClient,
-			baseURL+PageManagementServiceClearPageContentProcedure,
-			connect.WithSchema(pageManagementServiceClearPageContentMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		generateIdentifier: connect.NewClient[v1.GenerateIdentifierRequest, v1.GenerateIdentifierResponse](
-			httpClient,
-			baseURL+PageManagementServiceGenerateIdentifierProcedure,
-			connect.WithSchema(pageManagementServiceGenerateIdentifierMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		listTemplates: connect.NewClient[v1.ListTemplatesRequest, v1.ListTemplatesResponse](
-			httpClient,
-			baseURL+PageManagementServiceListTemplatesProcedure,
-			connect.WithSchema(pageManagementServiceListTemplatesMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		watchPage: connect.NewClient[v1.WatchPageRequest, v1.WatchPageResponse](
-			httpClient,
-			baseURL+PageManagementServiceWatchPageProcedure,
-			connect.WithSchema(pageManagementServiceWatchPageMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		renderMarkdown: connect.NewClient[v1.RenderMarkdownRequest, v1.RenderMarkdownResponse](
-			httpClient,
-			baseURL+PageManagementServiceRenderMarkdownProcedure,
-			connect.WithSchema(pageManagementServiceRenderMarkdownMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		readPageOutline: connect.NewClient[v1.ReadPageOutlineRequest, v1.ReadPageOutlineResponse](
-			httpClient,
-			baseURL+PageManagementServiceReadPageOutlineProcedure,
-			connect.WithSchema(pageManagementServiceReadPageOutlineMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		readPageSection: connect.NewClient[v1.ReadPageSectionRequest, v1.ReadPageSectionResponse](
-			httpClient,
-			baseURL+PageManagementServiceReadPageSectionProcedure,
-			connect.WithSchema(pageManagementServiceReadPageSectionMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		writePageSection: connect.NewClient[v1.WritePageSectionRequest, v1.WritePageSectionResponse](
-			httpClient,
-			baseURL+PageManagementServiceWritePageSectionProcedure,
-			connect.WithSchema(pageManagementServiceWritePageSectionMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
+// Multiple service clients may share a single connect.Client.
+func NewPageManagementServiceClient(client *connect.Client) PageManagementServiceClient {
+	return &pageManagementServiceClient{client: client}
+}
+
+// PageManagementServiceWatchPageClientStream is the client stream for the PageManagementService's
+// WatchPage RPC.
+type PageManagementServiceWatchPageClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PageManagementServiceWatchPageClientStream) Receive() (*v1.WatchPageResponse, error) {
+	var res v1.WatchPageResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
 	}
+	return &res, nil
 }
 
-// pageManagementServiceClient implements PageManagementServiceClient.
-type pageManagementServiceClient struct {
-	createPage         *connect.Client[v1.CreatePageRequest, v1.CreatePageResponse]
-	readPage           *connect.Client[v1.ReadPageRequest, v1.ReadPageResponse]
-	renderPage         *connect.Client[v1.RenderPageRequest, v1.RenderPageResponse]
-	updatePage         *connect.Client[v1.UpdatePageRequest, v1.UpdatePageResponse]
-	updatePageContent  *connect.Client[v1.UpdatePageContentRequest, v1.UpdatePageContentResponse]
-	updateWholePage    *connect.Client[v1.UpdateWholePageRequest, v1.UpdateWholePageResponse]
-	deletePage         *connect.Client[v1.DeletePageRequest, v1.DeletePageResponse]
-	listTrash          *connect.Client[v1.ListTrashRequest, v1.ListTrashResponse]
-	restorePage        *connect.Client[v1.RestorePageRequest, v1.RestorePageResponse]
-	purgePage          *connect.Client[v1.PurgePageRequest, v1.PurgePageResponse]
-	emptyTrash         *connect.Client[v1.EmptyTrashRequest, v1.EmptyTrashResponse]
-	clearPageContent   *connect.Client[v1.ClearPageContentRequest, v1.ClearPageContentResponse]
-	generateIdentifier *connect.Client[v1.GenerateIdentifierRequest, v1.GenerateIdentifierResponse]
-	listTemplates      *connect.Client[v1.ListTemplatesRequest, v1.ListTemplatesResponse]
-	watchPage          *connect.Client[v1.WatchPageRequest, v1.WatchPageResponse]
-	renderMarkdown     *connect.Client[v1.RenderMarkdownRequest, v1.RenderMarkdownResponse]
-	readPageOutline    *connect.Client[v1.ReadPageOutlineRequest, v1.ReadPageOutlineResponse]
-	readPageSection    *connect.Client[v1.ReadPageSectionRequest, v1.ReadPageSectionResponse]
-	writePageSection   *connect.Client[v1.WritePageSectionRequest, v1.WritePageSectionResponse]
-}
-
-// CreatePage calls api.v1.PageManagementService.CreatePage.
-func (c *pageManagementServiceClient) CreatePage(ctx context.Context, req *connect.Request[v1.CreatePageRequest]) (*connect.Response[v1.CreatePageResponse], error) {
-	return c.createPage.CallUnary(ctx, req)
-}
-
-// ReadPage calls api.v1.PageManagementService.ReadPage.
-func (c *pageManagementServiceClient) ReadPage(ctx context.Context, req *connect.Request[v1.ReadPageRequest]) (*connect.Response[v1.ReadPageResponse], error) {
-	return c.readPage.CallUnary(ctx, req)
-}
-
-// RenderPage calls api.v1.PageManagementService.RenderPage.
-func (c *pageManagementServiceClient) RenderPage(ctx context.Context, req *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error) {
-	return c.renderPage.CallUnary(ctx, req)
-}
-
-// UpdatePage calls api.v1.PageManagementService.UpdatePage.
-func (c *pageManagementServiceClient) UpdatePage(ctx context.Context, req *connect.Request[v1.UpdatePageRequest]) (*connect.Response[v1.UpdatePageResponse], error) {
-	return c.updatePage.CallUnary(ctx, req)
-}
-
-// UpdatePageContent calls api.v1.PageManagementService.UpdatePageContent.
-func (c *pageManagementServiceClient) UpdatePageContent(ctx context.Context, req *connect.Request[v1.UpdatePageContentRequest]) (*connect.Response[v1.UpdatePageContentResponse], error) {
-	return c.updatePageContent.CallUnary(ctx, req)
-}
-
-// UpdateWholePage calls api.v1.PageManagementService.UpdateWholePage.
-func (c *pageManagementServiceClient) UpdateWholePage(ctx context.Context, req *connect.Request[v1.UpdateWholePageRequest]) (*connect.Response[v1.UpdateWholePageResponse], error) {
-	return c.updateWholePage.CallUnary(ctx, req)
-}
-
-// DeletePage calls api.v1.PageManagementService.DeletePage.
-func (c *pageManagementServiceClient) DeletePage(ctx context.Context, req *connect.Request[v1.DeletePageRequest]) (*connect.Response[v1.DeletePageResponse], error) {
-	return c.deletePage.CallUnary(ctx, req)
-}
-
-// ListTrash calls api.v1.PageManagementService.ListTrash.
-func (c *pageManagementServiceClient) ListTrash(ctx context.Context, req *connect.Request[v1.ListTrashRequest]) (*connect.Response[v1.ListTrashResponse], error) {
-	return c.listTrash.CallUnary(ctx, req)
-}
-
-// RestorePage calls api.v1.PageManagementService.RestorePage.
-func (c *pageManagementServiceClient) RestorePage(ctx context.Context, req *connect.Request[v1.RestorePageRequest]) (*connect.Response[v1.RestorePageResponse], error) {
-	return c.restorePage.CallUnary(ctx, req)
-}
-
-// PurgePage calls api.v1.PageManagementService.PurgePage.
-func (c *pageManagementServiceClient) PurgePage(ctx context.Context, req *connect.Request[v1.PurgePageRequest]) (*connect.Response[v1.PurgePageResponse], error) {
-	return c.purgePage.CallUnary(ctx, req)
-}
-
-// EmptyTrash calls api.v1.PageManagementService.EmptyTrash.
-func (c *pageManagementServiceClient) EmptyTrash(ctx context.Context, req *connect.Request[v1.EmptyTrashRequest]) (*connect.Response[v1.EmptyTrashResponse], error) {
-	return c.emptyTrash.CallUnary(ctx, req)
-}
-
-// ClearPageContent calls api.v1.PageManagementService.ClearPageContent.
-func (c *pageManagementServiceClient) ClearPageContent(ctx context.Context, req *connect.Request[v1.ClearPageContentRequest]) (*connect.Response[v1.ClearPageContentResponse], error) {
-	return c.clearPageContent.CallUnary(ctx, req)
-}
-
-// GenerateIdentifier calls api.v1.PageManagementService.GenerateIdentifier.
-func (c *pageManagementServiceClient) GenerateIdentifier(ctx context.Context, req *connect.Request[v1.GenerateIdentifierRequest]) (*connect.Response[v1.GenerateIdentifierResponse], error) {
-	return c.generateIdentifier.CallUnary(ctx, req)
-}
-
-// ListTemplates calls api.v1.PageManagementService.ListTemplates.
-func (c *pageManagementServiceClient) ListTemplates(ctx context.Context, req *connect.Request[v1.ListTemplatesRequest]) (*connect.Response[v1.ListTemplatesResponse], error) {
-	return c.listTemplates.CallUnary(ctx, req)
-}
-
-// WatchPage calls api.v1.PageManagementService.WatchPage.
-func (c *pageManagementServiceClient) WatchPage(ctx context.Context, req *connect.Request[v1.WatchPageRequest]) (*connect.ServerStreamForClient[v1.WatchPageResponse], error) {
-	return c.watchPage.CallServerStream(ctx, req)
-}
-
-// RenderMarkdown calls api.v1.PageManagementService.RenderMarkdown.
-func (c *pageManagementServiceClient) RenderMarkdown(ctx context.Context, req *connect.Request[v1.RenderMarkdownRequest]) (*connect.Response[v1.RenderMarkdownResponse], error) {
-	return c.renderMarkdown.CallUnary(ctx, req)
-}
-
-// ReadPageOutline calls api.v1.PageManagementService.ReadPageOutline.
-func (c *pageManagementServiceClient) ReadPageOutline(ctx context.Context, req *connect.Request[v1.ReadPageOutlineRequest]) (*connect.Response[v1.ReadPageOutlineResponse], error) {
-	return c.readPageOutline.CallUnary(ctx, req)
-}
-
-// ReadPageSection calls api.v1.PageManagementService.ReadPageSection.
-func (c *pageManagementServiceClient) ReadPageSection(ctx context.Context, req *connect.Request[v1.ReadPageSectionRequest]) (*connect.Response[v1.ReadPageSectionResponse], error) {
-	return c.readPageSection.CallUnary(ctx, req)
-}
-
-// WritePageSection calls api.v1.PageManagementService.WritePageSection.
-func (c *pageManagementServiceClient) WritePageSection(ctx context.Context, req *connect.Request[v1.WritePageSectionRequest]) (*connect.Response[v1.WritePageSectionResponse], error) {
-	return c.writePageSection.CallUnary(ctx, req)
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PageManagementServiceWatchPageClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // PageManagementServiceHandler is an implementation of the api.v1.PageManagementService service.
 type PageManagementServiceHandler interface {
 	// CreatePage — see (api.v1.description).
-	CreatePage(context.Context, *connect.Request[v1.CreatePageRequest]) (*connect.Response[v1.CreatePageResponse], error)
+	CreatePage(context.Context, *v1.CreatePageRequest) (*v1.CreatePageResponse, error)
 	// ReadPage — see (api.v1.description).
-	ReadPage(context.Context, *connect.Request[v1.ReadPageRequest]) (*connect.Response[v1.ReadPageResponse], error)
+	ReadPage(context.Context, *v1.ReadPageRequest) (*v1.ReadPageResponse, error)
 	// RenderPage — see (api.v1.description).
-	RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error)
+	RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error)
 	// UpdatePage — see (api.v1.description).
-	UpdatePage(context.Context, *connect.Request[v1.UpdatePageRequest]) (*connect.Response[v1.UpdatePageResponse], error)
+	UpdatePage(context.Context, *v1.UpdatePageRequest) (*v1.UpdatePageResponse, error)
 	// UpdatePageContent — see (api.v1.description).
-	UpdatePageContent(context.Context, *connect.Request[v1.UpdatePageContentRequest]) (*connect.Response[v1.UpdatePageContentResponse], error)
+	UpdatePageContent(context.Context, *v1.UpdatePageContentRequest) (*v1.UpdatePageContentResponse, error)
 	// UpdateWholePage — see (api.v1.description).
-	UpdateWholePage(context.Context, *connect.Request[v1.UpdateWholePageRequest]) (*connect.Response[v1.UpdateWholePageResponse], error)
+	UpdateWholePage(context.Context, *v1.UpdateWholePageRequest) (*v1.UpdateWholePageResponse, error)
 	// DeletePage — see (api.v1.description).
-	DeletePage(context.Context, *connect.Request[v1.DeletePageRequest]) (*connect.Response[v1.DeletePageResponse], error)
+	DeletePage(context.Context, *v1.DeletePageRequest) (*v1.DeletePageResponse, error)
 	// ListTrash — see (api.v1.description).
-	ListTrash(context.Context, *connect.Request[v1.ListTrashRequest]) (*connect.Response[v1.ListTrashResponse], error)
+	ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error)
 	// RestorePage — see (api.v1.description).
-	RestorePage(context.Context, *connect.Request[v1.RestorePageRequest]) (*connect.Response[v1.RestorePageResponse], error)
+	RestorePage(context.Context, *v1.RestorePageRequest) (*v1.RestorePageResponse, error)
 	// PurgePage — see (api.v1.description).
-	PurgePage(context.Context, *connect.Request[v1.PurgePageRequest]) (*connect.Response[v1.PurgePageResponse], error)
+	PurgePage(context.Context, *v1.PurgePageRequest) (*v1.PurgePageResponse, error)
 	// EmptyTrash — see (api.v1.description).
-	EmptyTrash(context.Context, *connect.Request[v1.EmptyTrashRequest]) (*connect.Response[v1.EmptyTrashResponse], error)
+	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
 	// ClearPageContent — see (api.v1.description).
-	ClearPageContent(context.Context, *connect.Request[v1.ClearPageContentRequest]) (*connect.Response[v1.ClearPageContentResponse], error)
+	ClearPageContent(context.Context, *v1.ClearPageContentRequest) (*v1.ClearPageContentResponse, error)
 	// GenerateIdentifier — see (api.v1.description).
-	GenerateIdentifier(context.Context, *connect.Request[v1.GenerateIdentifierRequest]) (*connect.Response[v1.GenerateIdentifierResponse], error)
+	GenerateIdentifier(context.Context, *v1.GenerateIdentifierRequest) (*v1.GenerateIdentifierResponse, error)
 	// ListTemplates — see (api.v1.description).
-	ListTemplates(context.Context, *connect.Request[v1.ListTemplatesRequest]) (*connect.Response[v1.ListTemplatesResponse], error)
+	ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error)
 	// WatchPage — see (api.v1.description).
-	WatchPage(context.Context, *connect.Request[v1.WatchPageRequest], *connect.ServerStream[v1.WatchPageResponse]) error
+	WatchPage(context.Context, *v1.WatchPageRequest, PageManagementServiceWatchPageServerStream) error
 	// RenderMarkdown — see (api.v1.description).
-	RenderMarkdown(context.Context, *connect.Request[v1.RenderMarkdownRequest]) (*connect.Response[v1.RenderMarkdownResponse], error)
+	RenderMarkdown(context.Context, *v1.RenderMarkdownRequest) (*v1.RenderMarkdownResponse, error)
 	// ReadPageOutline — see (api.v1.description).
-	ReadPageOutline(context.Context, *connect.Request[v1.ReadPageOutlineRequest]) (*connect.Response[v1.ReadPageOutlineResponse], error)
+	ReadPageOutline(context.Context, *v1.ReadPageOutlineRequest) (*v1.ReadPageOutlineResponse, error)
 	// ReadPageSection — see (api.v1.description).
-	ReadPageSection(context.Context, *connect.Request[v1.ReadPageSectionRequest]) (*connect.Response[v1.ReadPageSectionResponse], error)
+	ReadPageSection(context.Context, *v1.ReadPageSectionRequest) (*v1.ReadPageSectionResponse, error)
 	// WritePageSection — see (api.v1.description).
-	WritePageSection(context.Context, *connect.Request[v1.WritePageSectionRequest]) (*connect.Response[v1.WritePageSectionResponse], error)
+	WritePageSection(context.Context, *v1.WritePageSectionRequest) (*v1.WritePageSectionResponse, error)
 }
 
-// NewPageManagementServiceHandler builds an HTTP handler from the service implementation. It
-// returns the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewPageManagementServiceHandler(svc PageManagementServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	pageManagementServiceCreatePageHandler := connect.NewUnaryHandler(
-		PageManagementServiceCreatePageProcedure,
-		svc.CreatePage,
-		connect.WithSchema(pageManagementServiceCreatePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterPageManagementServiceHandler registers svc as the api.v1.PageManagementService
+// implementation on server.
+func RegisterPageManagementServiceHandler(server *connect.Server, svc PageManagementServiceHandler) {
+	adapter := pageManagementServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: pageManagementServiceCreatePageSpec(), Handler: adapter.createPage},
+		connect.Method{Spec: pageManagementServiceReadPageSpec(), Handler: adapter.readPage},
+		connect.Method{Spec: pageManagementServiceRenderPageSpec(), Handler: adapter.renderPage},
+		connect.Method{Spec: pageManagementServiceUpdatePageSpec(), Handler: adapter.updatePage},
+		connect.Method{Spec: pageManagementServiceUpdatePageContentSpec(), Handler: adapter.updatePageContent},
+		connect.Method{Spec: pageManagementServiceUpdateWholePageSpec(), Handler: adapter.updateWholePage},
+		connect.Method{Spec: pageManagementServiceDeletePageSpec(), Handler: adapter.deletePage},
+		connect.Method{Spec: pageManagementServiceListTrashSpec(), Handler: adapter.listTrash},
+		connect.Method{Spec: pageManagementServiceRestorePageSpec(), Handler: adapter.restorePage},
+		connect.Method{Spec: pageManagementServicePurgePageSpec(), Handler: adapter.purgePage},
+		connect.Method{Spec: pageManagementServiceEmptyTrashSpec(), Handler: adapter.emptyTrash},
+		connect.Method{Spec: pageManagementServiceClearPageContentSpec(), Handler: adapter.clearPageContent},
+		connect.Method{Spec: pageManagementServiceGenerateIdentifierSpec(), Handler: adapter.generateIdentifier},
+		connect.Method{Spec: pageManagementServiceListTemplatesSpec(), Handler: adapter.listTemplates},
+		connect.Method{Spec: pageManagementServiceWatchPageSpec(), Handler: adapter.watchPage},
+		connect.Method{Spec: pageManagementServiceRenderMarkdownSpec(), Handler: adapter.renderMarkdown},
+		connect.Method{Spec: pageManagementServiceReadPageOutlineSpec(), Handler: adapter.readPageOutline},
+		connect.Method{Spec: pageManagementServiceReadPageSectionSpec(), Handler: adapter.readPageSection},
+		connect.Method{Spec: pageManagementServiceWritePageSectionSpec(), Handler: adapter.writePageSection},
 	)
-	pageManagementServiceReadPageHandler := connect.NewUnaryHandler(
-		PageManagementServiceReadPageProcedure,
-		svc.ReadPage,
-		connect.WithSchema(pageManagementServiceReadPageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceRenderPageHandler := connect.NewUnaryHandler(
-		PageManagementServiceRenderPageProcedure,
-		svc.RenderPage,
-		connect.WithSchema(pageManagementServiceRenderPageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceUpdatePageHandler := connect.NewUnaryHandler(
-		PageManagementServiceUpdatePageProcedure,
-		svc.UpdatePage,
-		connect.WithSchema(pageManagementServiceUpdatePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceUpdatePageContentHandler := connect.NewUnaryHandler(
-		PageManagementServiceUpdatePageContentProcedure,
-		svc.UpdatePageContent,
-		connect.WithSchema(pageManagementServiceUpdatePageContentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceUpdateWholePageHandler := connect.NewUnaryHandler(
-		PageManagementServiceUpdateWholePageProcedure,
-		svc.UpdateWholePage,
-		connect.WithSchema(pageManagementServiceUpdateWholePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceDeletePageHandler := connect.NewUnaryHandler(
-		PageManagementServiceDeletePageProcedure,
-		svc.DeletePage,
-		connect.WithSchema(pageManagementServiceDeletePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceListTrashHandler := connect.NewUnaryHandler(
-		PageManagementServiceListTrashProcedure,
-		svc.ListTrash,
-		connect.WithSchema(pageManagementServiceListTrashMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceRestorePageHandler := connect.NewUnaryHandler(
-		PageManagementServiceRestorePageProcedure,
-		svc.RestorePage,
-		connect.WithSchema(pageManagementServiceRestorePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServicePurgePageHandler := connect.NewUnaryHandler(
-		PageManagementServicePurgePageProcedure,
-		svc.PurgePage,
-		connect.WithSchema(pageManagementServicePurgePageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceEmptyTrashHandler := connect.NewUnaryHandler(
-		PageManagementServiceEmptyTrashProcedure,
-		svc.EmptyTrash,
-		connect.WithSchema(pageManagementServiceEmptyTrashMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceClearPageContentHandler := connect.NewUnaryHandler(
-		PageManagementServiceClearPageContentProcedure,
-		svc.ClearPageContent,
-		connect.WithSchema(pageManagementServiceClearPageContentMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceGenerateIdentifierHandler := connect.NewUnaryHandler(
-		PageManagementServiceGenerateIdentifierProcedure,
-		svc.GenerateIdentifier,
-		connect.WithSchema(pageManagementServiceGenerateIdentifierMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceListTemplatesHandler := connect.NewUnaryHandler(
-		PageManagementServiceListTemplatesProcedure,
-		svc.ListTemplates,
-		connect.WithSchema(pageManagementServiceListTemplatesMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceWatchPageHandler := connect.NewServerStreamHandler(
-		PageManagementServiceWatchPageProcedure,
-		svc.WatchPage,
-		connect.WithSchema(pageManagementServiceWatchPageMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceRenderMarkdownHandler := connect.NewUnaryHandler(
-		PageManagementServiceRenderMarkdownProcedure,
-		svc.RenderMarkdown,
-		connect.WithSchema(pageManagementServiceRenderMarkdownMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceReadPageOutlineHandler := connect.NewUnaryHandler(
-		PageManagementServiceReadPageOutlineProcedure,
-		svc.ReadPageOutline,
-		connect.WithSchema(pageManagementServiceReadPageOutlineMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceReadPageSectionHandler := connect.NewUnaryHandler(
-		PageManagementServiceReadPageSectionProcedure,
-		svc.ReadPageSection,
-		connect.WithSchema(pageManagementServiceReadPageSectionMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	pageManagementServiceWritePageSectionHandler := connect.NewUnaryHandler(
-		PageManagementServiceWritePageSectionProcedure,
-		svc.WritePageSection,
-		connect.WithSchema(pageManagementServiceWritePageSectionMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.PageManagementService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case PageManagementServiceCreatePageProcedure:
-			pageManagementServiceCreatePageHandler.ServeHTTP(w, r)
-		case PageManagementServiceReadPageProcedure:
-			pageManagementServiceReadPageHandler.ServeHTTP(w, r)
-		case PageManagementServiceRenderPageProcedure:
-			pageManagementServiceRenderPageHandler.ServeHTTP(w, r)
-		case PageManagementServiceUpdatePageProcedure:
-			pageManagementServiceUpdatePageHandler.ServeHTTP(w, r)
-		case PageManagementServiceUpdatePageContentProcedure:
-			pageManagementServiceUpdatePageContentHandler.ServeHTTP(w, r)
-		case PageManagementServiceUpdateWholePageProcedure:
-			pageManagementServiceUpdateWholePageHandler.ServeHTTP(w, r)
-		case PageManagementServiceDeletePageProcedure:
-			pageManagementServiceDeletePageHandler.ServeHTTP(w, r)
-		case PageManagementServiceListTrashProcedure:
-			pageManagementServiceListTrashHandler.ServeHTTP(w, r)
-		case PageManagementServiceRestorePageProcedure:
-			pageManagementServiceRestorePageHandler.ServeHTTP(w, r)
-		case PageManagementServicePurgePageProcedure:
-			pageManagementServicePurgePageHandler.ServeHTTP(w, r)
-		case PageManagementServiceEmptyTrashProcedure:
-			pageManagementServiceEmptyTrashHandler.ServeHTTP(w, r)
-		case PageManagementServiceClearPageContentProcedure:
-			pageManagementServiceClearPageContentHandler.ServeHTTP(w, r)
-		case PageManagementServiceGenerateIdentifierProcedure:
-			pageManagementServiceGenerateIdentifierHandler.ServeHTTP(w, r)
-		case PageManagementServiceListTemplatesProcedure:
-			pageManagementServiceListTemplatesHandler.ServeHTTP(w, r)
-		case PageManagementServiceWatchPageProcedure:
-			pageManagementServiceWatchPageHandler.ServeHTTP(w, r)
-		case PageManagementServiceRenderMarkdownProcedure:
-			pageManagementServiceRenderMarkdownHandler.ServeHTTP(w, r)
-		case PageManagementServiceReadPageOutlineProcedure:
-			pageManagementServiceReadPageOutlineHandler.ServeHTTP(w, r)
-		case PageManagementServiceReadPageSectionProcedure:
-			pageManagementServiceReadPageSectionHandler.ServeHTTP(w, r)
-		case PageManagementServiceWritePageSectionProcedure:
-			pageManagementServiceWritePageSectionHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
+}
+
+// PageManagementServiceWatchPageServerStream is the server stream for the PageManagementService's
+// WatchPage RPC.
+type PageManagementServiceWatchPageServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PageManagementServiceWatchPageServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PageManagementServiceWatchPageServerStream) Send(res *v1.WatchPageResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPageManagementServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedPageManagementServiceHandler struct{}
 
-func (UnimplementedPageManagementServiceHandler) CreatePage(context.Context, *connect.Request[v1.CreatePageRequest]) (*connect.Response[v1.CreatePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.CreatePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) CreatePage(context.Context, *v1.CreatePageRequest) (*v1.CreatePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.CreatePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ReadPage(context.Context, *connect.Request[v1.ReadPageRequest]) (*connect.Response[v1.ReadPageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ReadPage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ReadPage(context.Context, *v1.ReadPageRequest) (*v1.ReadPageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ReadPage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.RenderPage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.RenderPage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) UpdatePage(context.Context, *connect.Request[v1.UpdatePageRequest]) (*connect.Response[v1.UpdatePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.UpdatePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) UpdatePage(context.Context, *v1.UpdatePageRequest) (*v1.UpdatePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.UpdatePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) UpdatePageContent(context.Context, *connect.Request[v1.UpdatePageContentRequest]) (*connect.Response[v1.UpdatePageContentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.UpdatePageContent is not implemented"))
+func (UnimplementedPageManagementServiceHandler) UpdatePageContent(context.Context, *v1.UpdatePageContentRequest) (*v1.UpdatePageContentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.UpdatePageContent is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) UpdateWholePage(context.Context, *connect.Request[v1.UpdateWholePageRequest]) (*connect.Response[v1.UpdateWholePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.UpdateWholePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) UpdateWholePage(context.Context, *v1.UpdateWholePageRequest) (*v1.UpdateWholePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.UpdateWholePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) DeletePage(context.Context, *connect.Request[v1.DeletePageRequest]) (*connect.Response[v1.DeletePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.DeletePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) DeletePage(context.Context, *v1.DeletePageRequest) (*v1.DeletePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.DeletePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ListTrash(context.Context, *connect.Request[v1.ListTrashRequest]) (*connect.Response[v1.ListTrashResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ListTrash is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ListTrash is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) RestorePage(context.Context, *connect.Request[v1.RestorePageRequest]) (*connect.Response[v1.RestorePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.RestorePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) RestorePage(context.Context, *v1.RestorePageRequest) (*v1.RestorePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.RestorePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) PurgePage(context.Context, *connect.Request[v1.PurgePageRequest]) (*connect.Response[v1.PurgePageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.PurgePage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) PurgePage(context.Context, *v1.PurgePageRequest) (*v1.PurgePageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.PurgePage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) EmptyTrash(context.Context, *connect.Request[v1.EmptyTrashRequest]) (*connect.Response[v1.EmptyTrashResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.EmptyTrash is not implemented"))
+func (UnimplementedPageManagementServiceHandler) EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.EmptyTrash is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ClearPageContent(context.Context, *connect.Request[v1.ClearPageContentRequest]) (*connect.Response[v1.ClearPageContentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ClearPageContent is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ClearPageContent(context.Context, *v1.ClearPageContentRequest) (*v1.ClearPageContentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ClearPageContent is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) GenerateIdentifier(context.Context, *connect.Request[v1.GenerateIdentifierRequest]) (*connect.Response[v1.GenerateIdentifierResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.GenerateIdentifier is not implemented"))
+func (UnimplementedPageManagementServiceHandler) GenerateIdentifier(context.Context, *v1.GenerateIdentifierRequest) (*v1.GenerateIdentifierResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.GenerateIdentifier is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ListTemplates(context.Context, *connect.Request[v1.ListTemplatesRequest]) (*connect.Response[v1.ListTemplatesResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ListTemplates is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ListTemplates is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) WatchPage(context.Context, *connect.Request[v1.WatchPageRequest], *connect.ServerStream[v1.WatchPageResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.WatchPage is not implemented"))
+func (UnimplementedPageManagementServiceHandler) WatchPage(context.Context, *v1.WatchPageRequest, PageManagementServiceWatchPageServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.WatchPage is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) RenderMarkdown(context.Context, *connect.Request[v1.RenderMarkdownRequest]) (*connect.Response[v1.RenderMarkdownResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.RenderMarkdown is not implemented"))
+func (UnimplementedPageManagementServiceHandler) RenderMarkdown(context.Context, *v1.RenderMarkdownRequest) (*v1.RenderMarkdownResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.RenderMarkdown is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ReadPageOutline(context.Context, *connect.Request[v1.ReadPageOutlineRequest]) (*connect.Response[v1.ReadPageOutlineResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ReadPageOutline is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ReadPageOutline(context.Context, *v1.ReadPageOutlineRequest) (*v1.ReadPageOutlineResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ReadPageOutline is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) ReadPageSection(context.Context, *connect.Request[v1.ReadPageSectionRequest]) (*connect.Response[v1.ReadPageSectionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.ReadPageSection is not implemented"))
+func (UnimplementedPageManagementServiceHandler) ReadPageSection(context.Context, *v1.ReadPageSectionRequest) (*v1.ReadPageSectionResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.ReadPageSection is not implemented")
 }
 
-func (UnimplementedPageManagementServiceHandler) WritePageSection(context.Context, *connect.Request[v1.WritePageSectionRequest]) (*connect.Response[v1.WritePageSectionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.PageManagementService.WritePageSection is not implemented"))
+func (UnimplementedPageManagementServiceHandler) WritePageSection(context.Context, *v1.WritePageSectionRequest) (*v1.WritePageSectionResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.PageManagementService.WritePageSection is not implemented")
+}
+
+type pageManagementServiceClient struct {
+	client *connect.Client
+}
+
+func (c *pageManagementServiceClient) CreatePage(ctx context.Context, req *v1.CreatePageRequest) (*v1.CreatePageResponse, error) {
+	var res v1.CreatePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceCreatePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ReadPage(ctx context.Context, req *v1.ReadPageRequest) (*v1.ReadPageResponse, error) {
+	var res v1.ReadPageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceReadPageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) RenderPage(ctx context.Context, req *v1.RenderPageRequest) (*v1.RenderPageResponse, error) {
+	var res v1.RenderPageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceRenderPageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) UpdatePage(ctx context.Context, req *v1.UpdatePageRequest) (*v1.UpdatePageResponse, error) {
+	var res v1.UpdatePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceUpdatePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) UpdatePageContent(ctx context.Context, req *v1.UpdatePageContentRequest) (*v1.UpdatePageContentResponse, error) {
+	var res v1.UpdatePageContentResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceUpdatePageContentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) UpdateWholePage(ctx context.Context, req *v1.UpdateWholePageRequest) (*v1.UpdateWholePageResponse, error) {
+	var res v1.UpdateWholePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceUpdateWholePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) DeletePage(ctx context.Context, req *v1.DeletePageRequest) (*v1.DeletePageResponse, error) {
+	var res v1.DeletePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceDeletePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ListTrash(ctx context.Context, req *v1.ListTrashRequest) (*v1.ListTrashResponse, error) {
+	var res v1.ListTrashResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceListTrashSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) RestorePage(ctx context.Context, req *v1.RestorePageRequest) (*v1.RestorePageResponse, error) {
+	var res v1.RestorePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceRestorePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) PurgePage(ctx context.Context, req *v1.PurgePageRequest) (*v1.PurgePageResponse, error) {
+	var res v1.PurgePageResponse
+	if err := c.client.CallUnary(ctx, pageManagementServicePurgePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) EmptyTrash(ctx context.Context, req *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
+	var res v1.EmptyTrashResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceEmptyTrashSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ClearPageContent(ctx context.Context, req *v1.ClearPageContentRequest) (*v1.ClearPageContentResponse, error) {
+	var res v1.ClearPageContentResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceClearPageContentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) GenerateIdentifier(ctx context.Context, req *v1.GenerateIdentifierRequest) (*v1.GenerateIdentifierResponse, error) {
+	var res v1.GenerateIdentifierResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceGenerateIdentifierSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ListTemplates(ctx context.Context, req *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error) {
+	var res v1.ListTemplatesResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceListTemplatesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) WatchPage(ctx context.Context, req *v1.WatchPageRequest) (PageManagementServiceWatchPageClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, pageManagementServiceWatchPageSpec(), req)
+	if err != nil {
+		return PageManagementServiceWatchPageClientStream{}, err
+	}
+	return PageManagementServiceWatchPageClientStream{stream: stream}, nil
+}
+
+func (c *pageManagementServiceClient) RenderMarkdown(ctx context.Context, req *v1.RenderMarkdownRequest) (*v1.RenderMarkdownResponse, error) {
+	var res v1.RenderMarkdownResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceRenderMarkdownSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ReadPageOutline(ctx context.Context, req *v1.ReadPageOutlineRequest) (*v1.ReadPageOutlineResponse, error) {
+	var res v1.ReadPageOutlineResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceReadPageOutlineSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) ReadPageSection(ctx context.Context, req *v1.ReadPageSectionRequest) (*v1.ReadPageSectionResponse, error) {
+	var res v1.ReadPageSectionResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceReadPageSectionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pageManagementServiceClient) WritePageSection(ctx context.Context, req *v1.WritePageSectionRequest) (*v1.WritePageSectionResponse, error) {
+	var res v1.WritePageSectionResponse
+	if err := c.client.CallUnary(ctx, pageManagementServiceWritePageSectionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type pageManagementServiceHandler struct{ svc PageManagementServiceHandler }
+
+func (h pageManagementServiceHandler) createPage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreatePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreatePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) readPage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReadPageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReadPage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) renderPage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenderPageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenderPage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) updatePage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdatePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) updatePageContent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatePageContentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdatePageContent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) updateWholePage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateWholePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateWholePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) deletePage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeletePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeletePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) listTrash(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTrashRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTrash(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) restorePage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestorePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestorePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) purgePage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PurgePageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PurgePage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) emptyTrash(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EmptyTrashRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EmptyTrash(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) clearPageContent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClearPageContentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClearPageContent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) generateIdentifier(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GenerateIdentifierRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GenerateIdentifier(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) listTemplates(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTemplatesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTemplates(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) watchPage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchPageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchPage(ctx, &req, PageManagementServiceWatchPageServerStream{stream: stream})
+}
+
+func (h pageManagementServiceHandler) renderMarkdown(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenderMarkdownRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenderMarkdown(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) readPageOutline(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReadPageOutlineRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReadPageOutline(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) readPageSection(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReadPageSectionRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReadPageSection(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pageManagementServiceHandler) writePageSection(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WritePageSectionRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.WritePageSection(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

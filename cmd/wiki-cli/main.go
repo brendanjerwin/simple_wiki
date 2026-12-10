@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"connectrpc.com/grpcreflect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/grpcreflect/v2"
 	// Blank imports register all wiki API proto types in protoregistry.GlobalFiles / GlobalTypes.
 	_ "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/pelletier/go-toml/v2"
@@ -657,9 +659,9 @@ func toJSON(input string) ([]byte, error) {
 
 // listServicesFromReflection contacts the server reflection API and returns service names.
 func listServicesFromReflection(ctx context.Context, baseURL string) ([]protoreflect.FullName, error) {
-	client := grpcreflect.NewClient(http.DefaultClient, baseURL)
+	client := grpcreflect.NewClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, baseURL)))
 	stream := client.NewStream(ctx)
-	defer func() { _, _ = stream.Close() }()
+	defer func() { _ = stream.Close() }()
 	return stream.ListServices()
 }
 

@@ -5,272 +5,291 @@
 package apiv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// AgentMetadataServiceName is the fully-qualified name of the AgentMetadataService service.
 	AgentMetadataServiceName = "api.v1.AgentMetadataService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AgentMetadataServiceListSchedulesProcedure is the fully-qualified name of the
-	// AgentMetadataService's ListSchedules RPC.
+	// AgentMetadataServiceListSchedulesProcedure is the procedure name of the AgentMetadataService's
+	// ListSchedules RPC.
 	AgentMetadataServiceListSchedulesProcedure = "/api.v1.AgentMetadataService/ListSchedules"
-	// AgentMetadataServiceUpsertScheduleProcedure is the fully-qualified name of the
-	// AgentMetadataService's UpsertSchedule RPC.
+	// AgentMetadataServiceUpsertScheduleProcedure is the procedure name of the AgentMetadataService's
+	// UpsertSchedule RPC.
 	AgentMetadataServiceUpsertScheduleProcedure = "/api.v1.AgentMetadataService/UpsertSchedule"
-	// AgentMetadataServiceDeleteScheduleProcedure is the fully-qualified name of the
-	// AgentMetadataService's DeleteSchedule RPC.
+	// AgentMetadataServiceDeleteScheduleProcedure is the procedure name of the AgentMetadataService's
+	// DeleteSchedule RPC.
 	AgentMetadataServiceDeleteScheduleProcedure = "/api.v1.AgentMetadataService/DeleteSchedule"
-	// AgentMetadataServiceGetChatContextProcedure is the fully-qualified name of the
-	// AgentMetadataService's GetChatContext RPC.
+	// AgentMetadataServiceGetChatContextProcedure is the procedure name of the AgentMetadataService's
+	// GetChatContext RPC.
 	AgentMetadataServiceGetChatContextProcedure = "/api.v1.AgentMetadataService/GetChatContext"
-	// AgentMetadataServiceUpdateChatContextProcedure is the fully-qualified name of the
+	// AgentMetadataServiceUpdateChatContextProcedure is the procedure name of the
 	// AgentMetadataService's UpdateChatContext RPC.
 	AgentMetadataServiceUpdateChatContextProcedure = "/api.v1.AgentMetadataService/UpdateChatContext"
-	// AgentMetadataServiceAppendBackgroundActivitySummaryProcedure is the fully-qualified name of the
+	// AgentMetadataServiceAppendBackgroundActivitySummaryProcedure is the procedure name of the
 	// AgentMetadataService's AppendBackgroundActivitySummary RPC.
 	AgentMetadataServiceAppendBackgroundActivitySummaryProcedure = "/api.v1.AgentMetadataService/AppendBackgroundActivitySummary"
 )
 
-// These variables are the protoreflect.Descriptor objects for the RPCs defined in this package.
 var (
-	agentMetadataServiceServiceDescriptor                               = v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService")
-	agentMetadataServiceListSchedulesMethodDescriptor                   = agentMetadataServiceServiceDescriptor.Methods().ByName("ListSchedules")
-	agentMetadataServiceUpsertScheduleMethodDescriptor                  = agentMetadataServiceServiceDescriptor.Methods().ByName("UpsertSchedule")
-	agentMetadataServiceDeleteScheduleMethodDescriptor                  = agentMetadataServiceServiceDescriptor.Methods().ByName("DeleteSchedule")
-	agentMetadataServiceGetChatContextMethodDescriptor                  = agentMetadataServiceServiceDescriptor.Methods().ByName("GetChatContext")
-	agentMetadataServiceUpdateChatContextMethodDescriptor               = agentMetadataServiceServiceDescriptor.Methods().ByName("UpdateChatContext")
-	agentMetadataServiceAppendBackgroundActivitySummaryMethodDescriptor = agentMetadataServiceServiceDescriptor.Methods().ByName("AppendBackgroundActivitySummary")
+	agentMetadataServiceListSchedulesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("ListSchedules"),
+			Procedure:  AgentMetadataServiceListSchedulesProcedure,
+		}
+	})
+	agentMetadataServiceUpsertScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("UpsertSchedule"),
+			Procedure:  AgentMetadataServiceUpsertScheduleProcedure,
+		}
+	})
+	agentMetadataServiceDeleteScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("DeleteSchedule"),
+			Procedure:  AgentMetadataServiceDeleteScheduleProcedure,
+		}
+	})
+	agentMetadataServiceGetChatContextSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("GetChatContext"),
+			Procedure:  AgentMetadataServiceGetChatContextProcedure,
+		}
+	})
+	agentMetadataServiceUpdateChatContextSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("UpdateChatContext"),
+			Procedure:  AgentMetadataServiceUpdateChatContextProcedure,
+		}
+	})
+	agentMetadataServiceAppendBackgroundActivitySummarySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_agent_metadata_proto.Services().ByName("AgentMetadataService").Methods().ByName("AppendBackgroundActivitySummary"),
+			Procedure:  AgentMetadataServiceAppendBackgroundActivitySummaryProcedure,
+		}
+	})
 )
 
 // AgentMetadataServiceClient is a client for the api.v1.AgentMetadataService service.
 type AgentMetadataServiceClient interface {
 	// ListSchedules — see (api.v1.description).
-	ListSchedules(context.Context, *connect.Request[v1.ListSchedulesRequest]) (*connect.Response[v1.ListSchedulesResponse], error)
+	ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error)
 	// UpsertSchedule — see (api.v1.description).
-	UpsertSchedule(context.Context, *connect.Request[v1.UpsertScheduleRequest]) (*connect.Response[v1.UpsertScheduleResponse], error)
+	UpsertSchedule(context.Context, *v1.UpsertScheduleRequest) (*v1.UpsertScheduleResponse, error)
 	// DeleteSchedule — see (api.v1.description).
-	DeleteSchedule(context.Context, *connect.Request[v1.DeleteScheduleRequest]) (*connect.Response[v1.DeleteScheduleResponse], error)
+	DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error)
 	// GetChatContext — see (api.v1.description).
-	GetChatContext(context.Context, *connect.Request[v1.GetChatContextRequest]) (*connect.Response[v1.GetChatContextResponse], error)
+	GetChatContext(context.Context, *v1.GetChatContextRequest) (*v1.GetChatContextResponse, error)
 	// UpdateChatContext — see (api.v1.description).
-	UpdateChatContext(context.Context, *connect.Request[v1.UpdateChatContextRequest]) (*connect.Response[v1.UpdateChatContextResponse], error)
+	UpdateChatContext(context.Context, *v1.UpdateChatContextRequest) (*v1.UpdateChatContextResponse, error)
 	// AppendBackgroundActivitySummary — see (api.v1.description).
-	AppendBackgroundActivitySummary(context.Context, *connect.Request[v1.AppendBackgroundActivitySummaryRequest]) (*connect.Response[v1.AppendBackgroundActivitySummaryResponse], error)
+	AppendBackgroundActivitySummary(context.Context, *v1.AppendBackgroundActivitySummaryRequest) (*v1.AppendBackgroundActivitySummaryResponse, error)
 }
 
-// NewAgentMetadataServiceClient constructs a client for the api.v1.AgentMetadataService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewAgentMetadataServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) AgentMetadataServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	return &agentMetadataServiceClient{
-		listSchedules: connect.NewClient[v1.ListSchedulesRequest, v1.ListSchedulesResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceListSchedulesProcedure,
-			connect.WithSchema(agentMetadataServiceListSchedulesMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		upsertSchedule: connect.NewClient[v1.UpsertScheduleRequest, v1.UpsertScheduleResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceUpsertScheduleProcedure,
-			connect.WithSchema(agentMetadataServiceUpsertScheduleMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		deleteSchedule: connect.NewClient[v1.DeleteScheduleRequest, v1.DeleteScheduleResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceDeleteScheduleProcedure,
-			connect.WithSchema(agentMetadataServiceDeleteScheduleMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		getChatContext: connect.NewClient[v1.GetChatContextRequest, v1.GetChatContextResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceGetChatContextProcedure,
-			connect.WithSchema(agentMetadataServiceGetChatContextMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		updateChatContext: connect.NewClient[v1.UpdateChatContextRequest, v1.UpdateChatContextResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceUpdateChatContextProcedure,
-			connect.WithSchema(agentMetadataServiceUpdateChatContextMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-		appendBackgroundActivitySummary: connect.NewClient[v1.AppendBackgroundActivitySummaryRequest, v1.AppendBackgroundActivitySummaryResponse](
-			httpClient,
-			baseURL+AgentMetadataServiceAppendBackgroundActivitySummaryProcedure,
-			connect.WithSchema(agentMetadataServiceAppendBackgroundActivitySummaryMethodDescriptor),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// agentMetadataServiceClient implements AgentMetadataServiceClient.
-type agentMetadataServiceClient struct {
-	listSchedules                   *connect.Client[v1.ListSchedulesRequest, v1.ListSchedulesResponse]
-	upsertSchedule                  *connect.Client[v1.UpsertScheduleRequest, v1.UpsertScheduleResponse]
-	deleteSchedule                  *connect.Client[v1.DeleteScheduleRequest, v1.DeleteScheduleResponse]
-	getChatContext                  *connect.Client[v1.GetChatContextRequest, v1.GetChatContextResponse]
-	updateChatContext               *connect.Client[v1.UpdateChatContextRequest, v1.UpdateChatContextResponse]
-	appendBackgroundActivitySummary *connect.Client[v1.AppendBackgroundActivitySummaryRequest, v1.AppendBackgroundActivitySummaryResponse]
-}
-
-// ListSchedules calls api.v1.AgentMetadataService.ListSchedules.
-func (c *agentMetadataServiceClient) ListSchedules(ctx context.Context, req *connect.Request[v1.ListSchedulesRequest]) (*connect.Response[v1.ListSchedulesResponse], error) {
-	return c.listSchedules.CallUnary(ctx, req)
-}
-
-// UpsertSchedule calls api.v1.AgentMetadataService.UpsertSchedule.
-func (c *agentMetadataServiceClient) UpsertSchedule(ctx context.Context, req *connect.Request[v1.UpsertScheduleRequest]) (*connect.Response[v1.UpsertScheduleResponse], error) {
-	return c.upsertSchedule.CallUnary(ctx, req)
-}
-
-// DeleteSchedule calls api.v1.AgentMetadataService.DeleteSchedule.
-func (c *agentMetadataServiceClient) DeleteSchedule(ctx context.Context, req *connect.Request[v1.DeleteScheduleRequest]) (*connect.Response[v1.DeleteScheduleResponse], error) {
-	return c.deleteSchedule.CallUnary(ctx, req)
-}
-
-// GetChatContext calls api.v1.AgentMetadataService.GetChatContext.
-func (c *agentMetadataServiceClient) GetChatContext(ctx context.Context, req *connect.Request[v1.GetChatContextRequest]) (*connect.Response[v1.GetChatContextResponse], error) {
-	return c.getChatContext.CallUnary(ctx, req)
-}
-
-// UpdateChatContext calls api.v1.AgentMetadataService.UpdateChatContext.
-func (c *agentMetadataServiceClient) UpdateChatContext(ctx context.Context, req *connect.Request[v1.UpdateChatContextRequest]) (*connect.Response[v1.UpdateChatContextResponse], error) {
-	return c.updateChatContext.CallUnary(ctx, req)
-}
-
-// AppendBackgroundActivitySummary calls
-// api.v1.AgentMetadataService.AppendBackgroundActivitySummary.
-func (c *agentMetadataServiceClient) AppendBackgroundActivitySummary(ctx context.Context, req *connect.Request[v1.AppendBackgroundActivitySummaryRequest]) (*connect.Response[v1.AppendBackgroundActivitySummaryResponse], error) {
-	return c.appendBackgroundActivitySummary.CallUnary(ctx, req)
+// NewAgentMetadataServiceClient constructs a client for the api.v1.AgentMetadataService service.
+// Multiple service clients may share a single connect.Client.
+func NewAgentMetadataServiceClient(client *connect.Client) AgentMetadataServiceClient {
+	return &agentMetadataServiceClient{client: client}
 }
 
 // AgentMetadataServiceHandler is an implementation of the api.v1.AgentMetadataService service.
 type AgentMetadataServiceHandler interface {
 	// ListSchedules — see (api.v1.description).
-	ListSchedules(context.Context, *connect.Request[v1.ListSchedulesRequest]) (*connect.Response[v1.ListSchedulesResponse], error)
+	ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error)
 	// UpsertSchedule — see (api.v1.description).
-	UpsertSchedule(context.Context, *connect.Request[v1.UpsertScheduleRequest]) (*connect.Response[v1.UpsertScheduleResponse], error)
+	UpsertSchedule(context.Context, *v1.UpsertScheduleRequest) (*v1.UpsertScheduleResponse, error)
 	// DeleteSchedule — see (api.v1.description).
-	DeleteSchedule(context.Context, *connect.Request[v1.DeleteScheduleRequest]) (*connect.Response[v1.DeleteScheduleResponse], error)
+	DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error)
 	// GetChatContext — see (api.v1.description).
-	GetChatContext(context.Context, *connect.Request[v1.GetChatContextRequest]) (*connect.Response[v1.GetChatContextResponse], error)
+	GetChatContext(context.Context, *v1.GetChatContextRequest) (*v1.GetChatContextResponse, error)
 	// UpdateChatContext — see (api.v1.description).
-	UpdateChatContext(context.Context, *connect.Request[v1.UpdateChatContextRequest]) (*connect.Response[v1.UpdateChatContextResponse], error)
+	UpdateChatContext(context.Context, *v1.UpdateChatContextRequest) (*v1.UpdateChatContextResponse, error)
 	// AppendBackgroundActivitySummary — see (api.v1.description).
-	AppendBackgroundActivitySummary(context.Context, *connect.Request[v1.AppendBackgroundActivitySummaryRequest]) (*connect.Response[v1.AppendBackgroundActivitySummaryResponse], error)
+	AppendBackgroundActivitySummary(context.Context, *v1.AppendBackgroundActivitySummaryRequest) (*v1.AppendBackgroundActivitySummaryResponse, error)
 }
 
-// NewAgentMetadataServiceHandler builds an HTTP handler from the service implementation. It returns
-// the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewAgentMetadataServiceHandler(svc AgentMetadataServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	agentMetadataServiceListSchedulesHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceListSchedulesProcedure,
-		svc.ListSchedules,
-		connect.WithSchema(agentMetadataServiceListSchedulesMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
+// RegisterAgentMetadataServiceHandler registers svc as the api.v1.AgentMetadataService
+// implementation on server.
+func RegisterAgentMetadataServiceHandler(server *connect.Server, svc AgentMetadataServiceHandler) {
+	adapter := agentMetadataServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: agentMetadataServiceListSchedulesSpec(), Handler: adapter.listSchedules},
+		connect.Method{Spec: agentMetadataServiceUpsertScheduleSpec(), Handler: adapter.upsertSchedule},
+		connect.Method{Spec: agentMetadataServiceDeleteScheduleSpec(), Handler: adapter.deleteSchedule},
+		connect.Method{Spec: agentMetadataServiceGetChatContextSpec(), Handler: adapter.getChatContext},
+		connect.Method{Spec: agentMetadataServiceUpdateChatContextSpec(), Handler: adapter.updateChatContext},
+		connect.Method{Spec: agentMetadataServiceAppendBackgroundActivitySummarySpec(), Handler: adapter.appendBackgroundActivitySummary},
 	)
-	agentMetadataServiceUpsertScheduleHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceUpsertScheduleProcedure,
-		svc.UpsertSchedule,
-		connect.WithSchema(agentMetadataServiceUpsertScheduleMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentMetadataServiceDeleteScheduleHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceDeleteScheduleProcedure,
-		svc.DeleteSchedule,
-		connect.WithSchema(agentMetadataServiceDeleteScheduleMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentMetadataServiceGetChatContextHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceGetChatContextProcedure,
-		svc.GetChatContext,
-		connect.WithSchema(agentMetadataServiceGetChatContextMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentMetadataServiceUpdateChatContextHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceUpdateChatContextProcedure,
-		svc.UpdateChatContext,
-		connect.WithSchema(agentMetadataServiceUpdateChatContextMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	agentMetadataServiceAppendBackgroundActivitySummaryHandler := connect.NewUnaryHandler(
-		AgentMetadataServiceAppendBackgroundActivitySummaryProcedure,
-		svc.AppendBackgroundActivitySummary,
-		connect.WithSchema(agentMetadataServiceAppendBackgroundActivitySummaryMethodDescriptor),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/api.v1.AgentMetadataService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case AgentMetadataServiceListSchedulesProcedure:
-			agentMetadataServiceListSchedulesHandler.ServeHTTP(w, r)
-		case AgentMetadataServiceUpsertScheduleProcedure:
-			agentMetadataServiceUpsertScheduleHandler.ServeHTTP(w, r)
-		case AgentMetadataServiceDeleteScheduleProcedure:
-			agentMetadataServiceDeleteScheduleHandler.ServeHTTP(w, r)
-		case AgentMetadataServiceGetChatContextProcedure:
-			agentMetadataServiceGetChatContextHandler.ServeHTTP(w, r)
-		case AgentMetadataServiceUpdateChatContextProcedure:
-			agentMetadataServiceUpdateChatContextHandler.ServeHTTP(w, r)
-		case AgentMetadataServiceAppendBackgroundActivitySummaryProcedure:
-			agentMetadataServiceAppendBackgroundActivitySummaryHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedAgentMetadataServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentMetadataServiceHandler struct{}
 
-func (UnimplementedAgentMetadataServiceHandler) ListSchedules(context.Context, *connect.Request[v1.ListSchedulesRequest]) (*connect.Response[v1.ListSchedulesResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.ListSchedules is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.ListSchedules is not implemented")
 }
 
-func (UnimplementedAgentMetadataServiceHandler) UpsertSchedule(context.Context, *connect.Request[v1.UpsertScheduleRequest]) (*connect.Response[v1.UpsertScheduleResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.UpsertSchedule is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) UpsertSchedule(context.Context, *v1.UpsertScheduleRequest) (*v1.UpsertScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.UpsertSchedule is not implemented")
 }
 
-func (UnimplementedAgentMetadataServiceHandler) DeleteSchedule(context.Context, *connect.Request[v1.DeleteScheduleRequest]) (*connect.Response[v1.DeleteScheduleResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.DeleteSchedule is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.DeleteSchedule is not implemented")
 }
 
-func (UnimplementedAgentMetadataServiceHandler) GetChatContext(context.Context, *connect.Request[v1.GetChatContextRequest]) (*connect.Response[v1.GetChatContextResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.GetChatContext is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) GetChatContext(context.Context, *v1.GetChatContextRequest) (*v1.GetChatContextResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.GetChatContext is not implemented")
 }
 
-func (UnimplementedAgentMetadataServiceHandler) UpdateChatContext(context.Context, *connect.Request[v1.UpdateChatContextRequest]) (*connect.Response[v1.UpdateChatContextResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.UpdateChatContext is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) UpdateChatContext(context.Context, *v1.UpdateChatContextRequest) (*v1.UpdateChatContextResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.UpdateChatContext is not implemented")
 }
 
-func (UnimplementedAgentMetadataServiceHandler) AppendBackgroundActivitySummary(context.Context, *connect.Request[v1.AppendBackgroundActivitySummaryRequest]) (*connect.Response[v1.AppendBackgroundActivitySummaryResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("api.v1.AgentMetadataService.AppendBackgroundActivitySummary is not implemented"))
+func (UnimplementedAgentMetadataServiceHandler) AppendBackgroundActivitySummary(context.Context, *v1.AppendBackgroundActivitySummaryRequest) (*v1.AppendBackgroundActivitySummaryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.AgentMetadataService.AppendBackgroundActivitySummary is not implemented")
+}
+
+type agentMetadataServiceClient struct {
+	client *connect.Client
+}
+
+func (c *agentMetadataServiceClient) ListSchedules(ctx context.Context, req *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error) {
+	var res v1.ListSchedulesResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceListSchedulesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentMetadataServiceClient) UpsertSchedule(ctx context.Context, req *v1.UpsertScheduleRequest) (*v1.UpsertScheduleResponse, error) {
+	var res v1.UpsertScheduleResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceUpsertScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentMetadataServiceClient) DeleteSchedule(ctx context.Context, req *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error) {
+	var res v1.DeleteScheduleResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceDeleteScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentMetadataServiceClient) GetChatContext(ctx context.Context, req *v1.GetChatContextRequest) (*v1.GetChatContextResponse, error) {
+	var res v1.GetChatContextResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceGetChatContextSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentMetadataServiceClient) UpdateChatContext(ctx context.Context, req *v1.UpdateChatContextRequest) (*v1.UpdateChatContextResponse, error) {
+	var res v1.UpdateChatContextResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceUpdateChatContextSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentMetadataServiceClient) AppendBackgroundActivitySummary(ctx context.Context, req *v1.AppendBackgroundActivitySummaryRequest) (*v1.AppendBackgroundActivitySummaryResponse, error) {
+	var res v1.AppendBackgroundActivitySummaryResponse
+	if err := c.client.CallUnary(ctx, agentMetadataServiceAppendBackgroundActivitySummarySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type agentMetadataServiceHandler struct{ svc AgentMetadataServiceHandler }
+
+func (h agentMetadataServiceHandler) listSchedules(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSchedulesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSchedules(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentMetadataServiceHandler) upsertSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpsertScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpsertSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentMetadataServiceHandler) deleteSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentMetadataServiceHandler) getChatContext(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetChatContextRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetChatContext(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentMetadataServiceHandler) updateChatContext(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateChatContextRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateChatContext(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentMetadataServiceHandler) appendBackgroundActivitySummary(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AppendBackgroundActivitySummaryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AppendBackgroundActivitySummary(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

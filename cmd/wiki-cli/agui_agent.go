@@ -33,7 +33,6 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
-	"connectrpc.com/connect"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 )
 
@@ -673,14 +672,14 @@ func (a *agUIAgent) handleInterrupts(ctx context.Context, interrupts []agUIInter
 // Best-effort: failures are logged so the pool still serves ACP pages.
 func (d *poolDaemon) registerAGUIAgentsWithInventory(ctx context.Context) {
 	for id, cfg := range d.agUIBackends {
-		_, err := d.inventoryFor().RegisterPoolAgent(ctx, connect.NewRequest(&apiv1.RegisterPoolAgentRequest{
+		_, err := d.inventoryFor().RegisterPoolAgent(ctx, &apiv1.RegisterPoolAgentRequest{
 			Id:             id,
 			DisplayName:    cfg.DisplayName,
 			Description:    cfg.Description,
 			Protocol:       apiv1.AgentProtocol_AG_UI_REMOTE,
 			Route:          cfg.Endpoint,
 			PoolInstanceId: d.poolInstanceID,
-		}))
+		})
 		if err != nil {
 			slog.Warn("agui: failed to register agent with inventory", "agent_id", id, logKeyError, err, logKeyAction, "pool_register")
 			continue

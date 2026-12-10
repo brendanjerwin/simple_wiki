@@ -4,36 +4,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/vanguard/vanguardgrpc"
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/internal/bootstrap"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc"
 )
 
-var _ = Describe("BuildVanguardTranscoder", func() {
-	var grpcServer *grpc.Server
+var _ = Describe("BuildConnectHandler", func() {
+	var connectServer *connect.Server
 	var ginRouter http.Handler
 
 	BeforeEach(func() {
-		grpcServer = grpc.NewServer()
-		apiv1.RegisterFileStorageServiceServer(grpcServer, nil)
-		apiv1.RegisterFrontmatterServer(grpcServer, nil)
-		apiv1.RegisterInventoryManagementServiceServer(grpcServer, nil)
-		apiv1.RegisterPageImportServiceServer(grpcServer, nil)
-		apiv1.RegisterPageManagementServiceServer(grpcServer, nil)
-		apiv1.RegisterSearchServiceServer(grpcServer, nil)
-		apiv1.RegisterSystemInfoServiceServer(grpcServer, nil)
+		connectServer = connect.NewServer()
+		registrar := vanguardgrpc.NewServiceRegistrar(connectServer)
+		apiv1.RegisterFileStorageServiceServer(registrar, apiv1.UnimplementedFileStorageServiceServer{})
+		apiv1.RegisterFrontmatterServer(registrar, apiv1.UnimplementedFrontmatterServer{})
+		apiv1.RegisterInventoryManagementServiceServer(registrar, apiv1.UnimplementedInventoryManagementServiceServer{})
+		apiv1.RegisterPageImportServiceServer(registrar, apiv1.UnimplementedPageImportServiceServer{})
+		apiv1.RegisterPageManagementServiceServer(registrar, apiv1.UnimplementedPageManagementServiceServer{})
+		apiv1.RegisterSearchServiceServer(registrar, apiv1.UnimplementedSearchServiceServer{})
+		apiv1.RegisterSystemInfoServiceServer(registrar, apiv1.UnimplementedSystemInfoServiceServer{})
 
 		ginRouter = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		})
 	})
 
-	It("should create a handler without error", func() {
-		handler, err := bootstrap.BuildVanguardTranscoder(grpcServer, ginRouter)
+	It("should create a non-nil handler", func() {
+		handler := bootstrap.BuildConnectHandler(connectServer, ginRouter)
 
-		Expect(err).NotTo(HaveOccurred())
 		Expect(handler).NotTo(BeNil())
 	})
 
@@ -47,8 +48,7 @@ var _ = Describe("BuildVanguardTranscoder", func() {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			handler, err := bootstrap.BuildVanguardTranscoder(grpcServer, trackingRouter)
-			Expect(err).NotTo(HaveOccurred())
+			handler := bootstrap.BuildConnectHandler(connectServer, trackingRouter)
 
 			req := httptest.NewRequest(http.MethodPost, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo", nil)
 			req.Header.Set("Content-Type", "application/proto")
@@ -72,8 +72,7 @@ var _ = Describe("BuildVanguardTranscoder", func() {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			handler, err := bootstrap.BuildVanguardTranscoder(grpcServer, fallbackRouter)
-			Expect(err).NotTo(HaveOccurred())
+			handler := bootstrap.BuildConnectHandler(connectServer, fallbackRouter)
 
 			req := httptest.NewRequest(http.MethodGet, "/some/page", nil)
 			resp = httptest.NewRecorder()
