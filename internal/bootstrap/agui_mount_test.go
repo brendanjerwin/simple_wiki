@@ -1,0 +1,70 @@
+//revive:disable:dot-imports
+package bootstrap_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jcelliott/lumber"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/brendanjerwin/simple_wiki/internal/bootstrap"
+	"github.com/brendanjerwin/simple_wiki/server"
+)
+
+var _ = Describe("AG-UI endpoint mounting", func() {
+	var handler http.Handler
+
+	BeforeEach(func() {
+		tmpDir, err := os.MkdirTemp("", "simple_wiki_agui_mount_test")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = os.RemoveAll(tmpDir) })
+
+		logger := lumber.NewConsoleLogger(lumber.WARN)
+		site, err := server.NewSite(tmpDir, "testpage", 0, "secret", logger)
+		Expect(err).NotTo(HaveOccurred())
+
+		res, err := bootstrap.SetupPlainHTTP("127.0.0.1:0", site, logger, "test", time.Now(), bootstrap.PlainHTTPOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			_ = res.MainListener.Close()
+			if res.Cleanup != nil {
+				res.Cleanup()
+			}
+		})
+
+		handler = res.MainServer.Handler
+	})
+
+	When("sending GET /api/agui/run", func() {
+		var rec *httptest.ResponseRecorder
+
+		BeforeEach(func() {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/agui/run", nil)
+			handler.ServeHTTP(rec, req)
+		})
+
+		It("should route to the AG-UI endpoint and reject GET with 405", func() {
+			Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+		})
+	})
+
+	When("sending POST /api/agui/run without threadId", func() {
+		var rec *httptest.ResponseRecorder
+
+		BeforeEach(func() {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(`{}`))
+			handler.ServeHTTP(rec, req)
+		})
+
+		It("should return 400 Bad Request", func() {
+			Expect(rec.Code).To(Equal(http.StatusBadRequest))
+		})
+	})
+})

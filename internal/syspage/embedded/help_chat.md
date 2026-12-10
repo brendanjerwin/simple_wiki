@@ -145,3 +145,24 @@ debugging.
 
 See also [[help-scheduled-agents]] for headless, cron-driven agent turns (which
 record their activity to page history rather than the live chat panel).
+
+## AG-UI HTTP+SSE Endpoint (`POST /api/agui/run`)
+
+The wiki server also exposes a standard [AG-UI](https://docs.ag-ui.com) 1.0
+HTTP+SSE producer at `POST /api/agui/run`, protected by the same Tailscale
+identity middleware as `/mcp` and the gRPC API:
+
+- **Request body**: AG-UI `RunAgentInput` JSON with `threadId` set to the wiki
+  page identifier, optional `runId`, `messages` (the trailing `user` message is
+  posted to the page's chat session), and optional `resume` entries to answer
+  pending permission interrupts.
+- **Response stream**: `text/event-stream` emitting `RUN_STARTED`, initial and
+  final `STATE_SNAPSHOT` (reflecting the page's `agent.chat_context`),
+  `STEP_STARTED`/`STEP_FINISHED`, `TEXT_MESSAGE_START`/`CONTENT`/`END`
+  (incremental deltas), `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`,
+  `ACTIVITY_SNAPSHOT` (execution plans and background tasks), and terminal
+  `RUN_FINISHED` (`success`, `interrupt`, or `cancelled`) or `RUN_ERROR`.
+- **Cancellation**: Closing/aborting the HTTP request cancels the in-flight
+  agent turn on that page.
+- **Agent-agnostic**: Works identically whether the page is bound to a local
+  ACP agent or a remote AG-UI backend.

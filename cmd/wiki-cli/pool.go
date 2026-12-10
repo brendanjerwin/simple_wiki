@@ -1275,6 +1275,78 @@ func collapseWhitespace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+const maxToolPayloadBytes = 16 * 1024
+
+// marshalBoundedToolPayload serializes a tool input or output payload into a
+// bounded string (at most maxBytes bytes) for chat tool-call inspection.
+func marshalBoundedToolPayload(v any, maxBytes int) string {
+	if v == nil || maxBytes <= 0 {
+		return ""
+	}
+	var out string
+	switch typed := v.(type) {
+	case string:
+		out = strings.TrimSpace(typed)
+	case json.RawMessage:
+		out = strings.TrimSpace(string(typed))
+	default:
+		b, err := json.Marshal(typed)
+		if err != nil {
+			return ""
+		}
+		out = string(b)
+	}
+	if out == "" || out == "null" || out == "{}" || out == "[]" {
+		return ""
+	}
+	return truncate(out, maxBytes)
+}
+
+// extractToolResultText extracts a bounded text or JSON result from ACP tool
+// call outputs (preferring rawOutput, falling back to text content blocks).
+func extractToolResultText(content []acp.ToolCallContent, rawOutput any, maxBytes int) string {
+	if s := marshalBoundedToolPayload(rawOutput, maxBytes); s != "" {
+		return s
+	}
+	var parts []string
+	for _, block := range content {
+		if block.Content != nil && block.Content.Content.Text != nil {
+			if txt := strings.TrimSpace(block.Content.Content.Text.Text); txt != "" {
+				parts = append(parts, txt)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return truncate(strings.Join(parts, "\n"), maxBytes)
+}
+
+// sendRichToolCallNotification forwards a tool call event with structured
+// arguments, result, and error fields to the wiki chat server.
+func (c *wikiChatClient) sendRichToolCallNotification(
+	toolCallID, title, status, kind, detail, arguments, result, errorMessage string,
+) {
+	c.mu.Lock()
+	msgID := c.currentMsg
+	c.mu.Unlock()
+	if msgID == "" {
+		return
+	}
+	_, _ = c.chatClient.SendToolCallNotification(context.Background(), &apiv1.SendToolCallNotificationRequest{
+		Page:         c.page,
+		MessageId:    msgID,
+		ToolCallId:   toolCallID,
+		Title:        title,
+		Status:       status,
+		Kind:         kind,
+		Detail:       detail,
+		Arguments:    truncate(arguments, maxToolPayloadBytes),
+		Result:       truncate(result, maxToolPayloadBytes),
+		ErrorMessage: truncate(errorMessage, maxToolPayloadBytes),
+	})
+}
+
 // handleToolCall sends a tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 	c.mu.Lock()
@@ -1291,15 +1363,27 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 	}
 
 	detail := c.bestToolDetail(string(tc.ToolCallId), tc.Locations, tc.RawInput, tc.Content, tc.RawOutput)
+	argsJSON := marshalBoundedToolPayload(tc.RawInput, maxToolPayloadBytes)
+	resultText := extractToolResultText(tc.Content, tc.RawOutput, maxToolPayloadBytes)
+	errMsg := ""
+	if string(tc.Status) == string(acp.ToolCallStatusFailed) {
+		errMsg = resultText
+		if errMsg == "" {
+			errMsg = detail
+		}
+	}
 	if msgID != "" {
 		_, _ = c.chatClient.SendToolCallNotification(context.Background(), &apiv1.SendToolCallNotificationRequest{
-			Page:       c.page,
-			MessageId:  msgID,
-			ToolCallId: string(tc.ToolCallId),
-			Title:      tc.Title,
-			Status:     string(tc.Status),
-			Kind:       string(tc.Kind),
-			Detail:     detail,
+			Page:         c.page,
+			MessageId:    msgID,
+			ToolCallId:   string(tc.ToolCallId),
+			Title:        tc.Title,
+			Status:       string(tc.Status),
+			Kind:         string(tc.Kind),
+			Detail:       detail,
+			Arguments:    argsJSON,
+			Result:       resultText,
+			ErrorMessage: errMsg,
 		})
 	}
 	slog.Info("tool call", logKeyPage, c.page, logKeyTool, tc.Title, "kind", string(tc.Kind), "status", string(tc.Status), "detail", detail)
@@ -1338,14 +1422,26 @@ func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
 	content, _ := tcu.Content.Value()
 	rawOutput, _ := tcu.RawOutput.Value()
 	detail := c.bestToolDetail(string(tcu.ToolCallId), locations, rawInput, content, rawOutput)
+	argsJSON := marshalBoundedToolPayload(rawInput, maxToolPayloadBytes)
+	resultText := extractToolResultText(content, rawOutput, maxToolPayloadBytes)
+	errMsg := ""
+	if status == string(acp.ToolCallStatusFailed) {
+		errMsg = resultText
+		if errMsg == "" {
+			errMsg = detail
+		}
+	}
 	_, _ = c.chatClient.SendToolCallNotification(context.Background(), &apiv1.SendToolCallNotificationRequest{
-		Page:       c.page,
-		MessageId:  msgID,
-		ToolCallId: string(tcu.ToolCallId),
-		Title:      title,
-		Status:     status,
-		Kind:       kind,
-		Detail:     detail,
+		Page:         c.page,
+		MessageId:    msgID,
+		ToolCallId:   string(tcu.ToolCallId),
+		Title:        title,
+		Status:       status,
+		Kind:         kind,
+		Detail:       detail,
+		Arguments:    argsJSON,
+		Result:       resultText,
+		ErrorMessage: errMsg,
 	})
 
 	// One concise summary line per finished tool call (skipping the many partial
@@ -1491,16 +1587,17 @@ func (c *wikiChatClient) beginTurn(replyToID string) {
 }
 
 // notifyTurnStatus reports to the wiki whether an agent turn is actively in
-// progress on this page, so the UI can show the Stop button for the whole turn.
-func (c *wikiChatClient) notifyTurnStatus(active bool) {
+// progress on this page, along with an optional terminal outcome when active is false.
+func (c *wikiChatClient) notifyTurnStatus(active bool, outcome string) {
 	_, err := c.chatClient.SendTurnStatus(context.Background(), &apiv1.SendTurnStatusRequest{
-		Page:   c.page,
-		Active: active,
+		Page:    c.page,
+		Active:  active,
+		Outcome: outcome,
 	})
 	// Best-effort: a missed turn-status update only affects the Stop button.
 	// nosemgrep: go.handler-returns-nil-after-error-logged
 	if err != nil {
-		slog.Error("failed to send turn status", logKeyPage, c.page, "active", active, logKeyError, err)
+		slog.Error("failed to send turn status", logKeyPage, c.page, "active", active, "outcome", outcome, logKeyError, err)
 	}
 }
 
@@ -2047,8 +2144,11 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 
 	// Mark the turn active for the whole prompt so the UI shows the Stop button
 	// during thinking and tool use, not just while awaiting the first token.
-	chatClient.notifyTurnStatus(true)
-	defer chatClient.notifyTurnStatus(false)
+	turnOutcome := "success"
+	chatClient.notifyTurnStatus(true, "")
+	defer func() {
+		chatClient.notifyTurnStatus(false, turnOutcome)
+	}()
 
 	promptCtx, promptCancel := context.WithCancel(ctx)
 	defer promptCancel()
@@ -2075,10 +2175,14 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 
 	if promptErr != nil {
 		if promptCtx.Err() != nil && ctx.Err() == nil {
+			turnOutcome = "cancelled"
 			slog.Info("prompt cancelled", logKeyPage, entry.page, logKeyAction, "cancelled")
 		} else {
+			turnOutcome = "error"
 			slog.Error("failed to send prompt to agent", logKeyPage, entry.page, logKeyError, promptErr)
 		}
+	} else if promptCtx.Err() != nil {
+		turnOutcome = "cancelled"
 	}
 
 	if err := entry.setState(StateIdle); err != nil {

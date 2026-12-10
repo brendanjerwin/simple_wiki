@@ -12,6 +12,7 @@ import (
 	"time"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
+	"github.com/brendanjerwin/simple_wiki/pkg/agui"
 	acp "github.com/coder/acp-go-sdk"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -209,11 +210,11 @@ var _ = Describe("agUIAgent", func() {
 
 				// Build SSE stream: TEXT_MESSAGE_START → two CONTENT deltas → TEXT_MESSAGE_END → RUN_FINISHED
 				stream := strings.Join([]string{
-					sseEvent(agUITypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
-					sseEvent(agUITypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Hello, "}),
-					sseEvent(agUITypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "world!"}),
-					sseEvent(agUITypeTextMessageEnd, map[string]any{"messageId": "m1"}),
-					sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+					sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
+					sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Hello, "}),
+					sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "world!"}),
+					sseEvent(agui.EventTypeTextMessageEnd, map[string]any{"messageId": "m1"}),
+					sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 				}, "")
 
 				srv := sseServer(stream)
@@ -252,8 +253,8 @@ var _ = Describe("agUIAgent", func() {
 					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-2"},
 				}
 
-				stream := sseEvent(agUITypeTextMessageChunk, map[string]any{"messageId": "m2", "delta": "Chunk text"}) +
-					sseEvent(agUITypeRunFinished, map[string]any{"status": "success"})
+				stream := sseEvent(agui.EventTypeTextMessageChunk, map[string]any{"messageId": "m2", "delta": "Chunk text"}) +
+					sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"})
 
 				srv := sseServer(stream)
 				DeferCleanup(srv.Close)
@@ -287,13 +288,13 @@ var _ = Describe("agUIAgent", func() {
 
 				// Text message establishes currentMsg; tool call events follow.
 				stream := strings.Join([]string{
-					sseEvent(agUITypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
-					sseEvent(agUITypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Using a tool..."}),
-					sseEvent(agUITypeTextMessageEnd, map[string]any{"messageId": "m1"}),
-					sseEvent(agUITypeToolCallStart, map[string]any{"toolCallId": "tc-1", "toolCallName": "read_file"}),
-					sseEvent(agUITypeToolCallArgs, map[string]any{"toolCallId": "tc-1", "delta": `{"path":"/tmp/x"}`}),
-					sseEvent(agUITypeToolCallEnd, map[string]any{"toolCallId": "tc-1"}),
-					sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+					sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
+					sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Using a tool..."}),
+					sseEvent(agui.EventTypeTextMessageEnd, map[string]any{"messageId": "m1"}),
+					sseEvent(agui.EventTypeToolCallStart, map[string]any{"toolCallId": "tc-1", "toolCallName": "read_file"}),
+					sseEvent(agui.EventTypeToolCallArgs, map[string]any{"toolCallId": "tc-1", "delta": `{"path":"/tmp/x"}`}),
+					sseEvent(agui.EventTypeToolCallEnd, map[string]any{"toolCallId": "tc-1"}),
+					sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 				}, "")
 
 				srv := sseServer(stream)
@@ -315,6 +316,60 @@ var _ = Describe("agUIAgent", func() {
 				Expect(replier.toolNotifyCalled).To(BeTrue())
 				Expect(replier.toolNotifyReq).NotTo(BeNil())
 			})
+
+			It("should forward the accumulated JSON arguments", func() {
+				Expect(replier.toolNotifyReq.Arguments).To(Equal(`{"path":"/tmp/x"}`))
+			})
+		})
+
+		Describe("when the endpoint returns a tool call result with an error", func() {
+			var err error
+			var replier *mockChatReplier
+
+			BeforeEach(func() {
+				replier = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-tool-err"},
+				}
+
+				stream := strings.Join([]string{
+					sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
+					sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Checking..."}),
+					sseEvent(agui.EventTypeTextMessageEnd, map[string]any{"messageId": "m1"}),
+					sseEvent(agui.EventTypeToolCallStart, map[string]any{"toolCallId": "tc-err", "toolCallName": "read_file"}),
+					sseEvent(agui.EventTypeToolCallArgs, map[string]any{"toolCallId": "tc-err", "delta": `{"path":`}),
+					sseEvent(agui.EventTypeToolCallArgs, map[string]any{"toolCallId": "tc-err", "delta": `"/missing"}`}),
+					sseEvent(agui.EventTypeToolCallEnd, map[string]any{"toolCallId": "tc-err"}),
+					sseEvent(agui.EventTypeToolCallResult, map[string]any{
+						"messageId":  "tm-1",
+						"toolCallId": "tc-err",
+						"content":    "file not found",
+						"isError":    true,
+					}),
+					sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
+				}, "")
+
+				srv := sseServer(stream)
+				DeferCleanup(srv.Close)
+
+				agent := newTestAGUIAgent(srv.URL, replier)
+				_, err = agent.Prompt(context.Background(), acp.PromptRequest{
+					Prompt: []acp.ContentBlock{
+						{Text: &acp.ContentBlockText{Text: "read missing", Type: "text"}},
+					},
+				})
+			})
+
+			It("should not error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should record failed status with arguments, result, and error message", func() {
+				Expect(replier.toolNotifyReq).NotTo(BeNil())
+				Expect(replier.toolNotifyReq.Status).To(Equal("failed"))
+				Expect(replier.toolNotifyReq.Arguments).To(Equal(`{"path":"/missing"}`))
+				Expect(replier.toolNotifyReq.Result).To(Equal("file not found"))
+				Expect(replier.toolNotifyReq.ErrorMessage).To(Equal("file not found"))
+			})
 		})
 
 		Describe("when the endpoint returns reasoning events", func() {
@@ -327,8 +382,8 @@ var _ = Describe("agUIAgent", func() {
 				}
 
 				stream := strings.Join([]string{
-					sseEvent(agUITypeMsgReasoningContent, map[string]any{"messageId": "r1", "delta": "Thinking..."}),
-					sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+					sseEvent(agui.EventTypeReasoningMessageContent, map[string]any{"messageId": "r1", "delta": "Thinking..."}),
+					sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 				}, "")
 
 				srv := sseServer(stream)
@@ -356,7 +411,7 @@ var _ = Describe("agUIAgent", func() {
 			var err error
 
 			BeforeEach(func() {
-				stream := sseEvent(agUITypeRunError, map[string]any{"message": "agent crashed", "code": "E500"})
+				stream := sseEvent(agui.EventTypeRunError, map[string]any{"message": "agent crashed", "code": "E500"})
 
 				srv := sseServer(stream)
 				DeferCleanup(srv.Close)
@@ -404,7 +459,7 @@ var _ = Describe("agUIAgent", func() {
 
 					if requestCount == 1 {
 						// First call: interrupt
-						body := sseEvent(agUITypeRunFinished, map[string]any{
+						body := sseEvent(agui.EventTypeRunFinished, map[string]any{
 							"status": "interrupt",
 							"interrupts": []map[string]any{
 								{"id": "ir-1", "message": "Allow network access?"},
@@ -414,10 +469,10 @@ var _ = Describe("agUIAgent", func() {
 					} else {
 						// Second call (resume): success with text
 						body := strings.Join([]string{
-							sseEvent(agUITypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
-							sseEvent(agUITypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Done!"}),
-							sseEvent(agUITypeTextMessageEnd, map[string]any{"messageId": "m1"}),
-							sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+							sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
+							sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Done!"}),
+							sseEvent(agui.EventTypeTextMessageEnd, map[string]any{"messageId": "m1"}),
+							sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 						}, "")
 						_, _ = fmt.Fprint(w, body)
 					}
@@ -480,7 +535,7 @@ var _ = Describe("agUIAgent", func() {
 					receivedAuthHeader = r.Header.Get("Authorization")
 					w.Header().Set("Content-Type", "text/event-stream")
 					w.WriteHeader(http.StatusOK)
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}))
 				}))
 				DeferCleanup(srv.Close)
 
@@ -537,17 +592,17 @@ var _ = Describe("agUIAgent", func() {
 		})
 	})
 
-	// ─── jsonString helpers ──────────────────────────────────────────────────
+	// ─── agui.RawEvent field helpers ────────────────────────────────────────
 
-	Describe("jsonString", func() {
+	Describe("agui.RawEvent.StringField", func() {
 		Describe("when the key exists and is a string", func() {
 			var result string
 
 			BeforeEach(func() {
-				raw := map[string]json.RawMessage{
+				evt := agui.RawEvent{Fields: map[string]json.RawMessage{
 					"key": json.RawMessage(`"value"`),
-				}
-				result = jsonString(raw, "key")
+				}}
+				result = evt.StringField("key")
 			})
 
 			It("should return the string value", func() {
@@ -559,7 +614,8 @@ var _ = Describe("agUIAgent", func() {
 			var result string
 
 			BeforeEach(func() {
-				result = jsonString(map[string]json.RawMessage{}, "missing")
+				evt := agui.RawEvent{Fields: map[string]json.RawMessage{}}
+				result = evt.StringField("missing")
 			})
 
 			It("should return empty string", func() {
@@ -571,10 +627,10 @@ var _ = Describe("agUIAgent", func() {
 			var result string
 
 			BeforeEach(func() {
-				raw := map[string]json.RawMessage{
+				evt := agui.RawEvent{Fields: map[string]json.RawMessage{
 					"num": json.RawMessage(`42`),
-				}
-				result = jsonString(raw, "num")
+				}}
+				result = evt.StringField("num")
 			})
 
 			It("should return empty string", func() {
@@ -583,12 +639,13 @@ var _ = Describe("agUIAgent", func() {
 		})
 	})
 
-	Describe("jsonStringDefault", func() {
+	Describe("agui.RawEvent.StringFieldDefault", func() {
 		Describe("when the key is missing", func() {
 			var result string
 
 			BeforeEach(func() {
-				result = jsonStringDefault(map[string]json.RawMessage{}, "missing", "fallback")
+				evt := agui.RawEvent{Fields: map[string]json.RawMessage{}}
+				result = evt.StringFieldDefault("missing", "fallback")
 			})
 
 			It("should return the default", func() {
@@ -600,8 +657,8 @@ var _ = Describe("agUIAgent", func() {
 			var result string
 
 			BeforeEach(func() {
-				raw := map[string]json.RawMessage{"k": json.RawMessage(`"present"`)}
-				result = jsonStringDefault(raw, "k", "fallback")
+				evt := agui.RawEvent{Fields: map[string]json.RawMessage{"k": json.RawMessage(`"present"`)}}
+				result = evt.StringFieldDefault("k", "fallback")
 			})
 
 			It("should return the actual value", func() {
@@ -648,7 +705,7 @@ var _ = Describe("parseRunFinished outcome branches", func() {
 		var err error
 
 		BeforeEach(func() {
-			stream := sseEvent(agUITypeRunFinished, map[string]any{"status": "cancelled"})
+			stream := sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "cancelled"})
 			srv := sseServer(stream)
 			DeferCleanup(srv.Close)
 
@@ -669,7 +726,7 @@ var _ = Describe("parseRunFinished outcome branches", func() {
 		var err error
 
 		BeforeEach(func() {
-			stream := sseEvent(agUITypeRunFinished, map[string]any{"status": "future_status"})
+			stream := sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "future_status"})
 			srv := sseServer(stream)
 			DeferCleanup(srv.Close)
 
@@ -705,9 +762,9 @@ var _ = Describe("parseRunFinished outcome branches", func() {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(http.StatusOK)
 				if callCount == 1 {
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "interrupt"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "interrupt"}))
 				} else {
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}))
 				}
 			}))
 			DeferCleanup(srv.Close)
@@ -739,8 +796,8 @@ var _ = Describe("additional SSE event coverage", func() {
 			}
 
 			stream := strings.Join([]string{
-				sseEvent(agUITypeMsgReasoningChunk, map[string]any{"delta": "Hmm..."}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeReasoningMessageChunk, map[string]any{"delta": "Hmm..."}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -771,12 +828,12 @@ var _ = Describe("additional SSE event coverage", func() {
 			// Notification is only sent if currentMsg is set; here we just verify
 			// the event is handled without error.
 			stream := strings.Join([]string{
-				sseEvent(agUITypeToolCallChunk, map[string]any{
+				sseEvent(agui.EventTypeToolCallChunk, map[string]any{
 					"toolCallId":   "tc-chunk",
 					"toolCallName": "search",
 					"delta":        `{"query":`,
 				}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -800,17 +857,17 @@ var _ = Describe("additional SSE event coverage", func() {
 
 		BeforeEach(func() {
 			stream := strings.Join([]string{
-				sseEvent(agUITypeRunStarted, map[string]any{}),
-				sseEvent(agUITypeStepStarted, map[string]any{}),
-				sseEvent(agUITypeStepFinished, map[string]any{}),
-				sseEvent(agUITypeReasoningStart, map[string]any{}),
-				sseEvent(agUITypeReasoningEnd, map[string]any{}),
-				sseEvent(agUITypeMsgReasoningStart, map[string]any{}),
-				sseEvent(agUITypeMsgReasoningEnd, map[string]any{}),
-				sseEvent(agUITypeStateSnapshot, map[string]any{}),
-				sseEvent(agUITypeStateDelta, map[string]any{}),
-				sseEvent(agUITypeMessagesSnapshot, map[string]any{}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeRunStarted, map[string]any{}),
+				sseEvent(agui.EventTypeStepStarted, map[string]any{}),
+				sseEvent(agui.EventTypeStepFinished, map[string]any{}),
+				sseEvent(agui.EventTypeReasoningStart, map[string]any{}),
+				sseEvent(agui.EventTypeReasoningEnd, map[string]any{}),
+				sseEvent(agui.EventTypeReasoningMessageStart, map[string]any{}),
+				sseEvent(agui.EventTypeReasoningMessageEnd, map[string]any{}),
+				sseEvent(agui.EventTypeStateSnapshot, map[string]any{}),
+				sseEvent(agui.EventTypeStateDelta, map[string]any{}),
+				sseEvent(agui.EventTypeMessagesSnapshot, map[string]any{}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -834,7 +891,7 @@ var _ = Describe("additional SSE event coverage", func() {
 
 		BeforeEach(func() {
 			// Stream that just closes without RUN_FINISHED
-			stream := sseEvent(agUITypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"})
+			stream := sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"})
 
 			srv := sseServer(stream)
 			DeferCleanup(srv.Close)
@@ -858,7 +915,7 @@ var _ = Describe("additional SSE event coverage", func() {
 		BeforeEach(func() {
 			// A malformed data line followed by a valid terminal event.
 			stream := "data: {not valid json}\n\n" +
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"})
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"})
 
 			srv := sseServer(stream)
 			DeferCleanup(srv.Close)
@@ -919,8 +976,8 @@ var _ = Describe("handleSSETextEvent edge cases", func() {
 		BeforeEach(func() {
 			// Content event without a prior Start — delta is still streamed but no buffer entry.
 			stream := strings.Join([]string{
-				sseEvent(agUITypeTextMessageContent, map[string]any{"messageId": "unknown-id", "delta": "orphaned delta"}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "unknown-id", "delta": "orphaned delta"}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -947,8 +1004,8 @@ var _ = Describe("handleSSETextEvent edge cases", func() {
 		BeforeEach(func() {
 			// Chunk event without a delta field — should still create the open message entry.
 			stream := strings.Join([]string{
-				sseEvent(agUITypeTextMessageChunk, map[string]any{"messageId": "m-nodelta"}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeTextMessageChunk, map[string]any{"messageId": "m-nodelta"}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -977,8 +1034,8 @@ var _ = Describe("handleSSEToolEvent edge cases", func() {
 		BeforeEach(func() {
 			// End event with no prior Start — should be a no-op.
 			stream := strings.Join([]string{
-				sseEvent(agUITypeToolCallEnd, map[string]any{"toolCallId": "no-such-tool"}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeToolCallEnd, map[string]any{"toolCallId": "no-such-tool"}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -1003,9 +1060,9 @@ var _ = Describe("handleSSEToolEvent edge cases", func() {
 		BeforeEach(func() {
 			// Start opens the tool call; chunk for the same id is a no-op (de-dup).
 			stream := strings.Join([]string{
-				sseEvent(agUITypeToolCallStart, map[string]any{"toolCallId": "tc-dup", "toolCallName": "tool_a"}),
-				sseEvent(agUITypeToolCallChunk, map[string]any{"toolCallId": "tc-dup", "toolCallName": "tool_a", "delta": `{"k":`}),
-				sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}),
+				sseEvent(agui.EventTypeToolCallStart, map[string]any{"toolCallId": "tc-dup", "toolCallName": "tool_a"}),
+				sseEvent(agui.EventTypeToolCallChunk, map[string]any{"toolCallId": "tc-dup", "toolCallName": "tool_a", "delta": `{"k":`}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
 			}, "")
 
 			srv := sseServer(stream)
@@ -1047,7 +1104,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(http.StatusOK)
 				if requestCount == 1 {
-					body := sseEvent(agUITypeRunFinished, map[string]any{
+					body := sseEvent(agui.EventTypeRunFinished, map[string]any{
 						"status": "interrupt",
 						"interrupts": []map[string]any{
 							{"id": "ir-reason", "reason": "Needs approval", "message": ""},
@@ -1055,7 +1112,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 					})
 					_, _ = fmt.Fprint(w, body)
 				} else {
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}))
 				}
 			}))
 			DeferCleanup(srv.Close)
@@ -1095,7 +1152,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(http.StatusOK)
 				if requestCount == 1 {
-					body := sseEvent(agUITypeRunFinished, map[string]any{
+					body := sseEvent(agui.EventTypeRunFinished, map[string]any{
 						"status": "interrupt",
 						"interrupts": []map[string]any{
 							{"id": "ir-bare"},
@@ -1103,7 +1160,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 					})
 					_, _ = fmt.Fprint(w, body)
 				} else {
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}))
 				}
 			}))
 			DeferCleanup(srv.Close)
@@ -1143,7 +1200,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 				w.WriteHeader(http.StatusOK)
 				if requestCount == 1 {
 					// First run: interrupt requiring approval.
-					body := sseEvent(agUITypeRunFinished, map[string]any{
+					body := sseEvent(agui.EventTypeRunFinished, map[string]any{
 						"status": "interrupt",
 						"interrupts": []map[string]any{
 							{"id": "ir-deny", "message": "Allow write?"},
@@ -1152,7 +1209,7 @@ var _ = Describe("handleInterrupts edge cases", func() {
 					_, _ = fmt.Fprint(w, body)
 				} else {
 					// Second run (resume with deny): success.
-					_, _ = fmt.Fprint(w, sseEvent(agUITypeRunFinished, map[string]any{"status": "success"}))
+					_, _ = fmt.Fprint(w, sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}))
 				}
 			}))
 			DeferCleanup(srv.Close)
@@ -1227,7 +1284,7 @@ var _ = Describe("Prompt unknown outcome status", func() {
 		BeforeEach(func() {
 			// Simulate a run that returns an outcome with an unknown status string via
 			// a direct call to consumeSSEStream through Prompt.
-			stream := sseEvent(agUITypeRunFinished, map[string]any{"status": "warp_speed"})
+			stream := sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "warp_speed"})
 			srv := sseServer(stream)
 			DeferCleanup(srv.Close)
 

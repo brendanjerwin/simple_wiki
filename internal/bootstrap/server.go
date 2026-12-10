@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/vanguard/vanguardgrpc"
 
 	historyindex "github.com/brendanjerwin/simple_wiki/index/history"
+	internalagui "github.com/brendanjerwin/simple_wiki/internal/agui"
 	"github.com/brendanjerwin/simple_wiki/internal/caldav"
 	"github.com/brendanjerwin/simple_wiki/internal/connectors"
 	"github.com/brendanjerwin/simple_wiki/internal/connectors/engine"
@@ -420,14 +421,27 @@ func createMultiplexedHandler(
 	// Create router with middleware already attached (before routes)
 	ginRouter := site.GinRouter(middleware...)
 
+	// Create chat buffer manager shared by gRPC ChatService and the AG-UI HTTP+SSE endpoint.
+	chatBufferMgr := chatbuffer.NewManager()
+
 	connectServer, grpcAPIServer, err := setupConnectServer(
-		site, commit, buildTime, identityResolver, identityOptions, counters, logger,
+		site, chatBufferMgr, commit, buildTime, identityResolver, identityOptions, counters, logger,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	rpcHandler := BuildConnectHandler(connectServer, ginRouter, buildConnectMountOptions(site.MaxUploadSize)...)
+
+	var chatCtxReader internalagui.ChatContextReader
+	if site.AgentChatContextStore != nil {
+		chatCtxReader = site.AgentChatContextStore
+	}
+	var aguiHandler http.Handler
+	aguiHandler, err = internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create AG-UI endpoint: %w", err)
+	}
 
 	// Only Tailscale Serve proxies /mcp over loopback while preserving the
 	// original Host header; mcp-go's DNS-rebinding guard would 403 every
@@ -440,26 +454,25 @@ func createMultiplexedHandler(
 		return nil, nil, fmt.Errorf("failed to create MCP handler: %w", err)
 	}
 
-	// Wrap the MCP handler with Tailscale identity middleware so that MCP tool calls
-	// receive the same identity context as Gin routes and gRPC requests. Without this,
-	// IdentityFromContext would always return Anonymous for MCP callers.
-	// Note: the gRPC interceptors for logging and observability metrics still do not
-	// apply to in-process MCP tool calls (known limitation — MCP calls go directly to
-	// the service implementation, bypassing the gRPC transport layer).
+	// Wrap the MCP and AG-UI handlers with Tailscale identity middleware so that
+	// callers receive the same identity context as Gin routes and gRPC requests.
 	if identityResolver != nil {
 		mcpHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, mcpHandler)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create MCP identity middleware: %w", err)
 		}
+		aguiHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, aguiHandler)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to create AG-UI identity middleware: %w", err)
+		}
 	}
 
 	outerMux := http.NewServeMux()
-	// NOTE: The /mcp endpoint is mounted without authentication middleware.
-	// This is consistent with the gRPC API handlers which also do not enforce
-	// authorization beyond identity injection. If Tailscale identity enforcement
-	// is added to gRPC handlers in the future, it should also be applied here.
+	// NOTE: The /mcp and /api/agui/run endpoints inherit the same Tailscale
+	// identity middleware posture as Gin and gRPC handlers.
 	outerMux.Handle("/mcp", mcpHandler)
 	outerMux.Handle("/mcp/catalog", wikimcp.NewServiceCatalogHandler(serviceDescriptions))
+	outerMux.Handle("/api/agui/run", aguiHandler)
 	outerMux.Handle("/", rpcHandler)
 
 	return outerMux, metricsCleanup, nil
@@ -715,6 +728,7 @@ func (a *historySearcherAdapter) SearchHistory(filter grpcapi.HistorySearchFilte
 //revive:disable-next-line:function-length
 func setupConnectServer(
 	site *server.Site,
+	chatBufferMgr *chatbuffer.Manager,
 	commit string,
 	buildTime time.Time,
 	identityResolver tailscale.IdentityResolver,
@@ -722,9 +736,6 @@ func setupConnectServer(
 	counters observability.RequestCounter,
 	logger *lumber.ConsoleLogger,
 ) (*connect.Server, *grpcapi.Server, error) {
-	// Create chat buffer manager for per-page chat message storage
-	chatBufferMgr := chatbuffer.NewManager()
-
 	grpcAPIServer, err := grpcapi.NewServer(
 		grpcapi.BuildInfo{Commit: commit, BuildTime: buildTime},
 		site, site.BleveIndexQueryer, site.FrontmatterIndexQueryer,
