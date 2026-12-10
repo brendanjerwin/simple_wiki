@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@5`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@6`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -29,7 +29,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@5';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@6';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -874,6 +874,9 @@ export const ICON_NAMES = [
  'check', 'close', 'info', 'warn', 'error', 'chevron-left',
  'chevron-right', 'arrow-left', 'arrow-right', 'play', 'pause',
  'calendar', 'clock', 'user', 'image',
+ 'plus', 'minus', 'trash', 'edit', 'search', 'star', 'heart',
+ 'flame', 'trophy', 'bell', 'refresh', 'home', 'link', 'settings',
+ 'filter', 'copy',
 ] as const;
 
 /** A curated icon name. */
@@ -900,6 +903,22 @@ export const ICON_LIBRARY: Record<IconName, SVGTemplateResult> = {
  clock: svg`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
  user: svg`<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0114 0"/>`,
  image: svg`<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M5.5 17.5l4-4 3 3 3.5-3.5 2.5 2.5"/>`,
+ plus: svg`<path d="M12 5v14"/><path d="M5 12h14"/>`,
+ minus: svg`<path d="M5 12h14"/>`,
+ trash: svg`<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6"/><path d="M14 11v6"/>`,
+ edit: svg`<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/>`,
+ search: svg`<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>`,
+ star: svg`<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1L12 2z"/>`,
+ heart: svg`<path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 000-7.8z"/>`,
+ flame: svg`<path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 01-10 0c0-2 1-3.5 2-5 0 1.5 1 2.5 2 2.5 0-2.5.5-5 1-7.5z"/>`,
+ trophy: svg`<path d="M6 4h12v5a6 6 0 01-12 0V4z"/><path d="M6 6H3v2a3 3 0 003 3"/><path d="M18 6h3v2a3 3 0 01-3 3"/><path d="M12 15v4"/><path d="M8 21h8"/>`,
+ bell: svg`<path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>`,
+ refresh: svg`<path d="M21 12a9 9 0 11-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>`,
+ home: svg`<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>`,
+ link: svg`<path d="M10 13a5 5 0 007.1 0l2.8-2.8a5 5 0 00-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 00-7.1 0L4.1 13.8a5 5 0 007.1 7.1L13 19.1"/>`,
+ settings: svg`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09c-.66 0-1.25.4-1.51 1z"/>`,
+ filter: svg`<path d="M22 3H2l8 9.5V19l4 2v-8.5L22 3z"/>`,
+ copy: svg`<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>`,
 };
 
 /**
@@ -980,6 +999,137 @@ function dispatchBooleanChange(event: Event, onChange: unknown, isChecked: boole
 }
 
 /**
+ * Live readout preview while dragging a Slider: updates the sibling
+ * `.wiki-page-app-slider-value` span immediately on `input` without
+ * triggering a state-flush RPC on every drag pixel.
+ */
+function updateSliderReadout(event: Event): void {
+ const input = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : null;
+ if (!input) return;
+ const readout = input.parentElement?.querySelector('.wiki-page-app-slider-value');
+ if (readout) {
+  readout.textContent = input.value;
+ }
+}
+
+const CHART_PIE_PALETTE = [
+ 'var(--color-action-confirm, #007bff)',
+ 'var(--color-action-success, #28a745)',
+ 'var(--color-action-warning, #f0ad4e)',
+ 'var(--color-action-danger, #dc3545)',
+ '#6f42c1',
+ '#17a2b8',
+];
+
+function renderBarChart(labels: string[], values: number[]): TemplateResult {
+ const max = Math.max(1e-9, ...values.map((v) => Math.abs(v)));
+ return html`<div class="wiki-page-app-chart-plot">
+   ${labels.map((label, i) => {
+  const value = values[i] ?? 0;
+  const pct = Math.round((Math.abs(value) / max) * 100);
+  return html`<span class="wiki-page-app-chart-row" title="${label}: ${value}">
+      <span class="wiki-page-app-chart-label">${label}</span>
+      <span class="wiki-page-app-chart-bar" style="width:${pct}%"></span>
+      <span class="wiki-page-app-chart-value">${value}</span>
+    </span>`;
+ })}
+ </div>`;
+}
+
+function renderLineChart(labels: string[], values: number[]): TemplateResult {
+ const count = Math.max(labels.length, values.length);
+ if (count === 0) {
+  return html`<div class="wiki-page-app-chart-plot"></div>`;
+ }
+ const widthPx = 320;
+ const heightPx = 120;
+ const padLeftPx = 14;
+ const padRightPx = 14;
+ const padTopPx = 12;
+ const padBottomPx = 14;
+ const plotWidthPx = widthPx - padLeftPx - padRightPx;
+ const plotHeightPx = heightPx - padTopPx - padBottomPx;
+ const series = Array.from({ length: count }, (_, i) => ({
+  label: labels[i] ?? String(i + 1),
+  value: values[i] ?? 0,
+ }));
+ const minVal = Math.min(...series.map((pt) => pt.value));
+ const maxVal = Math.max(...series.map((pt) => pt.value));
+ const span = maxVal - minVal;
+ const coords = series.map((pt, i) => {
+  const x = count === 1 ? padLeftPx + plotWidthPx / 2 : padLeftPx + (i / (count - 1)) * plotWidthPx;
+  const ratio = span === 0 ? 0.5 : (pt.value - minVal) / span;
+  const y = padTopPx + (1 - ratio) * plotHeightPx;
+  return { ...pt, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+ });
+ const polylinePoints = coords.map((pt) => `${pt.x},${pt.y}`).join(' ');
+ const baselineY = padTopPx + plotHeightPx;
+ const firstX = coords[0]?.x ?? padLeftPx;
+ const lastX = coords[coords.length - 1]?.x ?? padLeftPx;
+ const areaPoints = `${firstX},${baselineY} ${polylinePoints} ${lastX},${baselineY}`;
+ const gridYLevels = [padTopPx, padTopPx + plotHeightPx / 2, baselineY];
+ return html`<div class="wiki-page-app-chart-line-wrap">
+   <svg class="wiki-page-app-chart-line-svg" viewBox="0 0 ${widthPx} ${heightPx}" role="img" aria-label="Line chart">
+     ${gridYLevels.map((y) => svg`<line class="wiki-page-app-chart-gridline" x1="${padLeftPx}" y1="${y}" x2="${widthPx - padRightPx}" y2="${y}" />`)}
+     ${count > 1 ? svg`<polygon class="wiki-page-app-chart-area" points="${areaPoints}" />` : nothing}
+     <polyline class="wiki-page-app-chart-line" points="${polylinePoints}" />
+     ${coords.map((pt) => svg`<circle class="wiki-page-app-chart-point" cx="${pt.x}" cy="${pt.y}" r="3.5"><title>${pt.label}: ${pt.value}</title></circle>`)}
+   </svg>
+   <div class="wiki-page-app-chart-axis">
+     ${series.map((pt) => html`<span class="wiki-page-app-chart-axis-label" title="${pt.label}: ${pt.value}">${pt.label}</span>`)}
+   </div>
+ </div>`;
+}
+
+function renderPieChart(labels: string[], values: number[]): TemplateResult {
+ const count = Math.max(labels.length, values.length);
+ const items = Array.from({ length: count }, (_, i) => ({
+  label: labels[i] ?? String(i + 1),
+  value: Math.max(0, values[i] ?? 0),
+  color: CHART_PIE_PALETTE[i % CHART_PIE_PALETTE.length] ?? CHART_PIE_PALETTE[0],
+ }));
+ const total = items.reduce((sum, entry) => sum + entry.value, 0);
+ const radius = 42;
+ const circumference = 2 * Math.PI * radius;
+ let cumulativeOffset = 0;
+ const segments = total > 0
+  ? items.filter((entry) => entry.value > 0).map((entry) => {
+   const fraction = entry.value / total;
+   const length = fraction * circumference;
+   const offset = -cumulativeOffset;
+   cumulativeOffset += length;
+   return { ...entry, length, offset, pct: Math.round(fraction * 100) };
+  })
+  : [];
+ return html`<div class="wiki-page-app-chart-pie-wrap">
+   <svg class="wiki-page-app-chart-pie-svg" viewBox="0 0 120 120" role="img" aria-label="Pie chart">
+     <circle class="wiki-page-app-chart-pie-track" cx="60" cy="60" r="${radius}" />
+     ${segments.map((seg) => svg`<circle
+       class="wiki-page-app-chart-pie-segment"
+       cx="60"
+       cy="60"
+       r="${radius}"
+       stroke="${seg.color}"
+       stroke-dasharray="${seg.length} ${circumference}"
+       stroke-dashoffset="${seg.offset}"
+       transform="rotate(-90 60 60)"
+     ><title>${seg.label}: ${seg.value} (${seg.pct}%)</title></circle>`)}
+     <text class="wiki-page-app-chart-pie-total" x="60" y="64" text-anchor="middle">${total}</text>
+   </svg>
+   <div class="wiki-page-app-chart-legend">
+     ${items.map((entry) => {
+  const pct = total > 0 ? Math.round((entry.value / total) * 100) : 0;
+  return html`<span class="wiki-page-app-chart-slice" title="${entry.label}: ${entry.value} (${pct}%)">
+      <span class="wiki-page-app-chart-swatch" style="background:${entry.color}"></span>
+      <span class="wiki-page-app-chart-legend-label">${entry.label}</span>
+      <span class="wiki-page-app-chart-legend-pct">${pct}%</span>
+    </span>`;
+ })}
+   </div>
+ </div>`;
+}
+
+/**
  * Build the wiki library. Slot unions need every component's `.ref`, and
  * each component's own schema references those unions — refs are assembled
  * in dependency order, the full children union closes over all components
@@ -1030,44 +1180,41 @@ function buildLibrary(): Library {
    labels: z.array(z.string()).optional(),
    values: z.array(z.number()).optional(),
   }),
-  description: 'A bar, line, or pie chart drawn from `labels`/`values` pairs.',
+  description: 'A bar, inline SVG line, or inline SVG donut/pie chart drawn from `labels`/`values` pairs.',
   component: (({ type, title, labels, values }) => {
    const labelsList = Array.isArray(labels) ? labels.filter((x): x is string => typeof x === 'string') : [];
    const valuesList = Array.isArray(values) ? values.filter((x): x is number => typeof x === 'number') : [];
-   const max = Math.max(1e-9, ...valuesList.map((v) => (typeof v === 'number' ? Math.abs(v) : 0)));
-   return html`<figure class="wiki-page-app-chart" data-chart-type="${typeof type === 'string' ? type : 'bar'}">
+   const chartType = type === 'line' || type === 'pie' ? type : 'bar';
+   let body: TemplateResult;
+   if (chartType === 'line') {
+    body = renderLineChart(labelsList, valuesList);
+   } else if (chartType === 'pie') {
+    body = renderPieChart(labelsList, valuesList);
+   } else {
+    body = renderBarChart(labelsList, valuesList);
+   }
+   return html`<figure class="wiki-page-app-chart" data-chart-type="${chartType}">
         ${typeof title === 'string' ? html`<figcaption>${title}</figcaption>` : nothing}
-        <div class="wiki-page-app-chart-plot">
-          ${labelsList.map((label, i) => {
-    const value = valuesList[i] ?? 0;
-    if (type === 'pie') {
-     return html`<span class="wiki-page-app-chart-slice" title="${label}: ${value}">${label}</span>`;
-    }
-    const pct = Math.round((Math.abs(value) / max) * 100);
-    return html`<span class="wiki-page-app-chart-row" title="${label}: ${value}">
-              <span class="wiki-page-app-chart-label">${label}</span>
-              <span class="wiki-page-app-chart-bar" style="width:${pct}%"></span>
-              <span class="wiki-page-app-chart-value">${value}</span>
-            </span>`;
-   })}
-        </div>
+        ${body}
       </figure>`;
   }) as WikiRenderer,
  });
 
- /** Input's `value` prop is reactive: state flows in, @Set/@Reset flows out. */
+ /** Input's `value` and `disabled` props are reactive: state flows in, @Set/@Reset flows out. */
  const InputSchema = z.object({
   label: z.string().optional(),
   value: z.string().optional(),
   onChange: action().optional(),
   placeholder: z.string().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(InputSchema.shape.value);
+ markReactive(InputSchema.shape.disabled);
  const Input = defineComponent({
   name: 'Input',
   props: InputSchema,
-  description: 'A text input bound to a $variable; `onChange` runs steps such as @Set($var, value).',
-  component: (({ label, placeholder, value, onChange }) => {
+  description: 'A text input bound to a $variable; `onChange` runs steps such as @Set($var, $value). Optional trailing `disabled` boolean.',
+  component: (({ label, placeholder, value, onChange, disabled }) => {
    const fire = (event: Event) => {
     dispatchArtifactAction(event, {
      plan: asPlan(onChange),
@@ -1080,6 +1227,7 @@ function buildLibrary(): Library {
           class="wiki-page-app-input"
           placeholder="${typeof placeholder === 'string' ? placeholder : ''}"
           .value="${typeof value === 'string' ? value : ''}"
+          ?disabled=${disabled === true}
           @change=${fire}
         />
       </label>`;
@@ -1091,13 +1239,15 @@ function buildLibrary(): Library {
   value: z.string().optional(),
   onChange: action().optional(),
   options: z.array(z.union([z.string(), z.number()])).optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(SelectSchema.shape.value);
+ markReactive(SelectSchema.shape.disabled);
  const Select = defineComponent({
   name: 'Select',
   props: SelectSchema,
-  description: 'A dropdown bound to a $variable choosing one of `options`.',
-  component: (({ label, options, value, onChange }) => {
+  description: 'A dropdown bound to a $variable choosing one of `options`. Optional trailing `disabled` boolean.',
+  component: (({ label, options, value, onChange, disabled }) => {
    const fire = (event: Event) => {
     dispatchArtifactAction(event, {
      plan: asPlan(onChange),
@@ -1108,7 +1258,7 @@ function buildLibrary(): Library {
    const selectedValue = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
    return html`<label class="wiki-page-app-field">
         ${typeof label === 'string' ? html`<span class="wiki-page-app-field-label">${label}</span>` : nothing}
-        <select class="wiki-page-app-select" @change=${fire}>
+        <select class="wiki-page-app-select" ?disabled=${disabled === true} @change=${fire}>
           ${choices.map(
     (option) =>
      html`<option value="${option}" ?selected=${String(option) === selectedValue}>${option}</option>`,
@@ -1118,22 +1268,27 @@ function buildLibrary(): Library {
   }) as WikiRenderer,
  });
 
+ const ButtonSchema = z.object({
+  label: z.string(),
+  action: action().optional(),
+  variant: z.enum(['primary', 'secondary', 'ghost', 'danger']).optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(ButtonSchema.shape.disabled);
  const Button = defineComponent({
   name: 'Button',
-  props: z.object({
-   label: z.string(),
-   action: action().optional(),
-   variant: z.enum(['primary', 'secondary', 'ghost', 'danger']).optional(),
-  }),
+  props: ButtonSchema,
   description:
-   'A button that runs an action: @Set, @Reset, @Run, @ToAssistant, @OpenUrl, or Action([...]). A button with no action sends its label to the assistant. `variant` sets emphasis: `primary` (default), `secondary` (muted emphasis), `ghost` (tertiary), or `danger` (destructive). An empty or whitespace-only `label` is reported as an `empty-button-label` parse diagnostic.',
-  component: (({ label, action: plan, variant }) => {
+   'A button that runs an action: @Set, @Reset, @Run, @ToAssistant, @OpenUrl, or Action([...]). A button with no action sends its label to the assistant. `variant` sets emphasis: `primary` (default), `secondary` (muted emphasis), `ghost` (tertiary), or `danger` (destructive). Optional fourth positional `disabled` boolean disables clicks. An empty or whitespace-only `label` is reported as an `empty-button-label` parse diagnostic.',
+  component: (({ label, action: plan, variant, disabled }) => {
+   const isDisabled = disabled === true;
    const fire = (event: Event) => {
+    if (isDisabled) return;
     dispatchArtifactAction(event, {
      plan: (asPlan(plan) ?? { steps: [{ type: 'continue_conversation', message: typeof label === 'string' ? label : '' }] }),
     });
    };
-   return html`<button class="wiki-page-app-button" data-variant=${typeof variant === 'string' ? variant : nothing} @click=${fire}>${label}</button>`;
+   return html`<button class="wiki-page-app-button" data-variant=${typeof variant === 'string' ? variant : nothing} ?disabled=${isDisabled} @click=${fire}>${label}</button>`;
   }) as WikiRenderer,
  });
 
@@ -1959,14 +2114,16 @@ function buildLibrary(): Library {
   label: z.string().optional(),
   checked: z.boolean().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(SwitchSchema.shape.checked);
+ markReactive(SwitchSchema.shape.disabled);
  const Switch = defineComponent({
   name: 'Switch',
   props: SwitchSchema,
   description:
-   'A toggle switch bound to a boolean $variable. `label` is the display label; `checked` the boolean state (bind a $variable); `onChange` the action that runs when the toggle fires — use @Set($var, $value) where $value is the new boolean. Example: `Switch("Struggled", $struggled, @Set($struggled, $value))`.',
-  component: (({ label, checked, onChange }) => {
+   'A toggle switch bound to a boolean $variable. `label` is the display label; `checked` the boolean state (bind a $variable); `onChange` the action that runs when the toggle fires — use @Set($var, $value) where $value is the new boolean. Optional trailing `disabled` boolean. Example: `Switch("Struggled", $struggled, @Set($struggled, $value))`.',
+  component: (({ label, checked, onChange, disabled }) => {
    const isChecked = checked === true;
    const fire = (event: Event) => dispatchBooleanChange(event, onChange, isChecked);
    return html`<label class="wiki-page-app-switch-field">
@@ -1975,6 +2132,7 @@ function buildLibrary(): Library {
          class="wiki-page-app-switch-input"
          type="checkbox"
          .checked=${isChecked}
+         ?disabled=${disabled === true}
          @change=${fire}
        />
        <span class="wiki-page-app-switch-thumb"></span>
@@ -1988,20 +2146,22 @@ function buildLibrary(): Library {
   * Checkbox renders a native boolean checkbox bound to a $variable. Unlike
   * the Switch's on/off visual metaphor, Checkbox is the standard square
   * checkmark control for boolean states like item completion or opt-ins.
-  * Positional order: label, checked, onChange — mirrors Switch.
+  * Positional order: label, checked, onChange, disabled? — mirrors Switch.
   */
  const CheckboxSchema = z.object({
   label: z.string().optional(),
   checked: z.boolean().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(CheckboxSchema.shape.checked);
+ markReactive(CheckboxSchema.shape.disabled);
  const Checkbox = defineComponent({
   name: 'Checkbox',
   props: CheckboxSchema,
   description:
-   'A checkbox bound to a boolean $variable. `label` is the display label; `checked` the boolean state (bind a $variable); `onChange` the action that runs when the checkbox toggles — use @Set($var, $value) where $value is the new boolean. Example: `Checkbox("Done", $done, @Set($done, $value))`.',
-  component: (({ label, checked, onChange }) => {
+   'A checkbox bound to a boolean $variable. `label` is the display label; `checked` the boolean state (bind a $variable); `onChange` the action that runs when the checkbox toggles — use @Set($var, $value) where $value is the new boolean. Optional trailing `disabled` boolean. Example: `Checkbox("Done", $done, @Set($done, $value))`.',
+  component: (({ label, checked, onChange, disabled }) => {
    const isChecked = checked === true;
    const fire = (event: Event) => dispatchBooleanChange(event, onChange, isChecked);
    return html`<label class="wiki-page-app-checkbox-field">
@@ -2009,6 +2169,7 @@ function buildLibrary(): Library {
        class="wiki-page-app-checkbox-input"
        type="checkbox"
        .checked=${isChecked}
+       ?disabled=${disabled === true}
        @change=${fire}
      />
      ${typeof label === 'string' && label !== '' ? html`<span class="wiki-page-app-checkbox-label">${label}</span>` : nothing}
@@ -2018,23 +2179,26 @@ function buildLibrary(): Library {
  /**
   * Radio renders a single-choice radio group bound to a $variable. Each entry
   * in `options` becomes a radio button; exactly one matches `selected`.
-  * Positional order: label, options, selected, onSelect — mirrors Select.
+  * Positional order: label, options, selected, onSelect, disabled? — mirrors Select.
   */
  const RadioSchema = z.object({
   label: z.string().optional(),
   options: z.array(z.union([z.string(), z.number()])).optional(),
   selected: z.union([z.string(), z.number()]).optional(),
   onSelect: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(RadioSchema.shape.selected);
+ markReactive(RadioSchema.shape.disabled);
  const Radio = defineComponent({
   name: 'Radio',
   props: RadioSchema,
   description:
-   'A radio group bound to a $variable choosing one of `options`. `label` is the group display label (optional); `options` the array of choices; `selected` the current choice (bind a $variable); `onSelect` the action that runs when the user picks an option — use @Set($var, $value) where $value is the chosen option. Example: `Radio("Size", ["sm", "md", "lg"], $size, @Set($size, $value))`.',
-  component: (({ label, options, selected, onSelect }) => {
+   'A radio group bound to a $variable choosing one of `options`. `label` is the group display label (optional); `options` the array of choices; `selected` the current choice (bind a $variable); `onSelect` the action that runs when the user picks an option — use @Set($var, $value) where $value is the chosen option. Optional trailing `disabled` boolean. Example: `Radio("Size", ["sm", "md", "lg"], $size, @Set($size, $value))`.',
+  component: (({ label, options, selected, onSelect, disabled }) => {
    const choices = Array.isArray(options) ? options.filter((o): o is string | number => typeof o === 'string' || typeof o === 'number') : [];
    const selectedValue = typeof selected === 'string' || typeof selected === 'number' ? String(selected) : '';
+   const isDisabled = disabled === true;
    const fire = (event: Event) => {
     dispatchArtifactAction(event, {
      plan: asPlan(onSelect),
@@ -2053,6 +2217,7 @@ function buildLibrary(): Library {
          name=${groupName}
          value="${option}"
          .checked=${String(option) === selectedValue}
+         ?disabled=${isDisabled}
          @change=${fire}
        />
        <span class="wiki-page-app-radio-label">${option}</span>
@@ -2069,7 +2234,7 @@ function buildLibrary(): Library {
   * stays on the bound $variable — @Set($var, $value) with the new numeric
   * value flows out on change so state survives reloads. `value` is reactive
   * so moves via @Set/@Reset flow back into the slider position.
-  * Positional order: label, min, max, step, value, onChange — mirrors Input.
+  * Positional order: label, min, max, step, value, onChange, disabled? — mirrors Input.
   */
  const SliderSchema = z.object({
   label: z.string().optional(),
@@ -2078,14 +2243,16 @@ function buildLibrary(): Library {
   step: z.number().optional(),
   value: z.number().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(SliderSchema.shape.value);
+ markReactive(SliderSchema.shape.disabled);
  const Slider = defineComponent({
   name: 'Slider',
   props: SliderSchema,
   description:
-   'A numeric range slider bound to a $variable. `label` is the display label; `min` the lowest allowed value (default 0); `max` the highest (default 100); `step` the granularity (default 1); `value` the current number (bind a $variable); `onChange` the action that runs when the slider changes — use @Set($var, $value) where $value is the new number. Example: `Slider("Hold seconds", 5, 120, 5, $holdSeconds, @Set($holdSeconds, $value))`.',
-  component: (({ label, min, max, step, value, onChange }) => {
+   'A numeric range slider bound to a $variable. `label` is the display label; `min` the lowest allowed value (default 0); `max` the highest (default 100); `step` the granularity (default 1); `value` the current number (bind a $variable); `onChange` the action that runs when the slider changes — use @Set($var, $value) where $value is the new number. Optional trailing `disabled` boolean. Example: `Slider("Hold seconds", 5, 120, 5, $holdSeconds, @Set($holdSeconds, $value))`.',
+  component: (({ label, min, max, step, value, onChange, disabled }) => {
    const minNum = typeof min === 'number' ? min : 0;
    const maxNum = typeof max === 'number' ? max : 100;
    const stepNum = typeof step === 'number' && step > 0 ? step : 1;
@@ -2105,6 +2272,8 @@ function buildLibrary(): Library {
           max="${maxNum}"
           step="${stepNum}"
           .value="${valueNum}"
+          ?disabled=${disabled === true}
+          @input=${updateSliderReadout}
           @change=${fire}
         />
         <span class="wiki-page-app-slider-value">${valueNum}</span>
@@ -2119,7 +2288,7 @@ function buildLibrary(): Library {
   * survives reloads. `value` is reactive so @Set/@Reset flows back into the
   * field. Non-numeric input is rejected: the commit is ignored and the field
   * re-renders from the bound $variable. Positional order: label, min, max,
-  * step, value, onChange — mirrors Slider/Input.
+  * step, value, onChange, disabled? — mirrors Slider/Input.
   */
  const NumberInputSchema = z.object({
   label: z.string().optional(),
@@ -2128,14 +2297,16 @@ function buildLibrary(): Library {
   step: z.number().optional(),
   value: z.number().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(NumberInputSchema.shape.value);
+ markReactive(NumberInputSchema.shape.disabled);
  const NumberInput = defineComponent({
   name: 'NumberInput',
   props: NumberInputSchema,
   description:
-   'A numeric input field bound to a $variable, committing on change (not per keystroke). `label` is the display label; `min` and `max` bound the allowed range when set; `step` is the increment granularity (default 1); `value` the current number (bind a $variable); `onChange` the action that runs when the value is committed — use @Set($var, $value) where $value is the new number. Non-numeric input is rejected. Example: `NumberInput("Reps", 1, 100, 1, $reps, @Set($reps, $value))`.',
-  component: (({ label, min, max, step, value, onChange }) => {
+   'A numeric input field bound to a $variable, committing on change (not per keystroke). `label` is the display label; `min` and `max` bound the allowed range when set; `step` is the increment granularity (default 1); `value` the current number (bind a $variable); `onChange` the action that runs when the value is committed — use @Set($var, $value) where $value is the new number. Non-numeric input is rejected. Optional trailing `disabled` boolean. Example: `NumberInput("Reps", 1, 100, 1, $reps, @Set($reps, $value))`.',
+  component: (({ label, min, max, step, value, onChange, disabled }) => {
    const valueNum = typeof value === 'number' ? value : undefined;
    const fire = (event: Event) => {
     const input = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : null;
@@ -2162,6 +2333,7 @@ function buildLibrary(): Library {
           max="${typeof max === 'number' ? max : ''}"
           step="${typeof step === 'number' && step > 0 ? step : 1}"
           .value="${valueNum ?? ''}"
+          ?disabled=${disabled === true}
           @change=${fire}
         />
       </label>`;
@@ -2174,7 +2346,7 @@ function buildLibrary(): Library {
   * stays on the bound $variable — @Set($var, $value) with the new text flows
   * out on commit (the `change` event, not per keystroke) so state survives
   * reloads. `value` is reactive so @Set/@Reset flows back into the field.
-  * Positional order: label, placeholder, rows, value, onChange — rows
+  * Positional order: label, placeholder, rows, value, onChange, disabled? — rows
   * defaults to 4.
   */
  const TextareaSchema = z.object({
@@ -2183,14 +2355,16 @@ function buildLibrary(): Library {
   rows: z.number().optional(),
   value: z.string().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(TextareaSchema.shape.value);
+ markReactive(TextareaSchema.shape.disabled);
  const Textarea = defineComponent({
   name: 'Textarea',
   props: TextareaSchema,
   description:
-   'A multiline text field bound to a $variable, committing on change (blur or Enter, not per keystroke). `label` is the display label; `placeholder` the hint text when empty; `rows` the visible line count (default 4); `value` the current text (bind a $variable); `onChange` the action that runs when the value is committed — use @Set($var, $value) where $value is the new text. Example: `Textarea("Notes", undefined, 6, $notes, @Set($notes, $value))`.',
-  component: (({ label, placeholder, rows, value, onChange }) => {
+   'A multiline text field bound to a $variable, committing on change (blur or Enter, not per keystroke). `label` is the display label; `placeholder` the hint text when empty; `rows` the visible line count (default 4); `value` the current text (bind a $variable); `onChange` the action that runs when the value is committed — use @Set($var, $value) where $value is the new text. Optional trailing `disabled` boolean. Example: `Textarea("Notes", undefined, 6, $notes, @Set($notes, $value))`.',
+  component: (({ label, placeholder, rows, value, onChange, disabled }) => {
    const rowsNum = typeof rows === 'number' && rows > 0 ? Math.floor(rows) : 4;
    const fire = (event: Event) => {
     const textarea = event.currentTarget instanceof HTMLTextAreaElement ? event.currentTarget : null;
@@ -2204,6 +2378,7 @@ function buildLibrary(): Library {
          rows="${rowsNum}"
          placeholder="${typeof placeholder === 'string' ? placeholder : ''}"
          .value="${typeof value === 'string' ? value : ''}"
+         ?disabled=${disabled === true}
          @change=${fire}
        ></textarea>
      </label>`;
@@ -2217,20 +2392,22 @@ function buildLibrary(): Library {
   * survives reloads. `value` is reactive so @Set/@Reset flows back into the
   * field. Date validity is enforced natively by the browser's `type=date`
   * input — no custom validation.
-  * Positional order: label, value, onChange.
+  * Positional order: label, value, onChange, disabled?.
   */
  const DatePickerSchema = z.object({
   label: z.string().optional(),
   value: z.string().optional(),
   onChange: action().optional(),
+  disabled: z.boolean().optional(),
  });
  markReactive(DatePickerSchema.shape.value);
+ markReactive(DatePickerSchema.shape.disabled);
  const DatePicker = defineComponent({
   name: 'DatePicker',
   props: DatePickerSchema,
   description:
-   'A date picker bound to a $variable, committing on change. `label` is the display label; `value` the current date as an ISO string (yyyy-mm-dd, bind a $variable); `onChange` the action that runs when a date is picked — use @Set($var, $value) where $value is the new ISO date string. A missing or invalid value renders the empty (unset) picker. Example: `DatePicker("Due date", $due, @Set($due, $value))`.',
-  component: (({ label, value, onChange }) => {
+   'A date picker bound to a $variable, committing on change. `label` is the display label; `value` the current date as an ISO string (yyyy-mm-dd, bind a $variable); `onChange` the action that runs when a date is picked — use @Set($var, $value) where $value is the new ISO date string. A missing or invalid value renders the empty (unset) picker. Optional trailing `disabled` boolean. Example: `DatePicker("Due date", $due, @Set($due, $value))`.',
+  component: (({ label, value, onChange, disabled }) => {
    const valueStr = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
    const fire = (event: Event) => {
     const input = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : null;
@@ -2248,6 +2425,7 @@ function buildLibrary(): Library {
         class="wiki-page-app-datepicker"
         type="date"
         .value="${valueStr}"
+        ?disabled=${disabled === true}
         @change=${fire}
       />
     </label>`;

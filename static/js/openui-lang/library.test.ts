@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@5 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@5');
+ it('should export the wiki-core@6 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@6');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
@@ -1986,6 +1986,57 @@ describe('when parsing ActionBar in the wiki library', () => {
 
   it('should bind destructive', () => {
    expect((bar.props['destructive'] as ElementNode).typeName).to.equal('Button');
+  });
+ });
+});
+
+describe('wiki-core@6 polish', () => {
+ let parser: ReturnType<typeof createParser>;
+
+ beforeEach(() => {
+  parser = createParser(wikiLibrary.toJSONSchema(), WIKI_ROOT_COMPONENT);
+ });
+
+ describe('when checking the expanded Icon registry', () => {
+  const newIcons = [
+   'plus', 'minus', 'trash', 'edit', 'search', 'star', 'heart', 'flame',
+   'trophy', 'bell', 'refresh', 'home', 'link', 'settings', 'filter', 'copy',
+  ];
+
+  it('should include all 16 new icons in ICON_NAMES', () => {
+   for (const name of newIcons) {
+    expect(ICON_NAMES, name).to.include(name);
+   }
+  });
+ });
+
+ describe('when parsing reactive disabled prop on interactive controls', () => {
+  let result: ReturnType<ReturnType<typeof createParser>['parse']>;
+
+  beforeEach(() => {
+   result = parser.parse([
+    '$locked = true',
+    '$txt = "a"',
+    '$sel = "x"',
+    '$flag = false',
+    '$num = 5',
+    '$date = "2026-01-01"',
+    'root = Card("Controls", Stack([b, inp, sel, sw, cb, rad, sl, num, ta, dp]))',
+    'b = Button("Save", @Set($flag, true), "primary", $locked)',
+    'inp = Input("Name", $txt, @Set($txt, $value), "placeholder", $locked)',
+    'sel = Select("Pick", $sel, @Set($sel, $value), ["x", "y"], $locked)',
+    'sw = Switch("Toggle", $flag, @Set($flag, $value), $locked)',
+    'cb = Checkbox("Agree", $flag, @Set($flag, $value), $locked)',
+    'rad = Radio("Mode", ["a", "b"], $sel, @Set($sel, $value), $locked)',
+    'sl = Slider("Level", 0, 10, 1, $num, @Set($num, $value), $locked)',
+    'num = NumberInput("Reps", 1, 50, 1, $num, @Set($num, $value), $locked)',
+    'ta = Textarea("Notes", "type", 3, $txt, @Set($txt, $value), $locked)',
+    'dp = DatePicker("Date", $date, @Set($date, $value), $locked)',
+   ].join('\n'));
+  });
+
+  it('should parse all ten controls with trailing disabled binding without errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
   });
  });
 });
