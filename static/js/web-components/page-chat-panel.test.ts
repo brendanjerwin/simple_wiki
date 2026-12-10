@@ -3733,4 +3733,104 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
       expect(panel.style.top).to.equal('');
     });
   });
+
+  describe('AG-UI rich chat panel features', () => {
+    let el: PageChatPanel;
+
+    beforeEach(async () => {
+      localStorageStub.getItem.returns(null);
+      el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+      el.agentConnected = true;
+      el.drawerOpen = true;
+      await el.updateComplete;
+    });
+
+    describe('when agent state is populated', () => {
+      beforeEach(async () => {
+        el.agentState = {
+          lastConversationSummary: 'Discussed deployment plan',
+          userGoals: ['Ship v3.170.0'],
+          pendingItems: ['Verify E2E'],
+          keyContext: 'Production uses Tailscale',
+        };
+        await el.updateComplete;
+      });
+
+      it('should show the State toggle button in the header', () => {
+        const btn = el.shadowRoot!.querySelector('.context-toggle-button');
+        expect(btn).to.exist;
+      });
+
+      it('should hide the state drawer before clicking', () => {
+        expect(el.shadowRoot!.querySelector('.agent-state-drawer')).to.not.exist;
+      });
+
+      describe('when the State toggle button is clicked', () => {
+        beforeEach(async () => {
+          const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('.context-toggle-button')!;
+          btn.click();
+          await el.updateComplete;
+        });
+
+        it('should reveal the agent state drawer', () => {
+          expect(el.shadowRoot!.querySelector('.agent-state-drawer')).to.exist;
+        });
+
+        it('should render user goals in the drawer', () => {
+          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
+          expect(drawer.textContent).to.contain('Ship v3.170.0');
+        });
+
+        it('should render pending items in the drawer', () => {
+          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
+          expect(drawer.textContent).to.contain('Verify E2E');
+        });
+
+        it('should render the conversation summary in the drawer', () => {
+          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
+          expect(drawer.textContent).to.contain('Discussed deployment plan');
+        });
+      });
+    });
+
+    describe('when a turn ends as cancelled', () => {
+      beforeEach(async () => {
+        el.turnActive = false;
+        el.lastTurnOutcome = 'cancelled';
+        await el.updateComplete;
+      });
+
+      it('should display the cancelled run outcome banner', () => {
+        const banner = el.shadowRoot!.querySelector('.run-outcome-banner.cancelled');
+        expect(banner).to.exist;
+        expect(banner!.textContent).to.contain('Run cancelled');
+      });
+
+      describe('when the dismiss button is clicked', () => {
+        beforeEach(async () => {
+          const dismiss = el.shadowRoot!.querySelector<HTMLButtonElement>('.run-outcome-dismiss')!;
+          dismiss.click();
+          await el.updateComplete;
+        });
+
+        it('should hide the run outcome banner', () => {
+          expect(el.shadowRoot!.querySelector('.run-outcome-banner')).to.not.exist;
+        });
+      });
+    });
+
+    describe('when a turn ends with an error', () => {
+      beforeEach(async () => {
+        el.turnActive = false;
+        el.lastTurnOutcome = 'error';
+        await el.updateComplete;
+      });
+
+      it('should display the error run outcome banner', () => {
+        const banner = el.shadowRoot!.querySelector('.run-outcome-banner.error');
+        expect(banner).to.exist;
+        expect(banner!.textContent).to.contain('Run ended with an error');
+      });
+    });
+  });
 });

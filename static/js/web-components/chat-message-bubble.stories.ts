@@ -444,3 +444,65 @@ export const LongRunningToolCallFailed: Story = {
     },
   },
 };
+
+export const ExpandableToolCalls: Story = {
+  render: () => {
+    const now = Date.now();
+    const toolCalls: ToolCallState[] = [
+      {
+        toolCallId: 'tc-exp-1',
+        title: 'ReadPage',
+        status: 'completed',
+        kind: 'read',
+        detail: 'grocery_list',
+        arguments: '{"identifier":"grocery_list","includeFrontmatter":true}',
+        result: '{"title":"Grocery List","items":12}',
+        startedAtMs: now - 400,
+        completedAtMs: now,
+      },
+      {
+        toolCallId: 'tc-exp-2',
+        title: 'EditFrontmatter',
+        status: 'failed',
+        kind: 'edit',
+        detail: 'system_page',
+        arguments: '{"identifier":"help_chat"}',
+        errorMessage: 'system pages are read-only',
+        startedAtMs: now - 200,
+        completedAtMs: now,
+      },
+    ];
+    return html`
+      <chat-message-bubble
+        message-id="msg-expandable-tools"
+        .sender=${Sender.ASSISTANT}
+        .renderedHtml=${'<p>I read the grocery list and attempted to update a system page. Click either tool pill below to inspect its JSON arguments, result, or error.</p>'}
+        .toolCalls=${toolCalls}
+      ></chat-message-bubble>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'Completed and failed tool-call pills expand on click (or Enter/Space) to show pretty-printed JSON arguments, result output, and distinct error styling.',
+      },
+    },
+  },
+};
+
+export const WithCollapsibleReasoning: Story = {
+  render: () => html`
+    <chat-message-bubble
+      message-id="msg-reasoning"
+      .sender=${Sender.ASSISTANT}
+      .renderedHtml=${'<details><summary>Thinking...</summary><p>Comparing checklist items against recent receipts to avoid duplicates.</p></details><p>I added 3 missing items to your shopping list.</p>'}
+    ></chat-message-bubble>
+  `,
+  parameters: {
+    docs: {
+      description: {
+        story: 'Assistant messages with reasoning extract it into a dedicated collapsible Reasoning channel above the main response.',
+      },
+    },
+  },
+};

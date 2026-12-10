@@ -78,8 +78,22 @@ As the assistant invokes tools, each one appears in the message it belongs to:
   (for example the file `path:line` it is touching). The detail area is
   height-bounded and scrolls, so a chatty tool can't blow out the layout.
 - **When a tool finishes** (`completed` or `failed`) the row collapses to a
-  compact single-line summary (for example `✅ Read File` or `❌ Edit File`) so
-  finished work gets out of the way while live work stays visible.
+  compact pill. Click any tool pill (or press `Enter`/`Space`) to expand a
+  structured inspector showing pretty-printed JSON **Arguments**, **Result**,
+  and distinct **Error** styling when a tool fails.
+
+## Collapsible reasoning, agent state, and run outcomes
+
+- **Reasoning channel** — when an agent streams thinking/reasoning blocks, they
+  are surfaced in a dedicated collapsible **💭 Reasoning** section above the
+  final answer instead of cluttering the main message body.
+- **Live agent state drawer** — when the page has persisted memory in
+  `agent.chat_context` (goals, pending items, conversation summary, or key
+  context), a **State** pill appears in the chat panel header to inspect it on
+  demand and refreshes automatically as turns finish.
+- **Honest run outcomes** — clicking **Stop** or hitting an agent turn error
+  displays a dismissible **Run cancelled** or **Run ended with an error**
+  status bar so interrupted turns are never mistaken for completed ones.
 
 ## Plan progress
 

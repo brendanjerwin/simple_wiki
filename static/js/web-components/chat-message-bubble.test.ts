@@ -1036,4 +1036,187 @@ describe('ChatMessageBubble', () => {
       });
     });
   });
+
+  describe('expandable tool-call inspector', () => {
+    describe('when a completed tool call carries JSON arguments and result', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        const now = Date.now();
+        const toolCalls: ToolCallState[] = [
+          {
+            toolCallId: 'tc-inspect-1',
+            title: 'read_page',
+            status: 'completed',
+            kind: 'read',
+            detail: 'home',
+            arguments: '{"page":"home","includeFrontmatter":true}',
+            result: '{"title":"Home Page"}',
+            startedAtMs: now - 500,
+            completedAtMs: now,
+          },
+        ];
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-inspect"
+            .sender=${Sender.ASSISTANT}
+            content="Read it."
+            .toolCalls=${toolCalls}
+          ></chat-message-bubble>
+        `);
+      });
+
+      it('should render a compact expandable pill by default', () => {
+        const pill = el.shadowRoot!.querySelector('.tool-call-pill.expandable');
+        expect(pill).to.exist;
+      });
+
+      it('should not show the inspector before clicking', () => {
+        const inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+        expect(inspector).to.not.exist;
+      });
+
+      describe('when the pill is clicked', () => {
+        beforeEach(async () => {
+          const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
+          pill.click();
+          await el.updateComplete;
+        });
+
+        it('should expand the inspector card', () => {
+          const inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          expect(inspector).to.exist;
+        });
+
+        it('should pretty-print JSON arguments', () => {
+          const args = el.shadowRoot!.querySelector('.tool-call-arguments');
+          expect(args!.textContent).to.contain('"page": "home"');
+        });
+
+        it('should display the tool result', () => {
+          const out = el.shadowRoot!.querySelector('.tool-call-output');
+          expect(out!.textContent).to.contain('"title": "Home Page"');
+        });
+
+        describe('when the collapse button is clicked', () => {
+          beforeEach(async () => {
+            const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-collapse-btn')!;
+            btn.click();
+            await el.updateComplete;
+          });
+
+          it('should return to the compact pill', () => {
+            expect(el.shadowRoot!.querySelector('.tool-call-inspector')).to.not.exist;
+            expect(el.shadowRoot!.querySelector('.tool-call-pill.expandable')).to.exist;
+          });
+        });
+      });
+
+      describe('when Enter is pressed on the pill', () => {
+        beforeEach(async () => {
+          const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
+          pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          await el.updateComplete;
+        });
+
+        it('should expand the inspector card', () => {
+          expect(el.shadowRoot!.querySelector('.tool-call-inspector')).to.exist;
+        });
+      });
+    });
+
+    describe('when a failed tool call carries an error message', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        const now = Date.now();
+        const toolCalls: ToolCallState[] = [
+          {
+            toolCallId: 'tc-err-1',
+            title: 'edit_page',
+            status: 'failed',
+            kind: 'edit',
+            detail: '',
+            arguments: '{"page":"secret"}',
+            errorMessage: 'permission denied',
+            startedAtMs: now - 300,
+            completedAtMs: now,
+          },
+        ];
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-err"
+            .sender=${Sender.ASSISTANT}
+            content="Failed."
+            .toolCalls=${toolCalls}
+          ></chat-message-bubble>
+        `);
+        const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
+        pill.click();
+        await el.updateComplete;
+      });
+
+      it('should apply failed styling to the inspector', () => {
+        const inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
+        expect(inspector).to.exist;
+      });
+
+      it('should render the error message section', () => {
+        const err = el.shadowRoot!.querySelector('.tool-call-error');
+        expect(err!.textContent).to.equal('permission denied');
+      });
+    });
+  });
+
+  describe('collapsible reasoning channel', () => {
+    describe('when renderedHtml starts with a Thinking details block', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-reason"
+            .sender=${Sender.ASSISTANT}
+            .renderedHtml=${'<details><summary>Thinking...</summary><p>Let me check the page.</p></details><p>Here is the answer.</p>'}
+          ></chat-message-bubble>
+        `);
+      });
+
+      it('should render the dedicated reasoning channel', () => {
+        const channel = el.shadowRoot!.querySelector('.reasoning-channel');
+        expect(channel).to.exist;
+      });
+
+      it('should place the reasoning text inside the reasoning body', () => {
+        const body = el.shadowRoot!.querySelector('.reasoning-body');
+        expect(body!.textContent).to.contain('Let me check the page.');
+      });
+
+      it('should keep only the response body inside .content', () => {
+        const content = el.shadowRoot!.querySelector('.content');
+        expect(content!.textContent!.trim()).to.equal('Here is the answer.');
+        expect(content!.querySelector('details')).to.not.exist;
+      });
+    });
+
+    describe('when explicit reasoning property is set', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-reason-prop"
+            .sender=${Sender.ASSISTANT}
+            content="Final answer"
+            reasoning="Step-by-step analysis"
+          ></chat-message-bubble>
+        `);
+      });
+
+      it('should render the reasoning channel with the provided text', () => {
+        const body = el.shadowRoot!.querySelector('.reasoning-body');
+        expect(body!.textContent!.trim()).to.equal('Step-by-step analysis');
+      });
+    });
+  });
 });

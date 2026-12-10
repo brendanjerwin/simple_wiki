@@ -18,6 +18,11 @@ import {
  type ChatPermissionRequest,
  type Reaction,
 } from '../gen/api/v1/chat_pb.js';
+import {
+ AgentMetadataService,
+ GetChatContextRequestSchema,
+ type ChatContext,
+} from '../gen/api/v1/agent_metadata_pb.js';
 import { ChatMarkdownRenderer } from './chat-markdown-renderer.js';
 import { sharedStyles, colorCSS, typographyCSS, zIndexCSS, forceDarkTokensCSS } from './shared-styles.js';
 import { DrawerMixin } from './drawer-mixin.js';
@@ -46,9 +51,21 @@ export interface ToolCallState {
  status: string;
  kind: string;
  detail: string;
+ arguments?: string;
+ result?: string;
+ errorMessage?: string;
  startedAtMs: number;
  completedAtMs: number | null;
 }
+
+export interface AgentStateSummary {
+ lastConversationSummary: string;
+ userGoals: string[];
+ pendingItems: string[];
+ keyContext: string;
+}
+
+export type TurnOutcome = '' | 'success' | 'cancelled' | 'error';
 
 export interface BackgroundTaskState {
  toolCallId: string;
@@ -197,6 +214,97 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
       .clear-button:hover,
       .close-button:hover {
         color: var(--color-text-primary);
+      }
+
+      .context-toggle-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--color-border-subtle);
+        border-radius: 10px;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 0.7rem;
+        padding: 2px 7px;
+      }
+
+      .context-toggle-button:hover,
+      .context-toggle-button[aria-expanded="true"] {
+        color: var(--color-text-primary);
+        border-color: var(--color-border-default);
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      .agent-state-drawer {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--color-editor-border);
+        background: rgba(0, 0, 0, 0.2);
+        font-size: 0.75rem;
+        color: var(--color-text-primary);
+        max-height: 220px;
+        overflow-y: auto;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .agent-state-section-title {
+        font-size: 0.65rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--color-text-muted);
+        margin-bottom: 2px;
+      }
+
+      .agent-state-list {
+        margin: 0;
+        padding-left: 16px;
+        line-height: 1.4;
+      }
+
+      .agent-state-text {
+        margin: 0;
+        line-height: 1.4;
+        color: var(--color-text-primary);
+      }
+
+      .run-outcome-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 12px;
+        font-size: 0.75rem;
+        flex-shrink: 0;
+      }
+
+      .run-outcome-banner.cancelled {
+        background: rgba(255, 193, 7, 0.14);
+        color: var(--color-warning, #f0ad4e);
+        border-top: 1px solid rgba(255, 193, 7, 0.3);
+      }
+
+      .run-outcome-banner.error {
+        background: rgba(220, 53, 69, 0.14);
+        color: var(--color-error, #ff6b6b);
+        border-top: 1px solid rgba(220, 53, 69, 0.3);
+      }
+
+      .run-outcome-dismiss {
+        background: none;
+        border: none;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.85rem;
+        padding: 0 4px;
+        opacity: 0.8;
+      }
+
+      .run-outcome-dismiss:hover {
+        opacity: 1;
       }
 
       .messages-container {
@@ -587,6 +695,15 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  declare turnActive: boolean;
 
  @state()
+ declare lastTurnOutcome: TurnOutcome;
+
+ @state()
+ declare agentState: AgentStateSummary | null;
+
+ @state()
+ declare _stateDrawerOpen: boolean;
+
+ @state()
  declare error: Error | null;
 
  @state()
@@ -627,6 +744,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  private streamSubscription: AbortController | undefined;
  private statusPollTimer: ReturnType<typeof setInterval> | undefined;
  private readonly chatClient: Client<typeof ChatService>;
+ private readonly agentMetadataClient: Client<typeof AgentMetadataService>;
  private readonly markdownRenderer: ChatMarkdownRenderer;
  private readonly _handleVisibilityChange: () => void;
  private readonly _handleViewportChange: () => void;
@@ -647,6 +765,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.streamState = 'disconnected';
   this.waitingForAssistant = false;
   this.turnActive = false;
+  this.lastTurnOutcome = '';
+  this.agentState = null;
+  this._stateDrawerOpen = false;
   this.error = null;
   this.agentConnected = false;
   this.poolConnected = false;
@@ -660,6 +781,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._dragOver = false;
   this._hasDraftText = false;
   this.chatClient = createClient(ChatService, getGrpcWebTransport());
+  this.agentMetadataClient = createClient(AgentMetadataService, getGrpcWebTransport());
   this.markdownRenderer = new ChatMarkdownRenderer();
   this._handleVisibilityChange = this.handleVisibilityChange.bind(this);
   this._handleViewportChange = this.handleViewportChange.bind(this);
@@ -726,8 +848,12 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     this.stopStream();
     this.messages = [];
     this.messagesById.clear();
+    this.lastTurnOutcome = '';
+    this.agentState = null;
+    this._stateDrawerOpen = false;
     if (this.page && this._panelEverOpened) {
      void this.startStream();
+     void this.loadChatContext();
     }
    }
   }
@@ -804,6 +930,18 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
             .effectiveAgentDisplayName=${this.effectiveAgentDisplayName}
           ></agent-selector>
           <div class="panel-actions">
+            ${this._hasAgentState()
+    ? html`<button
+                class="context-toggle-button"
+                @click=${this._toggleStateDrawer}
+                aria-expanded=${this._stateDrawerOpen ? 'true' : 'false'}
+                aria-label="Toggle agent state"
+                title="Agent memory and goals for this page"
+              >
+                <i class="fa-solid fa-brain" aria-hidden="true"></i>
+                <span>State</span>
+              </button>`
+    : nothing}
             <button
               class="clear-button"
               @click=${this._handleClearClick}
@@ -817,6 +955,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
             </button>
           </div>
         </div>
+
+        ${this._renderAgentStateDrawer()}
 
         ${this.streamState === 'reconnecting'
     ? html`<div class="status-banner reconnecting">Reconnecting...</div>`
@@ -870,6 +1010,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
               </button>
             </div>`
     : nothing}
+
+        ${this._renderRunOutcomeBanner()}
 
         ${this._renderPermissionPrompt()}
 
@@ -996,6 +1138,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    this._panelEverOpened = true;
    if (this.page) {
     void this.startStream();
+    void this.loadChatContext();
    }
   }
   void this.updateComplete.then(() => {
@@ -1055,18 +1198,107 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   void this.sendMessage();
  }
 
- private async _handleStopClick() {
-  try {
-   const request = create(CancelAgentPromptRequestSchema, {
-    page: this.page,
-   });
-   await this.chatClient.cancelAgentPrompt(request);
-   this.waitingForAssistant = false;
-   this.turnActive = false;
-  } catch (err) {
-   this.error = err instanceof Error ? err : new Error(String(err));
+  private async _handleStopClick() {
+   try {
+    const request = create(CancelAgentPromptRequestSchema, {
+     page: this.page,
+    });
+    await this.chatClient.cancelAgentPrompt(request);
+    this.waitingForAssistant = false;
+    this.turnActive = false;
+    this.lastTurnOutcome = 'cancelled';
+   } catch (err) {
+    this.error = err instanceof Error ? err : new Error(String(err));
+   }
   }
- }
+
+  private _hasAgentState(): boolean {
+   const s = this.agentState;
+   if (!s) return false;
+   return Boolean(
+    s.lastConversationSummary ||
+    s.keyContext ||
+    s.userGoals.length > 0 ||
+    s.pendingItems.length > 0,
+   );
+  }
+
+  private _toggleStateDrawer(): void {
+   this._stateDrawerOpen = !this._stateDrawerOpen;
+  }
+
+  private _dismissRunOutcome(): void {
+   this.lastTurnOutcome = '';
+  }
+
+  private _renderAgentStateDrawer() {
+   if (!this._stateDrawerOpen || !this._hasAgentState() || !this.agentState) {
+    return nothing;
+   }
+   const s = this.agentState;
+   return html`
+      <div class="agent-state-drawer" role="region" aria-label="Agent state">
+        ${s.userGoals.length > 0
+     ? html`<div>
+              <div class="agent-state-section-title">Goals</div>
+              <ul class="agent-state-list">
+                ${s.userGoals.map((goal) => html`<li>${goal}</li>`)}
+              </ul>
+            </div>`
+     : nothing}
+        ${s.pendingItems.length > 0
+     ? html`<div>
+              <div class="agent-state-section-title">Pending</div>
+              <ul class="agent-state-list">
+                ${s.pendingItems.map((item) => html`<li>${item}</li>`)}
+              </ul>
+            </div>`
+     : nothing}
+        ${s.lastConversationSummary
+     ? html`<div>
+              <div class="agent-state-section-title">Summary</div>
+              <p class="agent-state-text">${s.lastConversationSummary}</p>
+            </div>`
+     : nothing}
+        ${s.keyContext
+     ? html`<div>
+              <div class="agent-state-section-title">Key context</div>
+              <p class="agent-state-text">${s.keyContext}</p>
+            </div>`
+     : nothing}
+      </div>
+    `;
+  }
+
+  private _renderRunOutcomeBanner() {
+   if (this.turnActive) return nothing;
+   if (this.lastTurnOutcome !== 'cancelled' && this.lastTurnOutcome !== 'error') {
+    return nothing;
+   }
+   const isCancelled = this.lastTurnOutcome === 'cancelled';
+   const label = isCancelled ? '⏹ Run cancelled' : '⚠️ Run ended with an error';
+   return html`
+      <div class="run-outcome-banner ${this.lastTurnOutcome}" role="status">
+        <span>${label}</span>
+        <button
+          class="run-outcome-dismiss"
+          @click=${this._dismissRunOutcome}
+          aria-label="Dismiss run status"
+        >×</button>
+      </div>
+    `;
+  }
+
+  private async loadChatContext(): Promise<void> {
+   if (!this.page) return;
+   try {
+    const req = create(GetChatContextRequestSchema, { page: this.page });
+    const resp = await this.agentMetadataClient.getChatContext(req);
+    this.agentState = chatContextToSummary(resp.chatContext);
+   } catch {
+    // Best-effort: absence of chat context or unavailable RPC leaves the drawer hidden.
+   }
+  }
 
  private async _handleClearClick() {
   try {
@@ -1547,6 +1779,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
      event.event.value.status,
      event.event.value.kind,
      event.event.value.detail,
+     event.event.value.arguments,
+     event.event.value.result,
+     event.event.value.errorMessage,
     );
     break;
    case 'plan':
@@ -1581,9 +1816,13 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     break;
    case 'turnStatus':
     this.turnActive = event.event.value.active;
-    if (!event.event.value.active) {
+    if (event.event.value.active) {
+     this.lastTurnOutcome = '';
+    } else {
      // Turn finished: also clear the first-token "thinking" indicator.
      this.waitingForAssistant = false;
+     this.lastTurnOutcome = normalizeTurnOutcome(event.event.value.outcome);
+     void this.loadChatContext();
     }
     break;
    case 'chatCleared':
@@ -1634,6 +1873,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.messagesById.clear();
   this.waitingForAssistant = false;
   this.turnActive = false;
+  this.lastTurnOutcome = '';
   this.pendingPermission = null;
   this.pendingMessage = null;
  }
@@ -1717,7 +1957,17 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   }
  }
 
- private async updateToolCall(messageId: string, toolCallId: string, title: string, status: string, kind = '', detail = ''): Promise<void> {
+ private async updateToolCall(
+  messageId: string,
+  toolCallId: string,
+  title: string,
+  status: string,
+  kind = '',
+  detail = '',
+  toolArgs = '',
+  result = '',
+  errorMessage = '',
+ ): Promise<void> {
   const msg = this.messagesById.get(messageId);
   if (!msg) return;
 
@@ -1731,6 +1981,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    existing.status = status || existing.status;
    existing.kind = kind || existing.kind;
    existing.detail = detail || existing.detail;
+   if (toolArgs) existing.arguments = toolArgs;
+   if (result) existing.result = result;
+   if (errorMessage) existing.errorMessage = errorMessage;
    // Preserve the original startedAtMs — do not overwrite it
    // Record completion time when the task reaches a terminal state
    if (isTerminal && existing.completedAtMs === null) {
@@ -1738,11 +1991,15 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    }
    msg.toolCalls = [...msg.toolCalls];
   } else {
-   msg.toolCalls = [...msg.toolCalls, {
+   const entry: ToolCallState = {
     toolCallId, title, status, kind, detail,
     startedAtMs: Date.now(),
     completedAtMs: isTerminal ? Date.now() : null,
-   }];
+   };
+   if (toolArgs) entry.arguments = toolArgs;
+   if (result) entry.result = result;
+   if (errorMessage) entry.errorMessage = errorMessage;
+   msg.toolCalls = [...msg.toolCalls, entry];
   }
   this.messages = [...this.messages];
 
@@ -1797,6 +2054,38 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
 function isAbortError(err: unknown): boolean {
  return err instanceof Error && err.name === 'AbortError';
+}
+
+function normalizeTurnOutcome(outcome: string): TurnOutcome {
+ switch (outcome) {
+  case 'cancelled':
+   return 'cancelled';
+  case 'error':
+   return 'error';
+  case 'success':
+   return 'success';
+  default:
+   return '';
+ }
+}
+
+function chatContextToSummary(ctx: ChatContext | undefined): AgentStateSummary | null {
+ if (!ctx) return null;
+ const summary: AgentStateSummary = {
+  lastConversationSummary: ctx.lastConversationSummary,
+  userGoals: [...ctx.userGoals],
+  pendingItems: [...ctx.pendingItems],
+  keyContext: ctx.keyContext,
+ };
+ if (
+  !summary.lastConversationSummary &&
+  !summary.keyContext &&
+  summary.userGoals.length === 0 &&
+  summary.pendingItems.length === 0
+ ) {
+  return null;
+ }
+ return summary;
 }
 
 function groupReactions(reactions: Reaction[]): ReactionGroup[] {
