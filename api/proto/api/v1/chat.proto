@@ -203,6 +203,9 @@ message ChatToolCall {
   string status = 4;        // ACP status: "pending", "in_progress", "completed", "failed"
   string kind = 5;          // ACP tool kind: read/edit/delete/move/search/execute/think/fetch/switch_mode/other
   string detail = 6;        // concise live detail line (e.g. affected "path:line" or latest output)
+  string arguments = 7;     // JSON-encoded tool arguments when available
+  string result = 8;        // tool execution result/output when available
+  string error_message = 9; // error detail when status is "failed"
 }
 
 // ChatBackgroundTask is broadcast when a tool call is promoted to a background
@@ -243,6 +246,9 @@ message ChatPlan {
 message ChatTurnStatus {
   string page = 1;
   bool active = 2;
+  // Terminal run outcome when active is false: "success", "cancelled", or "error".
+  // Empty string is treated as "success" for backward compatibility.
+  string outcome = 3;
 }
 
 // ChatMessageEdit represents an edit to an existing message.
@@ -369,6 +375,9 @@ message SendToolCallNotificationRequest {
   string status = 5;         // ACP status: "pending", "in_progress", "completed", "failed"
   string kind = 6;           // ACP tool kind (see ChatToolCall.kind)
   string detail = 7;         // concise live detail line (see ChatToolCall.detail)
+  string arguments = 8;      // JSON-encoded tool arguments when available
+  string result = 9;         // tool execution result/output when available
+  string error_message = 10; // error detail when status is "failed"
 }
 
 // SendToolCallNotificationResponse is the response for SendToolCallNotification.
@@ -388,6 +397,8 @@ message SendPlanNotificationResponse {}
 message SendTurnStatusRequest {
   string page = 1;
   bool active = 2;  // true when a turn starts, false when it completes
+  // Terminal run outcome when active is false: "success", "cancelled", or "error".
+  string outcome = 3;
 }
 
 // SendTurnStatusResponse is the response for SendTurnStatus.

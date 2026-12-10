@@ -1338,6 +1338,26 @@ var _ = Describe("Manager", func() {
 				}).NotTo(Panic())
 			})
 		})
+
+		When("notifying turn status with an explicit terminal outcome", func() {
+			var eventChan <-chan chatbuffer.Event
+
+			BeforeEach(func() {
+				var unsub func()
+				eventChan, unsub = manager.SubscribeToPage("test-page")
+				DeferCleanup(unsub)
+
+				manager.NotifyTurnStatusWithOutcome("test-page", false, "cancelled")
+			})
+
+			It("should emit the outcome on the turn status event", func() {
+				Eventually(eventChan).Should(Receive(And(
+					HaveField("Type", chatbuffer.EventTypeTurnStatus),
+					HaveField("TurnStatus.Active", false),
+					HaveField("TurnStatus.Outcome", "cancelled"),
+				)))
+			})
+		})
 	})
 
 	Describe("NotifyPlan", func() {

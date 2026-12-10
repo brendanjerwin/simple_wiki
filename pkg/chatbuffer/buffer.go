@@ -130,12 +130,15 @@ type EditEvent struct {
 // ToolCallEvent represents an agent tool invocation notification. Fields mirror
 // the ACP (Agent Client Protocol) tool-call model.
 type ToolCallEvent struct {
-	MessageID  string
-	ToolCallID string
-	Title      string
-	Status     string // ACP status: "pending", "in_progress", "completed", "failed"
-	Kind       string // ACP tool kind: read/edit/delete/move/search/execute/think/fetch/switch_mode/other
-	Detail     string // concise live detail line (e.g. affected "path:line" or latest output)
+	MessageID    string
+	ToolCallID   string
+	Title        string
+	Status       string // ACP status: "pending", "in_progress", "completed", "failed"
+	Kind         string // ACP tool kind: read/edit/delete/move/search/execute/think/fetch/switch_mode/other
+	Detail       string // concise live detail line (e.g. affected "path:line" or latest output)
+	Arguments    string // JSON-encoded tool arguments when available
+	Result       string // tool execution result/output when available
+	ErrorMessage string // error detail when status is "failed"
 }
 
 // BackgroundTaskEvent represents a tool call that has been promoted to a
@@ -165,8 +168,9 @@ type PlanEvent struct {
 
 // TurnStatusEvent reports whether an agent turn is actively in progress on a page.
 type TurnStatusEvent struct {
-	Page   string
-	Active bool
+	Page    string
+	Active  bool
+	Outcome string // optional terminal outcome when Active is false: "success", "cancelled", "error"
 }
 
 // ReactionEvent represents a reaction added to a message.
@@ -667,13 +671,20 @@ func (m *Manager) NotifyPlan(page string, plan PlanEvent) {
 // NotifyTurnStatus reports whether an agent turn is active on a page to its
 // subscribers. Ephemeral — not stored in the buffer.
 func (m *Manager) NotifyTurnStatus(page string, active bool) {
+	m.NotifyTurnStatusWithOutcome(page, active, "")
+}
+
+// NotifyTurnStatusWithOutcome reports whether an agent turn is active on a page
+// along with an optional terminal outcome ("success", "cancelled", "error") when
+// active is false. Ephemeral — not stored in the buffer.
+func (m *Manager) NotifyTurnStatusWithOutcome(page string, active bool, outcome string) {
 	buf := m.getOrCreateBuffer(page)
 	buf.mu.Lock()
 	buf.lastAccess = time.Now()
 
 	buf.unlockAndNotify(Event{
 		Type:       EventTypeTurnStatus,
-		TurnStatus: &TurnStatusEvent{Page: page, Active: active},
+		TurnStatus: &TurnStatusEvent{Page: page, Active: active, Outcome: outcome},
 	})
 }
 

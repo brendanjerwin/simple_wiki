@@ -413,12 +413,15 @@ func toolCallEventToProto(tc *chatbuffer.ToolCallEvent) *apiv1.ChatEvent {
 	return &apiv1.ChatEvent{
 		Event: &apiv1.ChatEvent_ToolCall{
 			ToolCall: &apiv1.ChatToolCall{
-				MessageId:  tc.MessageID,
-				ToolCallId: tc.ToolCallID,
-				Title:      tc.Title,
-				Status:     tc.Status,
-				Kind:       tc.Kind,
-				Detail:     tc.Detail,
+				MessageId:    tc.MessageID,
+				ToolCallId:   tc.ToolCallID,
+				Title:        tc.Title,
+				Status:       tc.Status,
+				Kind:         tc.Kind,
+				Detail:       tc.Detail,
+				Arguments:    tc.Arguments,
+				Result:       tc.Result,
+				ErrorMessage: tc.ErrorMessage,
 			},
 		},
 	}
@@ -428,8 +431,9 @@ func turnStatusEventToProto(ts *chatbuffer.TurnStatusEvent) *apiv1.ChatEvent {
 	return &apiv1.ChatEvent{
 		Event: &apiv1.ChatEvent_TurnStatus{
 			TurnStatus: &apiv1.ChatTurnStatus{
-				Page:   ts.Page,
-				Active: ts.Active,
+				Page:    ts.Page,
+				Active:  ts.Active,
+				Outcome: ts.Outcome,
 			},
 		},
 	}
@@ -726,12 +730,15 @@ func (s *Server) SendToolCallNotification(_ context.Context, req *apiv1.SendTool
 	}
 
 	s.chatBufferManager.NotifyToolCall(req.Page, chatbuffer.ToolCallEvent{
-		MessageID:  req.MessageId,
-		ToolCallID: req.ToolCallId,
-		Title:      req.Title,
-		Status:     req.Status,
-		Kind:       req.Kind,
-		Detail:     req.Detail,
+		MessageID:    req.MessageId,
+		ToolCallID:   req.ToolCallId,
+		Title:        req.Title,
+		Status:       req.Status,
+		Kind:         req.Kind,
+		Detail:       req.Detail,
+		Arguments:    req.Arguments,
+		Result:       req.Result,
+		ErrorMessage: req.ErrorMessage,
 	})
 
 	// Promotion tracking: auto-promote long-running tool calls to background tasks
@@ -780,6 +787,14 @@ func (s *Server) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequ
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
 
+	if req.Outcome != "" {
+		if outcomeNotifier, ok := s.chatBufferManager.(interface {
+			NotifyTurnStatusWithOutcome(page string, active bool, outcome string)
+		}); ok {
+			outcomeNotifier.NotifyTurnStatusWithOutcome(req.Page, req.Active, req.Outcome)
+			return &apiv1.SendTurnStatusResponse{}, nil
+		}
+	}
 	s.chatBufferManager.NotifyTurnStatus(req.Page, req.Active)
 	return &apiv1.SendTurnStatusResponse{}, nil
 }

@@ -7,7 +7,7 @@ package main
 //   - agUIAgent implements the acpAgent interface so it fits into instanceEntry.conn
 //     without any changes to the ACP path.
 //   - Initialize and NewSession are no-ops (no process handshake needed).
-//   - Prompt POSTs a RunAgentInput to the endpoint, consumes the SSE stream,
+//   - Prompt POSTs an agui.RunAgentInput to the endpoint, consumes the SSE stream,
 //     translates AG-UI events into wikiChatClient callbacks, and handles
 //     interrupt/resume cycles (first-answer-wins, per §6.4.2).
 //   - The threadId is pinned to the wiki page name so the session is owned and
@@ -18,7 +18,6 @@ package main
 // reference for credentials.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -34,6 +33,7 @@ import (
 	"github.com/google/uuid"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
+	"github.com/brendanjerwin/simple_wiki/pkg/agui"
 )
 
 // ─── pool-side config ───────────────────────────────────────────────────────
@@ -89,98 +89,27 @@ func loadAGUIBackendConfigs(path string) []agUIBackendConfig {
 	return valid
 }
 
-// ─── AG-UI wire types (SSE codec) ───────────────────────────────────────────
-
-// agUIEventType enumerates the AG-UI event types we care about.
-const (
-	agUITypeRunStarted          = "RUN_STARTED"
-	agUITypeRunFinished         = "RUN_FINISHED"
-	agUITypeRunError            = "RUN_ERROR"
-	agUITypeTextMessageStart    = "TEXT_MESSAGE_START"
-	agUITypeTextMessageContent  = "TEXT_MESSAGE_CONTENT"
-	agUITypeTextMessageEnd      = "TEXT_MESSAGE_END"
-	agUITypeTextMessageChunk    = "TEXT_MESSAGE_CHUNK"
-	agUITypeToolCallStart       = "TOOL_CALL_START"
-	agUITypeToolCallArgs        = "TOOL_CALL_ARGS"
-	agUITypeToolCallEnd         = "TOOL_CALL_END"
-	agUITypeToolCallChunk       = "TOOL_CALL_CHUNK"
-	agUITypeReasoningStart      = "REASONING_START"
-	agUITypeReasoningEnd        = "REASONING_END"
-	agUITypeMsgReasoningStart   = "REASONING_MESSAGE_START"
-	agUITypeMsgReasoningContent = "REASONING_MESSAGE_CONTENT"
-	agUITypeMsgReasoningEnd     = "REASONING_MESSAGE_END"
-	agUITypeMsgReasoningChunk   = "REASONING_MESSAGE_CHUNK"
-	agUITypeStepStarted         = "STEP_STARTED"
-	agUITypeStepFinished        = "STEP_FINISHED"
-	agUITypeStateSnapshot       = "STATE_SNAPSHOT"
-	agUITypeStateDelta          = "STATE_DELTA"
-	agUITypeMessagesSnapshot    = "MESSAGES_SNAPSHOT"
-)
-
-// AG-UI run outcome status values.
-const (
-	agUIStatusSuccess   = "success"
-	agUIStatusCancelled = "cancelled"
-	agUIStatusInterrupt = "interrupt"
-)
-
 // SSE field key constants.
 const (
 	sseKeyMessageID    = "messageId"
 	sseKeyToolCallID   = "toolCallId"
 	sseKeyToolCallName = "toolCallName"
 	sseKeyDelta        = "delta"
+	sseKeyContent      = "content"
+	sseKeyIsError      = "isError"
 	sseKeyRole         = "role"
 	sseKeyStatus       = "status"
-	sseKeyType         = "type"
 	sseKeyMessage      = "message"
 	sseKeyCode         = "code"
 	sseKeyInterrupts   = "interrupts"
 )
-
-// agUIRunInput is the request body for starting a run.
-type agUIRunInput struct {
-	ThreadID string            `json:"threadId"`
-	RunID    string            `json:"runId"`
-	Messages []agUIMessage     `json:"messages"`
-	Context  []agUIContextItem `json:"context,omitempty"`
-	State    any               `json:"state,omitempty"`
-	Resume   []agUIResumeEntry `json:"resume,omitempty"`
-}
-
-// agUIMessage is a single conversation message in a RunAgentInput.
-type agUIMessage struct {
-	ID      string `json:"id"`
-	Role    string `json:"role"`
-	Content string `json:"content"`
-	Name    string `json:"name,omitempty"`
-}
-
-// agUIContextItem is a context entry for the model (description + value pair).
-type agUIContextItem struct {
-	Description string `json:"description"`
-	Value       string `json:"value"`
-}
-
-// agUIResumeEntry carries the answer to one interrupt in a resumed run.
-type agUIResumeEntry struct {
-	InterruptID string `json:"interruptId"`
-	Response    any    `json:"response"`
-}
-
-// agUIInterrupt is one pending interrupt in a RUN_FINISHED interrupt outcome.
-type agUIInterrupt struct {
-	ID      string `json:"id"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-}
 
 // agUIRunOutcome accumulates the result of one SSE stream.
 type agUIRunOutcome struct {
 	// Status is "success", "interrupt", "cancelled", or "" (treat as success).
 	Status string
 	// Interrupts is non-nil only when Status == "interrupt".
-	Interrupts []agUIInterrupt
+	Interrupts []agui.Interrupt
 }
 
 // agUIRunError signals that the remote producer emitted RUN_ERROR.
@@ -252,7 +181,7 @@ func (a *agUIAgent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.Prom
 		}
 	}
 
-	var resume []agUIResumeEntry
+	var resume []agui.ResumeEntry
 
 	for {
 		runID := newAgUIRunID()
@@ -264,9 +193,9 @@ func (a *agUIAgent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.Prom
 		}
 
 		switch outcome.Status {
-		case "", agUIStatusSuccess, agUIStatusCancelled:
+		case "", agui.RunStatusSuccess, agui.RunStatusCancelled:
 			return acp.PromptResponse{}, nil
-		case agUIStatusInterrupt:
+		case agui.RunStatusInterrupt:
 			resume, err = a.handleInterrupts(ctx, outcome.Interrupts)
 			if err != nil {
 				return acp.PromptResponse{}, err
@@ -283,12 +212,12 @@ func (a *agUIAgent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.Prom
 
 // ─── Run construction ────────────────────────────────────────────────────────
 
-// buildRunInput assembles a RunAgentInput for one prompt or resume cycle.
-func (a *agUIAgent) buildRunInput(runID, msgText string, resume []agUIResumeEntry) agUIRunInput {
-	input := agUIRunInput{
+// buildRunInput assembles an agui.RunAgentInput for one prompt or resume cycle.
+func (a *agUIAgent) buildRunInput(runID, msgText string, resume []agui.ResumeEntry) agui.RunAgentInput {
+	input := agui.RunAgentInput{
 		ThreadID: a.threadID,
 		RunID:    runID,
-		Context: []agUIContextItem{
+		Context: []agui.ContextItem{
 			{
 				Description: "Multiplayer chat protocol",
 				Value: "You are in an interactive multiplayer chat session on a wiki page. " +
@@ -301,10 +230,10 @@ func (a *agUIAgent) buildRunInput(runID, msgText string, resume []agUIResumeEntr
 	}
 
 	if msgText != "" {
-		input.Messages = []agUIMessage{
+		input.Messages = []agui.Message{
 			{
 				ID:      newAgUIRunID(),
-				Role:    "user",
+				Role:    agui.RoleUser,
 				Content: msgText,
 			},
 		}
@@ -327,7 +256,7 @@ func newAgUIRunID() string {
 // executeRun POSTs input to the AG-UI endpoint and processes the SSE stream
 // until RUN_FINISHED or RUN_ERROR. AG-UI events are translated into
 // wikiChatClient callbacks (same downstream path as ACP).
-func (a *agUIAgent) executeRun(ctx context.Context, input agUIRunInput) (*agUIRunOutcome, error) {
+func (a *agUIAgent) executeRun(ctx context.Context, input agui.RunAgentInput) (*agUIRunOutcome, error) {
 	body, err := json.Marshal(input)
 	if err != nil {
 		return nil, fmt.Errorf("agui: marshal run input: %w", err)
@@ -346,7 +275,7 @@ func (a *agUIAgent) executeRun(ctx context.Context, input agUIRunInput) (*agUIRu
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return &agUIRunOutcome{Status: "cancelled"}, nil
+			return &agUIRunOutcome{Status: agui.RunStatusCancelled}, nil
 		}
 		return nil, fmt.Errorf("agui: HTTP request to %s: %w", a.cfg.Endpoint, err)
 	}
@@ -363,8 +292,9 @@ func (a *agUIAgent) executeRun(ctx context.Context, input agUIRunInput) (*agUIRu
 type sseStreamState struct {
 	// openMessages tracks in-flight text message accumulation by messageId.
 	openMessages map[string]*sseOpenMsg
-	// openToolCalls tracks active tool calls by toolCallId → tool name.
-	openToolCalls map[string]string
+	// openToolCalls tracks active and recently-ended tool calls by toolCallId
+	// so TOOL_CALL_ARGS and TOOL_CALL_RESULT can enrich the notification.
+	openToolCalls map[string]*sseOpenToolCall
 }
 
 // sseOpenMsg accumulates one in-progress text message during streaming.
@@ -373,41 +303,36 @@ type sseOpenMsg struct {
 	buf  strings.Builder
 }
 
+// sseOpenToolCall accumulates metadata and argument deltas for one tool call.
+type sseOpenToolCall struct {
+	name string
+	args strings.Builder
+}
+
 // consumeSSEStream reads AG-UI events from the SSE body and returns the run
 // outcome. Returns early on context cancellation (cancelled outcome).
 func (a *agUIAgent) consumeSSEStream(ctx context.Context, body io.Reader) (*agUIRunOutcome, error) {
 	state := &sseStreamState{
 		openMessages:  make(map[string]*sseOpenMsg),
-		openToolCalls: make(map[string]string),
+		openToolCalls: make(map[string]*sseOpenToolCall),
 	}
 
-	scanner := bufio.NewScanner(body)
+	scanner := agui.NewSSEScanner(body)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return &agUIRunOutcome{Status: agUIStatusCancelled}, nil
+			return &agUIRunOutcome{Status: agui.RunStatusCancelled}, nil
 		}
 
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimPrefix(line, "data: ")
-		if data == "" || data == "[DONE]" {
-			continue
-		}
-
-		var raw map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(data), &raw); err != nil {
+		evt, ok, err := agui.ParseSSEDataLine(scanner.Text())
+		if err != nil {
 			slog.Warn("agui: skipping malformed SSE event", logKeyPage, a.threadID, logKeyError, err)
 			continue
 		}
-
-		eventType := jsonString(raw, sseKeyType)
-		if eventType == "" {
+		if !ok {
 			continue
 		}
 
-		outcome, err := a.dispatchSSEEvent(state, eventType, raw)
+		outcome, err := a.dispatchSSEEvent(state, evt)
 		if err != nil {
 			return nil, err
 		}
@@ -418,70 +343,71 @@ func (a *agUIAgent) consumeSSEStream(ctx context.Context, body io.Reader) (*agUI
 
 	if err := scanner.Err(); err != nil {
 		if ctx.Err() != nil {
-			return &agUIRunOutcome{Status: agUIStatusCancelled}, nil
+			return &agUIRunOutcome{Status: agui.RunStatusCancelled}, nil
 		}
 		return nil, fmt.Errorf("agui: SSE stream read error: %w", err)
 	}
 
 	// Stream ended without a terminal event — truncated run.
 	slog.Warn("agui: SSE stream closed without terminal event (truncated run)", logKeyPage, a.threadID)
-	return &agUIRunOutcome{Status: agUIStatusSuccess}, nil
+	return &agUIRunOutcome{Status: agui.RunStatusSuccess}, nil
 }
 
 // dispatchSSEEvent routes a parsed SSE event to the appropriate handler.
 // Returns a non-nil outcome on terminal events (RUN_FINISHED, RUN_ERROR).
-func (a *agUIAgent) dispatchSSEEvent(state *sseStreamState, eventType string, raw map[string]json.RawMessage) (*agUIRunOutcome, error) {
-	switch eventType {
-	case agUITypeTextMessageStart, agUITypeTextMessageContent,
-		agUITypeTextMessageEnd, agUITypeTextMessageChunk:
-		a.handleSSETextEvent(state, eventType, raw)
+func (a *agUIAgent) dispatchSSEEvent(state *sseStreamState, evt agui.RawEvent) (*agUIRunOutcome, error) {
+	switch evt.Type {
+	case agui.EventTypeTextMessageStart, agui.EventTypeTextMessageContent,
+		agui.EventTypeTextMessageEnd, agui.EventTypeTextMessageChunk:
+		a.handleSSETextEvent(state, evt)
 
-	case agUITypeToolCallStart, agUITypeToolCallArgs,
-		agUITypeToolCallEnd, agUITypeToolCallChunk:
-		a.handleSSEToolEvent(state, eventType, raw)
+	case agui.EventTypeToolCallStart, agui.EventTypeToolCallArgs,
+		agui.EventTypeToolCallEnd, agui.EventTypeToolCallResult,
+		agui.EventTypeToolCallChunk:
+		a.handleSSEToolEvent(state, evt)
 
-	case agUITypeMsgReasoningContent, agUITypeMsgReasoningChunk:
-		a.handleSSEReasoningEvent(raw)
+	case agui.EventTypeReasoningMessageContent, agui.EventTypeReasoningMessageChunk:
+		a.handleSSEReasoningEvent(evt)
 
-	case agUITypeRunFinished:
-		return a.parseRunFinished(raw), nil
+	case agui.EventTypeRunFinished:
+		return a.parseRunFinished(evt), nil
 
-	case agUITypeRunError:
+	case agui.EventTypeRunError:
 		return nil, &agUIRunError{
-			Message: jsonString(raw, sseKeyMessage),
-			Code:    jsonString(raw, sseKeyCode),
+			Message: evt.StringField(sseKeyMessage),
+			Code:    evt.StringField(sseKeyCode),
 		}
 
-	// Gracefully ignore events not surfaced in P2 (RUN_STARTED, step lifecycle,
-	// reasoning start/end markers, state snapshots).
-	case agUITypeRunStarted,
-		agUITypeStepStarted, agUITypeStepFinished,
-		agUITypeReasoningStart, agUITypeReasoningEnd,
-		agUITypeMsgReasoningStart, agUITypeMsgReasoningEnd,
-		agUITypeStateSnapshot, agUITypeStateDelta,
-		agUITypeMessagesSnapshot:
+	// Gracefully ignore lifecycle/snapshot events not yet surfaced in wikiChatClient.
+	case agui.EventTypeRunStarted,
+		agui.EventTypeStepStarted, agui.EventTypeStepFinished,
+		agui.EventTypeReasoningStart, agui.EventTypeReasoningEnd,
+		agui.EventTypeReasoningMessageStart, agui.EventTypeReasoningMessageEnd,
+		agui.EventTypeStateSnapshot, agui.EventTypeStateDelta,
+		agui.EventTypeMessagesSnapshot, agui.EventTypeActivitySnapshot,
+		agui.EventTypeCustom:
 
 	default:
-		slog.Debug("agui: dropping unknown event type", "event_type", eventType, logKeyPage, a.threadID)
+		slog.Debug("agui: dropping unknown event type", "event_type", evt.Type, logKeyPage, a.threadID)
 	}
 	return nil, nil
 }
 
 // handleSSETextEvent processes TEXT_MESSAGE_* events.
-func (a *agUIAgent) handleSSETextEvent(state *sseStreamState, eventType string, raw map[string]json.RawMessage) {
-	switch eventType {
-	case agUITypeTextMessageStart:
-		msgID := jsonString(raw, sseKeyMessageID)
+func (a *agUIAgent) handleSSETextEvent(state *sseStreamState, evt agui.RawEvent) {
+	switch evt.Type {
+	case agui.EventTypeTextMessageStart:
+		msgID := evt.StringField(sseKeyMessageID)
 		if msgID == "" {
 			return
 		}
 		if _, already := state.openMessages[msgID]; !already {
-			state.openMessages[msgID] = &sseOpenMsg{role: jsonStringDefault(raw, sseKeyRole, "assistant")}
+			state.openMessages[msgID] = &sseOpenMsg{role: evt.StringFieldDefault(sseKeyRole, agui.RoleAssistant)}
 		}
 
-	case agUITypeTextMessageContent:
-		msgID := jsonString(raw, sseKeyMessageID)
-		delta := jsonString(raw, sseKeyDelta)
+	case agui.EventTypeTextMessageContent:
+		msgID := evt.StringField(sseKeyMessageID)
+		delta := evt.StringField(sseKeyDelta)
 		if msgID == "" || delta == "" {
 			return
 		}
@@ -490,11 +416,11 @@ func (a *agUIAgent) handleSSETextEvent(state *sseStreamState, eventType string, 
 		}
 		a.streamTextDelta(delta)
 
-	case agUITypeTextMessageEnd:
-		delete(state.openMessages, jsonString(raw, sseKeyMessageID))
+	case agui.EventTypeTextMessageEnd:
+		delete(state.openMessages, evt.StringField(sseKeyMessageID))
 
-	case agUITypeTextMessageChunk:
-		a.handleSSETextMessageChunk(state, raw)
+	case agui.EventTypeTextMessageChunk:
+		a.handleSSETextMessageChunk(state, evt)
 
 	default:
 		// Unknown TEXT_MESSAGE_* subtype — no-op.
@@ -503,75 +429,101 @@ func (a *agUIAgent) handleSSETextEvent(state *sseStreamState, eventType string, 
 
 // handleSSETextMessageChunk processes a TEXT_MESSAGE_CHUNK shorthand event,
 // which opens, populates, and immediately closes a message in one shot.
-func (a *agUIAgent) handleSSETextMessageChunk(state *sseStreamState, raw map[string]json.RawMessage) {
-	msgID := jsonString(raw, sseKeyMessageID)
+func (a *agUIAgent) handleSSETextMessageChunk(state *sseStreamState, evt agui.RawEvent) {
+	msgID := evt.StringField(sseKeyMessageID)
 	if msgID == "" {
 		return
 	}
 	if _, already := state.openMessages[msgID]; !already {
-		state.openMessages[msgID] = &sseOpenMsg{role: "assistant"}
+		state.openMessages[msgID] = &sseOpenMsg{role: agui.RoleAssistant}
 	}
-	if delta := jsonString(raw, sseKeyDelta); delta != "" {
+	if delta := evt.StringField(sseKeyDelta); delta != "" {
 		state.openMessages[msgID].buf.WriteString(delta)
 		a.streamTextDelta(delta)
 	}
 	delete(state.openMessages, msgID)
 }
 
-// handleSSEToolEvent processes TOOL_CALL_* events.
-func (a *agUIAgent) handleSSEToolEvent(state *sseStreamState, eventType string, raw map[string]json.RawMessage) {
-	switch eventType {
-	case agUITypeToolCallStart:
-		toolCallID := jsonString(raw, sseKeyToolCallID)
-		if toolCallID == "" {
+// handleSSEToolEvent processes TOOL_CALL_* events, accumulating JSON argument
+// deltas and forwarding full arguments, results, and error states to the wiki chat.
+func (a *agUIAgent) handleSSEToolEvent(state *sseStreamState, evt agui.RawEvent) {
+	toolCallID := evt.StringField(sseKeyToolCallID)
+	if toolCallID == "" {
+		return
+	}
+
+	switch evt.Type {
+	case agui.EventTypeToolCallStart:
+		toolCallName := evt.StringField(sseKeyToolCallName)
+		state.openToolCalls[toolCallID] = &sseOpenToolCall{name: toolCallName}
+		a.chatClient.sendRichToolCallNotification(
+			toolCallID, toolCallName, string(acp.ToolCallStatusInProgress), "", "", "", "", "",
+		)
+
+	case agui.EventTypeToolCallArgs:
+		delta := evt.StringField(sseKeyDelta)
+		if delta == "" {
 			return
 		}
-		toolCallName := jsonString(raw, sseKeyToolCallName)
-		state.openToolCalls[toolCallID] = toolCallName
-		status := acp.ToolCallStatusInProgress
-		a.chatClient.handleToolCall(&acp.SessionUpdateToolCall{
-			ToolCallId: acp.ToolCallId(toolCallID),
-			Title:      toolCallName,
-			Status:     status,
-		})
+		tc, ok := state.openToolCalls[toolCallID]
+		if !ok {
+			tc = &sseOpenToolCall{}
+			state.openToolCalls[toolCallID] = tc
+		}
+		tc.args.WriteString(delta)
 
-	case agUITypeToolCallEnd:
-		toolCallID := jsonString(raw, sseKeyToolCallID)
-		name, ok := state.openToolCalls[toolCallID]
+	case agui.EventTypeToolCallEnd:
+		tc, ok := state.openToolCalls[toolCallID]
 		if !ok {
 			return
 		}
-		delete(state.openToolCalls, toolCallID)
-		a.chatClient.handleToolCallUpdate(&acp.SessionToolCallUpdate{
-			ToolCallId: acp.ToolCallId(toolCallID),
-			Title:      acp.PatchSet(name),
-			Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
-		})
+		a.chatClient.sendRichToolCallNotification(
+			toolCallID, tc.name, string(acp.ToolCallStatusCompleted), "", "", tc.args.String(), "", "",
+		)
 
-	case agUITypeToolCallChunk:
-		toolCallID := jsonString(raw, sseKeyToolCallID)
-		if toolCallID == "" {
-			return
+	case agui.EventTypeToolCallResult:
+		content := evt.StringField(sseKeyContent)
+		isErr := evt.BoolField(sseKeyIsError)
+		tc := state.openToolCalls[toolCallID]
+		name := ""
+		args := ""
+		if tc != nil {
+			name = tc.name
+			args = tc.args.String()
+			delete(state.openToolCalls, toolCallID)
 		}
-		if _, already := state.openToolCalls[toolCallID]; !already {
-			toolCallName := jsonString(raw, sseKeyToolCallName)
-			state.openToolCalls[toolCallID] = toolCallName
-			status := acp.ToolCallStatusInProgress
-			a.chatClient.handleToolCall(&acp.SessionUpdateToolCall{
-				ToolCallId: acp.ToolCallId(toolCallID),
-				Title:      toolCallName,
-				Status:     status,
-			})
+		status := string(acp.ToolCallStatusCompleted)
+		errMsg := ""
+		if isErr {
+			status = string(acp.ToolCallStatusFailed)
+			errMsg = content
+		}
+		a.chatClient.sendRichToolCallNotification(
+			toolCallID, name, status, "", "", args, content, errMsg,
+		)
+
+	case agui.EventTypeToolCallChunk:
+		tc, already := state.openToolCalls[toolCallID]
+		if !already {
+			toolCallName := evt.StringField(sseKeyToolCallName)
+			tc = &sseOpenToolCall{name: toolCallName}
+			state.openToolCalls[toolCallID] = tc
+			a.chatClient.sendRichToolCallNotification(
+				toolCallID, toolCallName, string(acp.ToolCallStatusInProgress), "", "", "", "", "",
+			)
+		}
+		if delta := evt.StringField(sseKeyDelta); delta != "" {
+			tc.args.WriteString(delta)
 		}
 
 	default:
-		// TOOL_CALL_ARGS and unknown subtypes — not surfaced in P2.
+		// Unknown TOOL_CALL_* subtype — no-op.
 	}
 }
 
 // handleSSEReasoningEvent processes REASONING_MESSAGE_CONTENT and _CHUNK events.
-func (a *agUIAgent) handleSSEReasoningEvent(raw map[string]json.RawMessage) {
-	delta := jsonString(raw, sseKeyDelta)
+func (a *agUIAgent) handleSSEReasoningEvent(evt agui.RawEvent) {
+	delta := evt.StringField(sseKeyDelta)
 	if delta == "" {
 		return
 	}
@@ -592,24 +544,24 @@ func (a *agUIAgent) streamTextDelta(delta string) {
 }
 
 // parseRunFinished extracts the outcome from a RUN_FINISHED event's JSON.
-func (a *agUIAgent) parseRunFinished(raw map[string]json.RawMessage) *agUIRunOutcome {
+func (a *agUIAgent) parseRunFinished(evt agui.RawEvent) *agUIRunOutcome {
 	// AG-UI RUN_FINISHED carries a status string ("success"|"interrupt"|"cancelled")
 	// and, for interrupt outcomes, an array of Interrupt objects.
-	statusStr := jsonString(raw, sseKeyStatus)
+	statusStr := evt.StringField(sseKeyStatus)
 	switch statusStr {
-	case "", agUIStatusSuccess:
-		return &agUIRunOutcome{Status: agUIStatusSuccess}
-	case agUIStatusCancelled:
-		return &agUIRunOutcome{Status: agUIStatusCancelled}
-	case agUIStatusInterrupt:
-		var interrupts []agUIInterrupt
-		if irRaw, ok := raw[sseKeyInterrupts]; ok {
+	case "", agui.RunStatusSuccess:
+		return &agUIRunOutcome{Status: agui.RunStatusSuccess}
+	case agui.RunStatusCancelled:
+		return &agUIRunOutcome{Status: agui.RunStatusCancelled}
+	case agui.RunStatusInterrupt:
+		var interrupts []agui.Interrupt
+		if irRaw, ok := evt.Fields[sseKeyInterrupts]; ok {
 			_ = json.Unmarshal(irRaw, &interrupts)
 		}
-		return &agUIRunOutcome{Status: agUIStatusInterrupt, Interrupts: interrupts}
+		return &agUIRunOutcome{Status: agui.RunStatusInterrupt, Interrupts: interrupts}
 	default:
 		slog.Warn("agui: unrecognised RUN_FINISHED status, treating as success", "status", statusStr, logKeyPage, a.threadID)
-		return &agUIRunOutcome{Status: agUIStatusSuccess}
+		return &agUIRunOutcome{Status: agui.RunStatusSuccess}
 	}
 }
 
@@ -619,8 +571,8 @@ func (a *agUIAgent) parseRunFinished(raw map[string]json.RawMessage) *agUIRunOut
 // the existing RequestPermissionFromUser RPC) and returns the resume entries
 // needed for the next run. First-answer-wins semantics are provided by the wiki
 // server's chatbuffer (§6.4.2).
-func (a *agUIAgent) handleInterrupts(ctx context.Context, interrupts []agUIInterrupt) ([]agUIResumeEntry, error) {
-	resume := make([]agUIResumeEntry, 0, len(interrupts))
+func (a *agUIAgent) handleInterrupts(ctx context.Context, interrupts []agui.Interrupt) ([]agui.ResumeEntry, error) {
+	resume := make([]agui.ResumeEntry, 0, len(interrupts))
 
 	for _, interrupt := range interrupts {
 		title := interrupt.Reason
@@ -656,7 +608,7 @@ func (a *agUIAgent) handleInterrupts(ctx context.Context, interrupts []agUIInter
 			answer = "denied"
 		}
 
-		resume = append(resume, agUIResumeEntry{
+		resume = append(resume, agui.ResumeEntry{
 			InterruptID: interrupt.ID,
 			Response:    answer,
 		})
@@ -686,29 +638,4 @@ func (d *poolDaemon) registerAGUIAgentsWithInventory(ctx context.Context) {
 		}
 		slog.Info("agui: agent registered with inventory", "agent_id", id, "endpoint", cfg.Endpoint, logKeyAction, "pool_register")
 	}
-}
-
-// ─── JSON helpers ─────────────────────────────────────────────────────────────
-
-// jsonString extracts a string value from a raw JSON map by key.
-// Returns "" on missing key or non-string value.
-func jsonString(m map[string]json.RawMessage, key string) string {
-	raw, ok := m[key]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
-}
-
-// jsonStringDefault is like jsonString but returns def when the key is absent
-// or the value is not a string.
-func jsonStringDefault(m map[string]json.RawMessage, key, def string) string {
-	if s := jsonString(m, key); s != "" {
-		return s
-	}
-	return def
 }
