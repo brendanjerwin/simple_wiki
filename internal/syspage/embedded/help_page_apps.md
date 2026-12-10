@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, composed **above** the page's markdown content. The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@5`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, composed **above** the page's markdown content. The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@6`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -19,7 +19,24 @@ Use `PageAppService` and `PageAppStateService` for authoring and state. Both are
 - **Children are an array argument**: `Stack([Text("hello"), Button("press")])`.
 - **Reactive state is a `$name` declaration**: `$completed = 0`. References interpolate by **string concatenation** — `"sessions: " + $completed` (there is no `{expr}` string interpolation).
 - **Unknown components and invalid statements are dropped, never fatal** — the rest renders. Errors come back structured (`{code, component, statementId, message}`) so you can self-correct.
-- **Missing a component?** If an app needs a component that isn't in `wiki-core@5` (no `Sparkline`, etc.), do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@5`.)
+- **Missing a component?** If an app needs a component that isn't in `wiki-core@6` (no `Sparkline`, etc.), do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@6`.)
+
+## Expressions, conditionals & live aggregations
+
+OpenUI Lang supports reactive expressions and built-in array functions directly inside programs — prefer these over hardcoding computed totals or duplicating layouts:
+
+- **Conditionals & comparisons**: ternary `cond ? thenExpr : elseExpr` with `==`, `!=`, `<`, `>`, `<=`, `>=` — great for rendering the active wizard step (`$step == 1 ? step1 : step2`) or toggling reactive `disabled` states (`Button("Submit", @Set($done, true), "primary", $name == "")`).
+- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
+- **Important `@Each` rule**: inline the template expression inside `@Each(...)` (the loop variable is only in scope inside `@Each`, never in an outer assignment).
+
+```
+rows = Query("api_v1_ChecklistService_ListItems", { listName: "groceries" })
+remaining = @Count(@Filter(rows.items, "checked", "==", false))
+root = Card("Groceries", Stack([
+  Text("Remaining: " + remaining, "caption"),
+  Table(["Item"], rows.items),
+]))
+```
 
 ## Time-based apps: `Countdown`
 
@@ -97,7 +114,7 @@ root = Card("Voice notes", mic)
 
 ## Variants, spacing, and progress
 
-**Button variants** (last positional prop): `Button("label", @action, variant)`. `primary` is the saturated blue CTA (default), `secondary` is the muted bordered button for tertiary actions, `ghost` is the transparent tertiary text button, `danger` is red for destructive actions. Use one `primary` per the visual emphasis you want; destructive actions get `danger`, everything else stays `secondary`/`ghost`.
+**Button variants & disabled** (third and fourth positional props): `Button("label", @action, variant?, disabled?)`. `primary` is the saturated blue CTA (default), `secondary` is the muted bordered button for tertiary actions, `ghost` is the transparent tertiary text button, `danger` is red for destructive actions. Pass a boolean (or reactive expression like `$name == ""`) as the optional fourth positional `disabled` prop to disable the button. All interactive form controls (`Input`, `Select`, `Switch`, `Checkbox`, `Radio`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`) also accept an optional trailing reactive `disabled` boolean. Use one `primary` per the visual emphasis you want; destructive actions get `danger`, everything else stays `secondary`/`ghost`.
 
 **Text size variants** (second positional prop): `Text("content", variant)` — `title` (large heading-style, use inside apps instead of faking headers with bold), `body` (default), `caption` (small secondary text for hints and asides).
 
@@ -314,7 +331,7 @@ root = Card("Workout", Stack([
 ]))
 ```
 
-`Icon(name)` renders a small inline SVG glyph from a **curated set** of 15 names: `check`, `close`, `info`, `warn`, `error`, `chevron-left`, `chevron-right`, `arrow-left`, `arrow-right`, `play`, `pause`, `calendar`, `clock`, `user`, `image`. The icon is **decorative** (`aria-hidden`, non-interactive), follows the surrounding text color, and scales with the local font size, so it reads like a text glyph inside a `Stack` row or next to a `Badge`. Unknown names fail at parse time. There are **no external fetches** — every glyph ships inside the wiki, so icons render offline and never depend on a CDN.
+`Icon(name)` renders a small inline SVG glyph from a **curated set** of 31 names: `check`, `close`, `info`, `warn`, `error`, `chevron-left`, `chevron-right`, `arrow-left`, `arrow-right`, `play`, `pause`, `calendar`, `clock`, `user`, `image`, `plus`, `minus`, `trash`, `edit`, `search`, `star`, `heart`, `flame`, `trophy`, `bell`, `refresh`, `home`, `link`, `settings`, `filter`, `copy`. The icon is **decorative** (`aria-hidden`, non-interactive), follows the surrounding text color, and scales with the local font size, so it reads like a text glyph inside a `Stack` row or next to a `Badge`. Unknown names fail at parse time. There are **no external fetches** — every glyph ships inside the wiki, so icons render offline and never depend on a CDN.
 ```
 check = Icon("check")
 warn = Icon("warn")
@@ -466,7 +483,7 @@ The single write door. Program source goes in `source`; OCC via `expected_versio
 - Iterating: **send the full updated program** via `SetPageApp` with the hash you read (`GetPageApp`/`WatchPageApp`). (The browser host merges streamed patches itself; your reliable agent loop is read→modify→write with OCC.)
 - Conflict (`Aborted`): the page app changed since you read it. Re-run `GetPageApp`, re-apply your change, retry.
 - Server validation is **conservative** (structural: non-empty, has `root =`, size cap 64 KiB, must not contain a ``` fence terminator — the wiki wraps the source itself). It cannot fully parse the language — that happens in the browser. Gross violations reject with `InvalidArgument`; partial-but-renderable programs accept.
-- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@5"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
+- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@6"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
 
 ### Reading the current app: `api_v1_PageAppService_GetPageApp`
 
@@ -615,7 +632,7 @@ mic = MicButton("Record", "Log: {{transcript}}", "hold", false, @Beep())
 root = Card("Voice log", mic)
 ```
 
-**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@5` doesn't have (no `Sparkline`, …), don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@5` now includes `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton`.)
+**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@6` doesn't have (no `Sparkline`, …), don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@6` now includes `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Dialog`, `Toast`, `Drawer`, and `MicButton`.)
 
 ## See Also
 

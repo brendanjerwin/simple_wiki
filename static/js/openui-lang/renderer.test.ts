@@ -1478,3 +1478,164 @@ describe('Steps with stepLabels rendering', () => {
   });
  });
 });
+
+describe('Chart SVG rendering (line and pie)', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when rendering a line chart', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render(
+    'root = Card("Trend", [c])\nc = Chart("line", "Weekly holds", ["Mon", "Tue", "Wed", "Thu"], [2, 5, 3, 6])',
+    {},
+   );
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render an inline SVG line chart', () => {
+   expect(el.querySelector('svg.wiki-page-app-chart-line-svg')).to.exist;
+  });
+
+  it('should render a polyline path for the series', () => {
+   const polyline = el.querySelector('svg.wiki-page-app-chart-line-svg polyline.wiki-page-app-chart-line');
+   expect(polyline?.getAttribute('points')).to.be.a('string').and.not.be.empty;
+  });
+
+  it('should render one data point marker per value', () => {
+   expect(el.querySelectorAll('svg.wiki-page-app-chart-line-svg circle.wiki-page-app-chart-point')).to.have.lengthOf(4);
+  });
+
+  it('should render axis labels below the chart', () => {
+   const axisLabels = Array.from(el.querySelectorAll('.wiki-page-app-chart-axis-label')).map((n) => n.textContent?.trim());
+   expect(axisLabels).to.deep.equal(['Mon', 'Tue', 'Wed', 'Thu']);
+  });
+ });
+
+ describe('when rendering a pie chart', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render(
+    'root = Card("Breakdown", [c])\nc = Chart("pie", "Time spent", ["Warm-up", "Hold", "Cooldown"], [10, 30, 10])',
+    {},
+   );
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render an inline SVG donut chart', () => {
+   expect(el.querySelector('svg.wiki-page-app-chart-pie-svg')).to.exist;
+  });
+
+  it('should render one SVG slice segment per positive value', () => {
+   expect(el.querySelectorAll('svg.wiki-page-app-chart-pie-svg circle.wiki-page-app-chart-pie-segment')).to.have.lengthOf(3);
+  });
+
+  it('should render legend entries with percentages', () => {
+   const legendText = el.querySelector('.wiki-page-app-chart-legend')?.textContent ?? '';
+   expect(legendText).to.include('Hold');
+   expect(legendText).to.include('60%');
+  });
+ });
+});
+
+describe('Interactive control disabled state and Slider live preview', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when controls are bound to $locked = true', () => {
+  let el: HTMLElement;
+  let dispatched: PageAppActionEventDetail[];
+
+  beforeEach(async () => {
+   dispatched = [];
+   const rendered = runtime.render([
+    '$locked = true',
+    '$txt = "hello"',
+    '$sel = "a"',
+    '$flag = true',
+    '$num = 25',
+    '$date = "2026-04-01"',
+    'root = Card("Locked", Stack([b, inp, sel, sw, cb, rad, sl, num, ta, dp]))',
+    'b = Button("Save", @Set($flag, false), "primary", $locked)',
+    'inp = Input("Name", $txt, @Set($txt, $value), "", $locked)',
+    'sel = Select("Choice", $sel, @Set($sel, $value), ["a", "b"], $locked)',
+    'sw = Switch("Toggle", $flag, @Set($flag, $value), $locked)',
+    'cb = Checkbox("Check", $flag, @Set($flag, $value), $locked)',
+    'rad = Radio("Opt", ["a", "b"], $sel, @Set($sel, $value), $locked)',
+    'sl = Slider("Hold", 0, 60, 5, $num, @Set($num, $value), $locked)',
+    'num = NumberInput("Reps", 1, 50, 1, $num, @Set($num, $value), $locked)',
+    'ta = Textarea("Notes", "", 3, $txt, @Set($txt, $value), $locked)',
+    'dp = DatePicker("Due", $date, @Set($date, $value), $locked)',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, (event) => {
+    dispatched.push((event as CustomEvent<PageAppActionEventDetail>).detail);
+   });
+   el.querySelector<HTMLButtonElement>('button.wiki-page-app-button')?.click();
+  });
+
+  it('should disable the button and suppress click dispatch', () => {
+   expect(el.querySelector<HTMLButtonElement>('button.wiki-page-app-button')?.disabled).to.equal(true);
+   expect(dispatched).to.have.lengthOf(0);
+  });
+
+  it('should disable all form inputs, select, and textarea', () => {
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-input')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLSelectElement>('select.wiki-page-app-select')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-switch-input')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-checkbox-input')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-radio-input')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-slider')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-number-input')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLTextAreaElement>('textarea.wiki-page-app-textarea')?.disabled).to.equal(true);
+   expect(el.querySelector<HTMLInputElement>('input.wiki-page-app-datepicker')?.disabled).to.equal(true);
+  });
+ });
+
+ describe('when dragging a Slider fires input before change', () => {
+  let el: HTMLElement;
+  let dispatchedCount: number;
+
+  beforeEach(async () => {
+   dispatchedCount = 0;
+   const rendered = runtime.render([
+    '$sec = 30',
+    'root = Card("Timer", [sl])',
+    'sl = Slider("Hold", 5, 120, 5, $sec, @Set($sec, $value))',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, () => {
+    dispatchedCount += 1;
+   });
+   const slider = el.querySelector<HTMLInputElement>('input.wiki-page-app-slider')!;
+   slider.value = '75';
+   slider.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  it('should update the visible slider readout immediately', () => {
+   expect(el.querySelector('.wiki-page-app-slider-value')?.textContent?.trim()).to.equal('75');
+  });
+
+  it('should not dispatch a state commit action until change fires', () => {
+   expect(dispatchedCount).to.equal(0);
+  });
+ });
+});

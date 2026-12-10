@@ -123,6 +123,23 @@ export const wikiPageAppDesignSystem = css`
   .wiki-page-app-button:active {
     transform: translateY(1px);
   }
+  .wiki-page-app-button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+  }
+  .wiki-page-app-input:disabled,
+  .wiki-page-app-select:disabled,
+  .wiki-page-app-number-input:disabled,
+  .wiki-page-app-textarea:disabled,
+  .wiki-page-app-datepicker:disabled,
+  .wiki-page-app-slider:disabled,
+  .wiki-page-app-checkbox-input:disabled,
+  .wiki-page-app-radio-input:disabled,
+  .wiki-page-app-switch-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
 
   .wiki-page-app-button[data-variant='secondary'] {
     background: var(--color-action-secondary-bg, #ffffff);
@@ -330,11 +347,101 @@ export const wikiPageAppDesignSystem = css`
     transition: width 300ms ease;
   }
   .wiki-page-app-chart-slice {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 4px 10px;
     border-radius: 10px;
     background: var(--color-surface-sunken, #f8f9fa);
     border: 1px solid var(--color-border-subtle, #e0e0e0);
     font-size: 0.82rem;
+    color: var(--color-text-secondary, #666666);
+  }
+  .wiki-page-app-chart-line-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .wiki-page-app-chart-line-svg {
+    width: 100%;
+    height: auto;
+    max-height: 180px;
+    overflow: visible;
+  }
+  .wiki-page-app-chart-gridline {
+    stroke: var(--color-border-subtle, #e0e0e0);
+    stroke-width: 1;
+    stroke-dasharray: 2 3;
+  }
+  .wiki-page-app-chart-area {
+    fill: color-mix(in srgb, var(--color-action-confirm, #007bff) 15%, transparent);
+    stroke: none;
+  }
+  .wiki-page-app-chart-line {
+    fill: none;
+    stroke: var(--color-action-confirm, #007bff);
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .wiki-page-app-chart-point {
+    fill: var(--color-surface-elevated, #ffffff);
+    stroke: var(--color-action-confirm, #007bff);
+    stroke-width: 2;
+  }
+  .wiki-page-app-chart-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 0.75rem;
+    color: var(--color-text-muted, #707070);
+  }
+  .wiki-page-app-chart-axis-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wiki-page-app-chart-pie-wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .wiki-page-app-chart-pie-svg {
+    width: 120px;
+    height: 120px;
+    flex: none;
+  }
+  .wiki-page-app-chart-pie-track {
+    fill: none;
+    stroke: var(--color-surface-sunken, #f8f9fa);
+    stroke-width: 18;
+  }
+  .wiki-page-app-chart-pie-segment {
+    fill: none;
+    stroke-width: 18;
+  }
+  .wiki-page-app-chart-pie-total {
+    fill: var(--color-text-primary, #333333);
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .wiki-page-app-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1;
+    min-width: 160px;
+  }
+  .wiki-page-app-chart-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .wiki-page-app-chart-legend-pct {
+    font-weight: 600;
+    color: var(--color-text-primary, #333333);
   }
   .wiki-page-app-chart figcaption {
     font-size: 0.85rem;
