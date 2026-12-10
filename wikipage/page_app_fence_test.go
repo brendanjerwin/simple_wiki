@@ -87,3 +87,80 @@ var _ = Describe("SplitPageAppFences", func() {
 		})
 	})
 })
+
+var _ = Describe("Inline PageApp fences", func() {
+	When("the body has wiki-page-app inline, openui, and openui-lang fences interspersed with prose", func() {
+		var (
+			fences           []string
+			withPlaceholders string
+			injectedHTML     string
+		)
+
+		BeforeEach(func() {
+			body := "## Intro\n\n```openui\nroot = Card(\"First\", Text(\"A\"))\n```\n\n## Middle\n\n```wiki-page-app inline\nroot = Card(\"Second\", Text(\"B\"))\n```\n\n## End\n\n```openui-lang\nroot = Card(\"Third\", Text(\"C → D\"))\n```\n"
+			fences, withPlaceholders = wikipage.ExtractInlinePageAppFences(body)
+			simulatedHTML := "<h2>Intro</h2>\n<p>WIKIPAGEAPPINLINE0END</p>\n<h2>Middle</h2>\n<p>WIKIPAGEAPPINLINE1END</p>\n<h2>End</h2>\n<p>WIKIPAGEAPPINLINE2END</p>\n"
+			injectedHTML = wikipage.InjectInlinePageAppHosts(simulatedHTML, "my_page", fences)
+		})
+
+		It("should extract all three fence programs in order", func() {
+			Expect(fences).To(Equal([]string{
+				"root = Card(\"First\", Text(\"A\"))",
+				"root = Card(\"Second\", Text(\"B\"))",
+				"root = Card(\"Third\", Text(\"C → D\"))",
+			}))
+		})
+
+		It("should replace each fence with its placeholder while keeping surrounding prose", func() {
+			Expect(withPlaceholders).To(ContainSubstring("## Intro"))
+			Expect(withPlaceholders).To(ContainSubstring("WIKIPAGEAPPINLINE0END"))
+			Expect(withPlaceholders).To(ContainSubstring("## Middle"))
+			Expect(withPlaceholders).To(ContainSubstring("WIKIPAGEAPPINLINE1END"))
+			Expect(withPlaceholders).To(ContainSubstring("## End"))
+			Expect(withPlaceholders).To(ContainSubstring("WIKIPAGEAPPINLINE2END"))
+			Expect(withPlaceholders).NotTo(ContainSubstring("root = Card"))
+		})
+
+		It("should inject inline wiki-page-app-host tags at each placeholder with base64 source", func() {
+			Expect(injectedHTML).To(ContainSubstring(`<wiki-page-app-host page="my_page" inline="true" data-source-b64="`))
+			Expect(injectedHTML).NotTo(ContainSubstring("WIKIPAGEAPPINLINE"))
+			Expect(injectedHTML).NotTo(ContainSubstring("<p><wiki-page-app-host"))
+		})
+	})
+
+	When("the body has top-level wiki-page-app and regular code fences", func() {
+		const body = "```wiki-page-app\nroot = Card(\"Top\")\n```\n\n```go\nfmt.Println(\"hi\")\n```\n"
+		var (
+			fences           []string
+			withPlaceholders string
+		)
+
+		BeforeEach(func() {
+			fences, withPlaceholders = wikipage.ExtractInlinePageAppFences(body)
+		})
+
+		It("should extract zero inline fences", func() {
+			Expect(fences).To(BeEmpty())
+		})
+
+		It("should leave top-level wiki-page-app and ordinary code fences untouched", func() {
+			Expect(withPlaceholders).To(Equal(body))
+		})
+	})
+
+	When("stripping inline page app fences for validation or search indexing", func() {
+		var stripped string
+
+		BeforeEach(func() {
+			body := "Before\n\n```openui\nmic = MicButton(\"Speak\", \"Log: {{transcript}}\")\nroot = Card(\"Voice\", mic)\n```\n\nAfter\n"
+			stripped = wikipage.StripInlinePageAppFences(body)
+		})
+
+		It("should remove inline fence content including template-like braces while preserving prose", func() {
+			Expect(stripped).To(ContainSubstring("Before"))
+			Expect(stripped).To(ContainSubstring("After"))
+			Expect(stripped).NotTo(ContainSubstring("{{transcript}}"))
+			Expect(stripped).NotTo(ContainSubstring("MicButton"))
+		})
+	})
+})

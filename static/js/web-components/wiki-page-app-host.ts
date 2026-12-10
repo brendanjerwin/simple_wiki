@@ -97,6 +97,35 @@ function argString(args: Record<string, unknown>, camel: string, snake?: string)
  return '';
 }
 
+const PAGE_APP_STATE_SYNC_EVENT = 'wiki-page-app-state-sync';
+
+interface PageAppStateSyncDetail {
+ page: string;
+ snapshot: Record<string, unknown>;
+ stateVersionHash: string;
+ sourceHost: WikiPageAppHost;
+}
+
+function isPageAppStateSyncDetail(value: unknown): value is PageAppStateSyncDetail {
+ if (typeof value !== 'object' || value === null) return false;
+ return (
+  'page' in value && typeof value.page === 'string'
+  && 'snapshot' in value && typeof value.snapshot === 'object' && value.snapshot !== null
+  && 'stateVersionHash' in value && typeof value.stateVersionHash === 'string'
+  && 'sourceHost' in value
+ );
+}
+
+/** Decode a UTF-8 base64 string emitted by server-side inline fence rendering. */
+function decodeBase64Utf8(encoded: string): string {
+ const binary = atob(encoded);
+ const bytes = new Uint8Array(binary.length);
+ for (let i = 0; i < binary.length; i++) {
+  bytes[i] = binary.charCodeAt(i);
+ }
+ return new TextDecoder('utf-8').decode(bytes);
+}
+
 
 /**
  * An page app rendered from the page's OpenUI Lang program.
@@ -107,6 +136,18 @@ export class WikiPageAppHost extends LitElement {
   css`
       :host {
         display: block;
+      }
+      :host([inline]) {
+        margin: 1rem 0;
+      }
+      :host([inline]) .wiki-page-app-app {
+        padding: 0;
+        border: none;
+        background: transparent;
+        overflow: visible;
+      }
+      :host([inline]) .wiki-page-app-body {
+        padding-top: 0;
       }
       .wiki-page-app-app {
         position: relative;
@@ -167,6 +208,14 @@ export class WikiPageAppHost extends LitElement {
  @property({ type: String })
  declare page: string;
 
+ /** When true, renders inline inside markdown prose flow without page-level chrome. */
+ @property({ type: Boolean, reflect: true })
+ declare inline: boolean;
+
+ /** Optional UTF-8 base64-encoded OpenUI Lang source for inline embedded fences. */
+ @property({ type: String, attribute: 'data-source-b64' })
+ declare sourceB64: string;
+
  @state()
  declare private programSource: string;
 
@@ -216,10 +265,24 @@ export class WikiPageAppHost extends LitElement {
  private readonly wakeVisible = (): void => {
   if (document.visibilityState === 'visible') this.recoverIfDegraded();
  };
+ private readonly handleSiblingStateSync = (event: Event): void => {
+  if (!(event instanceof CustomEvent) || !isPageAppStateSyncDetail(event.detail)) return;
+  const detail = event.detail;
+  if (detail.sourceHost === this || detail.page !== this.page) return;
+  this.stateVersionHash = detail.stateVersionHash;
+  if (this.runtime != null) {
+   for (const [key, value] of Object.entries(detail.snapshot)) {
+    this.runtime.store.set(key, value);
+   }
+  }
+  this.renderTick += 1;
+ };
 
  constructor() {
   super();
   this.page = '';
+  this.inline = false;
+  this.sourceB64 = '';
   this.programSource = '';
   this.pageApp = null;
   this.stateVersionHash = '';
@@ -265,6 +328,7 @@ export class WikiPageAppHost extends LitElement {
   // 5 remaining retries).
   window.addEventListener('online', this.wakeOnline);
   document.addEventListener('visibilitychange', this.wakeVisible);
+  window.addEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
   // Library templates render into this host's shadow DOM via
   // .wiki-page-app-body; the design system is included in static styles
   // below so theme variables + responsive rules apply to them.
@@ -285,6 +349,7 @@ export class WikiPageAppHost extends LitElement {
   super.disconnectedCallback();
   window.removeEventListener('online', this.wakeOnline);
   document.removeEventListener('visibilitychange', this.wakeVisible);
+  window.removeEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
   this.stopWatch?.();
   this.stopWatch = null;
   for (const unsub of this.unsubs) unsub();
@@ -398,6 +463,10 @@ export class WikiPageAppHost extends LitElement {
    return;
   }
   this.cancelRetry();
+  if (this.inline && this.sourceB64 !== '') {
+   await this.loadInlineProgram();
+   return;
+  }
   try {
    const response = await this.pageAppClient.getPageApp(
     create(GetPageAppRequestSchema, { page: this.page }),
@@ -425,6 +494,31 @@ export class WikiPageAppHost extends LitElement {
    if (!this.isConnected) return;
    this.scheduleRetry('load', err);
   }
+ }
+
+ private async loadInlineProgram(): Promise<void> {
+  try {
+   this.programSource = decodeBase64Utf8(this.sourceB64);
+  } catch (err) {
+   this.loadError = AugmentErrorService.augmentError(err, 'decoding inline page app');
+   this.renderTick += 1;
+   return;
+  }
+  this.hydrated = true;
+  await this.hydrateState();
+  if (this.loadError != null) return;
+  this.retryAttempt = 0;
+  this.reconnecting = false;
+  this.loadError = null;
+  const runtime = this.runtime;
+  if (runtime != null) {
+   for (const unsub of this.unsubs) unsub();
+   this.unsubs = [
+    runtime.queryManager.subscribe(() => { this.renderTick += 1; }),
+    runtime.store.subscribe(() => { this.renderTick += 1; }),
+   ];
+  }
+  this.renderTick += 1;
  }
 
  private async applyLoadedProgram(response: GetPageAppResponse): Promise<void> {
@@ -634,6 +728,16 @@ export class WikiPageAppHost extends LitElement {
    );
    this.stateVersionHash = response.stateVersionHash;
    this.renderTick += 1;
+   window.dispatchEvent(
+    new CustomEvent<PageAppStateSyncDetail>(PAGE_APP_STATE_SYNC_EVENT, {
+     detail: {
+      page: this.page,
+      snapshot,
+      stateVersionHash: this.stateVersionHash,
+      sourceHost: this,
+     },
+    }),
+   );
   };
   try {
    await attempt();
@@ -906,6 +1010,11 @@ export class WikiPageAppHost extends LitElement {
   const rendered = this.runtime!.render(this.programSource, {});
   this.lastErrors = rendered.errors;
   this.lastDeclarations = rendered.stateDeclarations;
+  if (this.inline) {
+   return html`<div class="wiki-page-app-body">${rendered.template}</div>
+      ${this.renderHostToast()}
+      ${this.renderParseErrors()}`;
+  }
   return html`<wiki-pwa-install page="${this.page}"></wiki-pwa-install>
       <button class="wiki-page-app-remove" @click=${() => void this.removeApp()}>Remove the app</button>
       <div class="wiki-page-app-body">${rendered.template}</div>

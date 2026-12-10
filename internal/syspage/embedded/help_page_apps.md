@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, composed **above** the page's markdown content. The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -468,6 +468,35 @@ root = Card("Routine", Stack([
 **Card variants** (third positional prop): `Card("title", children, variant)` — `elevated` (stronger shadow, no border) for hero content, `outlined` (flat, thin border) for quiet panels, `filled` (sunken background) for grouped secondary content, `accent` (accent-tinted wash) for highlight cards. The default card stays as before. Include `undefined` as the third arg when you want a backdrop without a variant: `Card("title", children, undefined, url)`.
 
 **Card background image** (fourth positional prop): `Card("title", children, "elevated", "https://example.com/hero.jpg")` or with a wiki-uploaded file: `Card("title", children, undefined, "/uploads/<hash>?filename=photo.png")` (the URL you get from the FileStorageService upload tool). The image renders as a cover-fit backdrop behind the card with an automatic theme-tinted contrast layer (light scrim in light theme, dark in dark) so text stays readable. Only fully-qualified `https://` URLs or wiki `/uploads/` URLs are accepted — `http://`, `javascript:`, `data:`, and protocol-relative (`//…`) URLs are silently dropped, so a domain-restricted hero photo should be uploaded to the wiki first.
+
+## Inline embedded apps (flowing with page content)
+
+To embed one or more interactive OpenUI Lang widgets **directly in the flow of a markdown document** (between headings, paragraphs, or checklists), wrap each program in an inline fence using ```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ````:
+
+````markdown
+## Warm-up
+
+Spend two minutes loosening up before holds:
+
+```openui
+$warmDone = false
+root = Card("Warm-up Check", Checkbox("2-minute mobility done", $warmDone, @Set($warmDone, $value)))
+```
+
+## Main Hold
+
+```wiki-page-app inline
+$holds = 0
+root = Card("Hamstring Hold", Stack([
+  Stat("Holds completed", $holds),
+  Button("Log hold", @Set($holds, $holds + 1)),
+]))
+```
+````
+
+- **Multiple inline apps per page**: every inline fence renders right where it appears in the markdown without page-level "Remove the app" chrome.
+- **Shared persistent state**: all inline apps on the same page share that page's `PageAppStateService` `$variables` — updating `$holds` in one inline widget immediately syncs live to sibling inline widgets on the same page and persists across reloads.
+- **Top-level vs inline**: use `PageAppService` (```` ```wiki-page-app ````) when the page hosts a primary app composed above prose and installable via `/<page>/bare`; use inline fences (```` ```openui ```` / ```` ```wiki-page-app inline ````) when embedding interactive widgets inside prose sections.
 
 ## Standalone app mode & install (PWA)
 
