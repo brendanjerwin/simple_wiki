@@ -12,6 +12,7 @@ import {
   UpdateItemResponseSchema,
   ToggleItemResponseSchema,
   DeleteItemResponseSchema,
+  DeleteItemsResponseSchema,
   ReorderItemResponseSchema,
 } from '../gen/api/v1/checklist_pb.js';
 import type { ChecklistItem } from '../gen/api/v1/checklist_pb.js';
@@ -849,6 +850,7 @@ describe('WikiChecklist', () => {
       });
 
       describe('when clicking clear checked', () => {
+        let deleteItemsStub: SinonStub;
         let deleteItemStub: SinonStub;
 
         beforeEach(async () => {
@@ -861,10 +863,16 @@ describe('WikiChecklist', () => {
             makeChecklistItem({ uid: 'uid-eggs', text: 'Eggs' }),
             makeChecklistItem({ uid: 'uid-bread', text: 'Bread', checked: true }),
           ]);
-          deleteItemStub = sinon
-            .stub(el.client, 'deleteItem')
+          deleteItemStub = sinon.stub(el.client, 'deleteItem');
+          deleteItemsStub = sinon
+            .stub(el.client, 'deleteItems')
             .callsFake(async () =>
-              create(DeleteItemResponseSchema, { checklist: makeChecklist() })
+              create(DeleteItemsResponseSchema, {
+                checklist: makeChecklist({
+                  items: [makeChecklistItem({ uid: 'uid-eggs', text: 'Eggs' })],
+                }),
+                deletedCount: 2,
+              })
             );
 
           document.body.appendChild(el);
@@ -876,20 +884,150 @@ describe('WikiChecklist', () => {
           ).find(btn => btn.textContent?.trim() === 'delete checked');
           clearCheckedBtn?.click();
           await waitUntil(
-            () => deleteItemStub.callCount === 2,
-            'deleteItem should be called for each checked item',
+            () => deleteItemsStub.callCount === 1,
+            'deleteItems should be called once for all checked items',
             { timeout: 2000 }
           );
           await el.updateComplete;
         });
 
-        it('should call deleteItem once per checked item', () => {
-          expect(deleteItemStub.callCount).to.equal(2);
+        it('should call deleteItems once in bulk', () => {
+          expect(deleteItemsStub.callCount).to.equal(1);
         });
 
-        it('should target the checked uids', () => {
-          const uids = deleteItemStub.getCalls().map(c => (c.args[0] as { uid: string }).uid);
-          expect(uids).to.have.members(['uid-milk', 'uid-bread']);
+        it('should not call single-item deleteItem', () => {
+          expect(deleteItemStub.callCount).to.equal(0);
+        });
+
+        it('should pass all checked uids in the bulk request', () => {
+          const req = deleteItemsStub.getCall(0).args[0] as { uids: string[] };
+          expect(req.uids).to.have.members(['uid-milk', 'uid-bread']);
+        });
+      });
+
+      describe('when WatchList echoes the syncToken from a local deleteItems mutation', () => {
+        let listItemsStub: SinonStub;
+        let emitWatchEvent: ((evt: { syncToken: bigint }) => void) | undefined;
+
+        beforeEach(async () => {
+          sinon.restore();
+          el.remove();
+          el = buildElement();
+
+          const queue: Array<{ syncToken: bigint }> = [];
+          let resolveWaiter: (() => void) | undefined;
+          emitWatchEvent = evt => {
+            queue.push(evt);
+            resolveWaiter?.();
+            resolveWaiter = undefined;
+          };
+          const stream: AsyncIterable<{ syncToken: bigint }> = {
+            [Symbol.asyncIterator]() {
+              return {
+                async next() {
+                  while (queue.length === 0) {
+                    await new Promise<void>(resolve => {
+                      resolveWaiter = resolve;
+                    });
+                  }
+                  const value = queue.shift();
+                  return { value: value!, done: false };
+                },
+              };
+            },
+          };
+
+          sinon
+            .stub(el.client, 'watchList')
+            .returns(stream as unknown as ReturnType<WikiChecklist['client']['watchList']>);
+          listItemsStub = sinon
+            .stub(el.client, 'listItems')
+            .resolves(create(ListItemsResponseSchema, {
+              checklist: makeChecklist({
+                name: 'grocery_list',
+                syncToken: 5n,
+                items: [makeChecklistItem({ uid: 'uid-milk', text: 'Milk', checked: true })],
+              }),
+            }));
+          sinon
+            .stub(el.client, 'deleteItems')
+            .resolves(create(DeleteItemsResponseSchema, {
+              checklist: makeChecklist({
+                name: 'grocery_list',
+                syncToken: 6n,
+                items: [],
+              }),
+              deletedCount: 1,
+            }));
+
+          document.body.appendChild(el);
+          await el.updateComplete;
+          await el.updateComplete;
+          emitWatchEvent({ syncToken: 5n });
+          await new Promise(resolve => setTimeout(resolve, 10));
+
+          const clearCheckedBtn = Array.from(
+            el.shadowRoot?.querySelectorAll<HTMLButtonElement>('.delete-checked-btn') ?? []
+          ).find(btn => btn.textContent?.trim() === 'delete checked');
+          clearCheckedBtn?.click();
+          await waitUntil(() => el.items.length === 0, 'items should clear', { timeout: 2000 });
+          await el.updateComplete;
+
+          // Echo our own mutation's syncToken over the watch stream.
+          emitWatchEvent({ syncToken: 6n });
+          await new Promise(resolve => setTimeout(resolve, 20));
+        });
+
+        it('should not trigger a redundant listItems refetch', () => {
+          expect(listItemsStub.callCount).to.equal(1);
+        });
+      });
+
+      describe('when polling interval fires while initial fetchData is still in flight', () => {
+        let clock: sinon.SinonFakeTimers;
+        let listItemsStub: SinonStub;
+        type ListItemsResult = Awaited<ReturnType<WikiChecklist['client']['listItems']>>;
+        let resolveFirstFetch: ((value: ListItemsResult) => void) | undefined;
+
+        beforeEach(async () => {
+          sinon.restore();
+          el.remove();
+          clock = sinon.useFakeTimers();
+
+          el = buildElement();
+          stubWatchList(el);
+          listItemsStub = sinon.stub(el.client, 'listItems').callsFake(
+            () => new Promise<ListItemsResult>(resolve => {
+              resolveFirstFetch = resolve;
+            })
+          );
+
+          document.body.appendChild(el);
+          await clock.tickAsync(5000);
+          resolveFirstFetch?.(create(ListItemsResponseSchema, {
+            checklist: makeChecklist({
+              name: 'grocery_list',
+              items: [makeChecklistItem({ uid: 'uid-slow', text: 'Slow Item' })],
+            }),
+          }));
+          await clock.tickAsync(10);
+          await el.updateComplete;
+        });
+
+        afterEach(() => {
+          clock.restore();
+        });
+
+        it('should not fire overlapping listItems requests while loading', () => {
+          expect(listItemsStub.callCount).to.equal(1);
+        });
+
+        it('should exit loading state once the slow fetch resolves', () => {
+          expect(el.loading).to.be.false;
+        });
+
+        it('should render the loaded items', () => {
+          expect(el.items).to.have.lengthOf(1);
         });
       });
     });

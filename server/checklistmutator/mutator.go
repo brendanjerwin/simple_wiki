@@ -275,6 +275,14 @@ type frontMatterAndMarkdownModifier interface {
 	) error
 }
 
+type existingFrontMatterAndMarkdownModifier interface {
+	ModifyExistingFrontMatterAndMarkdown(
+		wikipage.PageIdentifier,
+		func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error),
+		wikipage.Identity,
+	) error
+}
+
 // AddItem appends a new item to the named checklist on page. The wiki
 // generates the uid and stamps created_at = updated_at = clock.Now().
 // automated is derived from identity.IsAgent(); completed_by is left
@@ -570,6 +578,89 @@ func (m *Mutator) deleteItemImpl(_ context.Context, page, listName, uid string, 
 	}
 	m.notify(page, listName, identity)
 	return checklist, nil
+}
+
+// DeleteItems removes every uid in uids from the named checklist in a single
+// atomic mutation, writing a tombstone and delete event per removed item and
+// advancing sync_token once.
+func (m *Mutator) DeleteItems(ctx context.Context, page, listName string, uids []string, expectedUpdatedAt *time.Time, identity tailscale.IdentityValue) (int, *apiv1.Checklist, error) {
+	return m.deleteItemsImpl(ctx, page, listName, uids, expectedUpdatedAt, identity, UserSource(identity.LoginName()))
+}
+
+func (m *Mutator) deleteItemsImpl(_ context.Context, page, listName string, uids []string, expectedUpdatedAt *time.Time, identity tailscale.IdentityValue, source Source) (int, *apiv1.Checklist, error) {
+	listName = wikipage.NormalizeListName(listName)
+	if listName == "" {
+		return 0, nil, status.Error(codes.InvalidArgument, errListNameRequired)
+	}
+	uniqueUIDs, targetSet, err := normalizeDeleteUIDs(uids)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	deletedCount := 0
+	checklist, err := m.mutateChecklist(page, identity, listName, expectedUpdatedAt, func(checklist *apiv1.Checklist) error {
+		now := m.clock.Now()
+		if err := validateBatchDeleteTargets(checklist, uniqueUIDs, now); err != nil {
+			return err
+		}
+
+		kept := make([]*apiv1.ChecklistItem, 0, len(checklist.Items)-len(uniqueUIDs))
+		for _, item := range checklist.Items {
+			if _, remove := targetSet[item.Uid]; !remove {
+				kept = append(kept, item)
+			}
+		}
+		checklist.Items = kept
+
+		bumpSyncToken(checklist, now)
+		for _, uid := range uniqueUIDs {
+			recordDeletedChecklistItem(checklist, uid, now, source)
+		}
+		m.pruneTombstones(page, listName, checklist, now)
+		deletedCount = len(uniqueUIDs)
+		return nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	m.notify(page, listName, identity)
+	return deletedCount, checklist, nil
+}
+
+func normalizeDeleteUIDs(uids []string) ([]string, map[string]struct{}, error) {
+	if len(uids) == 0 {
+		return nil, nil, status.Error(codes.InvalidArgument, "at least one uid is required")
+	}
+	targetSet := make(map[string]struct{}, len(uids))
+	uniqueUIDs := make([]string, 0, len(uids))
+	for _, uid := range uids {
+		if uid == "" {
+			return nil, nil, status.Error(codes.InvalidArgument, errUIDRequiredMsg)
+		}
+		if _, seen := targetSet[uid]; seen {
+			continue
+		}
+		targetSet[uid] = struct{}{}
+		uniqueUIDs = append(uniqueUIDs, uid)
+	}
+	return uniqueUIDs, targetSet, nil
+}
+
+func validateBatchDeleteTargets(checklist *apiv1.Checklist, uniqueUIDs []string, now time.Time) error {
+	byUID := make(map[string]*apiv1.ChecklistItem, len(checklist.Items))
+	for _, item := range checklist.Items {
+		byUID[item.Uid] = item
+	}
+	for _, uid := range uniqueUIDs {
+		item, ok := byUID[uid]
+		if !ok {
+			return ErrItemNotFound
+		}
+		if deadlineTag, blocked := futureDeadlineTag(item.Tags, now); blocked {
+			return status.Errorf(codes.FailedPrecondition, "Item has a future deadline tag (%s). Cannot delete before that date.", deadlineTag)
+		}
+	}
+	return nil
 }
 
 // DeduplicateItems removes duplicate checklist items by trimmed text. The
@@ -920,6 +1011,30 @@ func (m *Mutator) readFrontMatter(page string) (wikipage.FrontMatter, error) {
 // checked first: that preserves both the ErrPageNotFound contract and the
 // "read frontmatter: …" error wrapping callers depend on.
 func (m *Mutator) modifyFrontMatter(page string, identity wikipage.Identity, mutate func(fm wikipage.FrontMatter) error) error {
+	apply := func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+		if fm == nil {
+			fm = make(wikipage.FrontMatter)
+		}
+		if err := mutate(fm); err != nil {
+			return nil, "", err
+		}
+		return fm, md, nil
+	}
+
+	// Fast path: when the store supports existing-page atomic modification,
+	// existence is verified under the store lock without a redundant pre-read
+	// and full TOML parse of the page.
+	if existingModifier, ok := m.pages.(existingFrontMatterAndMarkdownModifier); ok {
+		err := existingModifier.ModifyExistingFrontMatterAndMarkdown(wikipage.PageIdentifier(page), apply, identity)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return ErrPageNotFound
+			}
+			return err
+		}
+		return nil
+	}
+
 	if _, err := m.readFrontMatter(page); err != nil {
 		return err
 	}
@@ -927,19 +1042,7 @@ func (m *Mutator) modifyFrontMatter(page string, identity wikipage.Identity, mut
 	if !ok {
 		return status.Error(codes.FailedPrecondition, "page store does not support atomic frontmatter and markdown modification")
 	}
-	return modifier.ModifyFrontMatterAndMarkdown(
-		wikipage.PageIdentifier(page),
-		func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
-			if fm == nil {
-				fm = make(wikipage.FrontMatter)
-			}
-			if err := mutate(fm); err != nil {
-				return nil, "", err
-			}
-			return fm, md, nil
-		},
-		identity,
-	)
+	return modifier.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), apply, identity)
 }
 
 // mutateChecklist runs mutate against the named checklist inside a single
@@ -1113,7 +1216,7 @@ func bumpSyncToken(checklist *apiv1.Checklist, now time.Time) {
 // which case retention extends until the subscription resumes — see
 // PausedChecker for why.
 func (m *Mutator) pruneTombstones(page, listName string, checklist *apiv1.Checklist, now time.Time) {
-	if len(checklist.Tombstones) == 0 {
+	if !hasExpiredTombstone(checklist.Tombstones, now) {
 		return
 	}
 	if m.isChecklistSubscriptionPaused(page, listName) {
@@ -1130,6 +1233,15 @@ func (m *Mutator) pruneTombstones(page, listName string, checklist *apiv1.Checkl
 		}
 	}
 	checklist.Tombstones = kept
+}
+
+func hasExpiredTombstone(tombstones []*apiv1.Tombstone, now time.Time) bool {
+	for _, t := range tombstones {
+		if t.GcAfter != nil && !t.GcAfter.AsTime().After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 // SetPausedChecker installs (or replaces) the paused-subscription

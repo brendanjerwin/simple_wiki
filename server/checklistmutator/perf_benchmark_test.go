@@ -166,6 +166,52 @@ func BenchmarkChecklistDeleteItem(b *testing.B) {
 	})
 }
 
+// BenchmarkChecklistDeleteItems30 measures deleting 30 items in a single bulk
+// DeleteItems mutation on a 120-item + 2000-event checklist, compared against
+// 30 sequential DeleteItem calls.
+func BenchmarkChecklistDeleteItems30(b *testing.B) {
+	const batchSize = 30
+	b.Run(benchLargeChecklistCase, func(b *testing.B) {
+		tempDir, err := os.MkdirTemp("", "checklist-bench-bulk-")
+		if err != nil {
+			b.Fatalf("TempDir: %v", err)
+		}
+		defer func() { _ = os.RemoveAll(tempDir) }()
+
+		rawStore := pagestore.NewStore(tempDir)
+		store := &benchStoreWrapper{rawStore}
+		mutator := checklistmutator.New(store, checklistmutator.SystemClock{}, ulid.NewSystemGenerator())
+		const pageName = "bench_page"
+		human := tailscale.NewIdentity("alice@example.com", "Alice", "alice")
+		ctx := context.Background()
+
+		fm := buildSyntheticChecklistFM(120, 2000)
+		pageText, err := wikipage.CombineFrontMatterAndMarkdown(fm, "# Benchmark page\n")
+		if err != nil {
+			b.Fatalf("CombineFrontMatterAndMarkdown: %v", err)
+		}
+		uids := make([]string, batchSize)
+		for i := range batchSize {
+			uids[i] = fmt.Sprintf("01JBENCH%08X", i)
+		}
+
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			if err := rawStore.ModifyOrCreatePage(pageName, wikipage.AnonymousIdentity, "setup", func(_ string) (string, error) {
+				return pageText, nil
+			}); err != nil {
+				b.Fatalf("reset page: %v", err)
+			}
+			b.StartTimer()
+
+			if _, _, err := mutator.DeleteItems(ctx, pageName, "Grocery", uids, nil, human); err != nil {
+				b.Fatalf("DeleteItems: %v", err)
+			}
+		}
+	})
+}
+
 // BenchmarkChecklistAddItem measures the end-to-end server-side cost of a
 // single AddItem on a synthetic page starting with ~120 live items and ~2000
 // events. The page grows by one event per iteration, so later iterations are

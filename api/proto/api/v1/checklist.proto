@@ -77,6 +77,18 @@ service ChecklistService {
         "via expected_updated_at.";
   }
 
+  // DeleteItems — see (api.v1.description).
+  rpc DeleteItems(DeleteItemsRequest) returns (DeleteItemsResponse) {
+    option (api.v1.description) =
+        "Remove multiple items from a checklist in one atomic mutation. "
+        "Writes a tombstone and delete event for each removed item and "
+        "advances sync_token once, avoiding N sequential page rewrites "
+        "and sync notifications. Fails atomically with FailedPrecondition "
+        "if any targeted item has a future deadline tag, or NotFound if "
+        "any requested uid does not exist. Optimistic concurrency via "
+        "expected_updated_at.";
+  }
+
   // DeduplicateItems — see (api.v1.description).
   rpc DeduplicateItems(DeduplicateItemsRequest) returns (DeduplicateItemsResponse) {
     option (api.v1.description) =
@@ -137,7 +149,7 @@ service ChecklistService {
         "Server-streaming watch on a single checklist. Sends an event "
         "every time the per-list sync_token changes — i.e., on every "
         "successful AddItem / UpdateItem / ToggleItem / DeleteItem / "
-        "ReorderItem / UpsertFromCalDAV. UI components subscribe to "
+        "DeleteItems / ReorderItem / UpsertFromCalDAV. UI components subscribe to "
         "skip the polling-poll-interval gap on external writes "
         "(CalDAV PUTs, edits in another tab, agent mutations). The "
         "first event fires immediately with the current state so the "
@@ -335,6 +347,20 @@ message DeleteItemRequest {
 
 message DeleteItemResponse {
   Checklist checklist = 1;
+}
+
+// DeleteItems
+
+message DeleteItemsRequest {
+  string page = 1;
+  string list_name = 2;
+  repeated string uids = 3;
+  optional google.protobuf.Timestamp expected_updated_at = 4;
+}
+
+message DeleteItemsResponse {
+  Checklist checklist = 1;
+  int32 deleted_count = 2;
 }
 
 // DeduplicateItems

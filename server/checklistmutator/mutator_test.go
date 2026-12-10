@@ -148,13 +148,18 @@ func (*pausedReadStore) ReadMarkdown(id wikipage.PageIdentifier) (wikipage.PageI
 	return id, "", nil
 }
 
-func (s *pausedReadStore) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, error) {
-	actual, fm, err := s.Store.ReadFrontMatter(id)
-	if id == "ai-assistant" {
-		close(s.read)
-		<-s.release
-	}
-	return actual, fm, err
+func (s *pausedReadStore) ModifyExistingFrontMatterAndMarkdown(
+	id wikipage.PageIdentifier,
+	fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error),
+	identity wikipage.Identity,
+) error {
+	return s.Store.ModifyExistingFrontMatterAndMarkdown(id, func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+		if id == "ai-assistant" {
+			close(s.read)
+			<-s.release
+		}
+		return fn(fm, md)
+	}, identity)
 }
 
 // deepCopyFM is enough for our tests — TOML-shaped maps with strings,
@@ -178,6 +183,17 @@ type stubPausedChecker struct {
 
 func (s stubPausedChecker) IsAnyChecklistBindingPaused(_, _ string) bool {
 	return s.paused
+}
+
+type countingPausedChecker struct {
+	onCheck func()
+}
+
+func (c countingPausedChecker) IsAnyChecklistBindingPaused(_, _ string) bool {
+	if c.onCheck != nil {
+		c.onCheck()
+	}
+	return false
 }
 
 func deepCopyValue(v any) any {
@@ -613,6 +629,133 @@ var _ = Describe("Mutator", func() {
 		})
 	})
 
+	Describe("DeleteItems", func() {
+		var (
+			uidA string
+			uidB string
+			uidC string
+		)
+
+		BeforeEach(func() {
+			a, _, err := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{Text: "Alpha"}, human)
+			Expect(err).NotTo(HaveOccurred())
+			b, _, err := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{Text: "Beta"}, human)
+			Expect(err).NotTo(HaveOccurred())
+			c, _, err := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{Text: "Gamma"}, human)
+			Expect(err).NotTo(HaveOccurred())
+			uidA, uidB, uidC = a.Uid, b.Uid, c.Uid
+			clock.advance(time.Minute)
+		})
+
+		When("multiple items are deleted in one batch", func() {
+			var (
+				deletedCount int
+				list         *apiv1.Checklist
+				deleteErr    error
+				sub          *recordingSubscriber
+				beforeToken  int64
+			)
+
+			BeforeEach(func() {
+				before, err := mutator.ListItems(ctx, "p", "list")
+				Expect(err).NotTo(HaveOccurred())
+				beforeToken = before.SyncToken
+
+				sub = &recordingSubscriber{}
+				mutator.SetSubscriber(sub)
+				deletedCount, list, deleteErr = mutator.DeleteItems(ctx, "p", "list", []string{uidA, uidC, uidA}, nil, human)
+			})
+
+			It("should not return an error", func() {
+				Expect(deleteErr).NotTo(HaveOccurred())
+			})
+
+			It("should report the deduplicated deleted count", func() {
+				Expect(deletedCount).To(Equal(2))
+			})
+
+			It("should keep only the un-deleted item", func() {
+				Expect(list.Items).To(HaveLen(1))
+				Expect(list.Items[0].Uid).To(Equal(uidB))
+			})
+
+			It("should advance sync_token exactly once", func() {
+				Expect(list.SyncToken).To(Equal(beforeToken + 1))
+			})
+
+			It("should write one tombstone per deleted item with the post-bump sync_token", func() {
+				Expect(list.Tombstones).To(HaveLen(2))
+				Expect(list.Tombstones[0].SyncToken).To(Equal(list.SyncToken))
+				Expect(list.Tombstones[1].SyncToken).To(Equal(list.SyncToken))
+			})
+
+			It("should notify subscribers exactly once", func() {
+				Expect(sub.calls).To(HaveLen(1))
+			})
+		})
+
+		When("uids is empty", func() {
+			var deleteErr error
+
+			BeforeEach(func() {
+				_, _, deleteErr = mutator.DeleteItems(ctx, "p", "list", nil, nil, human)
+			})
+
+			It("should return InvalidArgument", func() {
+				Expect(status.Code(deleteErr)).To(Equal(codes.InvalidArgument))
+			})
+		})
+
+		When("any uid in the batch does not exist", func() {
+			var (
+				deleteErr error
+				list      *apiv1.Checklist
+			)
+
+			BeforeEach(func() {
+				_, _, deleteErr = mutator.DeleteItems(ctx, "p", "list", []string{uidA, "nonexistent"}, nil, human)
+				var err error
+				list, err = mutator.ListItems(ctx, "p", "list")
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should return ErrItemNotFound", func() {
+				Expect(deleteErr).To(MatchError(checklistmutator.ErrItemNotFound))
+			})
+
+			It("should leave all items intact atomically", func() {
+				Expect(list.Items).To(HaveLen(3))
+			})
+		})
+
+		When("any targeted item has a future deadline tag", func() {
+			var (
+				deleteErr error
+				list      *apiv1.Checklist
+			)
+
+			BeforeEach(func() {
+				futureItem, _, err := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{
+					Text: "Protected",
+					Tags: []string{"deadline:2026-04-30"},
+				}, agent)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, _, deleteErr = mutator.DeleteItems(ctx, "p", "list", []string{uidA, futureItem.Uid}, nil, agent)
+				list, err = mutator.ListItems(ctx, "p", "list")
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should reject with FailedPrecondition", func() {
+				Expect(status.Code(deleteErr)).To(Equal(codes.FailedPrecondition))
+			})
+
+			It("should leave all items intact atomically", func() {
+				Expect(list.Items).To(HaveLen(4))
+			})
+		})
+	})
+
 	Describe("DeduplicateItems", func() {
 		When("the list has duplicate open items with matching trimmed text", func() {
 			var (
@@ -877,6 +1020,22 @@ var _ = Describe("Mutator", func() {
 				_, list, _ := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{Text: "fresh-while-paused"}, human)
 				Expect(list.Tombstones).To(HaveLen(1))
 				Expect(list.Tombstones[0].Uid).To(Equal(deletedUID))
+			})
+		})
+
+		When("no tombstones are expired yet", func() {
+			var pausedCalls int
+
+			BeforeEach(func() {
+				pausedCalls = 0
+				mutator.SetPausedChecker(countingPausedChecker{onCheck: func() { pausedCalls++ }})
+				clock.advance(time.Hour)
+				_, _, err := mutator.AddItem(ctx, "p", "list", checklistmutator.AddItemArgs{Text: "no-gc-needed"}, human)
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should not query the paused checker", func() {
+				Expect(pausedCalls).To(Equal(0))
 			})
 		})
 	})

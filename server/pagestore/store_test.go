@@ -194,6 +194,65 @@ var _ = Describe("Store", func() {
 		})
 	})
 
+	Describe("ModifyExistingFrontMatterAndMarkdown", func() {
+		When("the page does not exist", func() {
+			var (
+				modifyErr    error
+				callbackRan  bool
+				readAfterErr error
+			)
+
+			BeforeEach(func() {
+				callbackRan = false
+				modifyErr = store.ModifyExistingFrontMatterAndMarkdown("missing-page", func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+					callbackRan = true
+					return fm, md, nil
+				}, wikipage.AnonymousIdentity)
+				_, _, readAfterErr = store.ReadFrontMatter("missing-page")
+			})
+
+			It("should return os.ErrNotExist", func() {
+				Expect(errors.Is(modifyErr, os.ErrNotExist)).To(BeTrue())
+			})
+
+			It("should not invoke the modifier callback", func() {
+				Expect(callbackRan).To(BeFalse())
+			})
+
+			It("should not create the missing page on disk", func() {
+				Expect(errors.Is(readAfterErr, os.ErrNotExist)).To(BeTrue())
+			})
+		})
+
+		When("the page exists", func() {
+			var (
+				modifyErr error
+				page      *wikipage.Page
+			)
+
+			BeforeEach(func() {
+				Expect(store.WriteMarkdown("existing-page", "body\n", wikipage.AnonymousIdentity)).To(Succeed())
+				Expect(store.WriteFrontMatter("existing-page", wikipage.FrontMatter{"title": "Before"}, wikipage.AnonymousIdentity)).To(Succeed())
+
+				modifyErr = store.ModifyExistingFrontMatterAndMarkdown("existing-page", func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+					fm["title"] = "After"
+					return fm, md, nil
+				}, wikipage.AnonymousIdentity)
+				var readErr error
+				page, readErr = store.ReadPage("existing-page")
+				Expect(readErr).NotTo(HaveOccurred())
+			})
+
+			It("should succeed", func() {
+				Expect(modifyErr).NotTo(HaveOccurred())
+			})
+
+			It("should persist the updated frontmatter", func() {
+				Expect(page.Text).To(ContainSubstring("After"))
+			})
+		})
+	})
+
 	Describe("ModifyFrontMatterAndMarkdown", func() {
 		When("the modifier succeeds", func() {
 			var (

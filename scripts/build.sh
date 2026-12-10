@@ -129,7 +129,7 @@ if [[ "$SKIP_GENERATE" != "true" ]]; then
     if git diff --name-only "$MERGE_BASE" 2>/dev/null | grep -q '^api/proto' || \
        git status --porcelain api/proto 2>/dev/null | grep -q '.'; then
         echo "Proto changes detected, running buf generate"
-        buf generate
+        ./scripts/run_buf_generate.sh
     else
         echo "No proto changes, skipping buf generate"
     fi

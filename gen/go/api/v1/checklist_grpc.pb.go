@@ -23,6 +23,7 @@ const (
 	ChecklistService_UpdateItem_FullMethodName       = "/api.v1.ChecklistService/UpdateItem"
 	ChecklistService_ToggleItem_FullMethodName       = "/api.v1.ChecklistService/ToggleItem"
 	ChecklistService_DeleteItem_FullMethodName       = "/api.v1.ChecklistService/DeleteItem"
+	ChecklistService_DeleteItems_FullMethodName      = "/api.v1.ChecklistService/DeleteItems"
 	ChecklistService_DeduplicateItems_FullMethodName = "/api.v1.ChecklistService/DeduplicateItems"
 	ChecklistService_ReorderItem_FullMethodName      = "/api.v1.ChecklistService/ReorderItem"
 	ChecklistService_RenameChecklist_FullMethodName  = "/api.v1.ChecklistService/RenameChecklist"
@@ -45,6 +46,8 @@ type ChecklistServiceClient interface {
 	ToggleItem(ctx context.Context, in *ToggleItemRequest, opts ...grpc.CallOption) (*ToggleItemResponse, error)
 	// DeleteItem — see (api.v1.description).
 	DeleteItem(ctx context.Context, in *DeleteItemRequest, opts ...grpc.CallOption) (*DeleteItemResponse, error)
+	// DeleteItems — see (api.v1.description).
+	DeleteItems(ctx context.Context, in *DeleteItemsRequest, opts ...grpc.CallOption) (*DeleteItemsResponse, error)
 	// DeduplicateItems — see (api.v1.description).
 	DeduplicateItems(ctx context.Context, in *DeduplicateItemsRequest, opts ...grpc.CallOption) (*DeduplicateItemsResponse, error)
 	// ReorderItem — see (api.v1.description).
@@ -101,6 +104,16 @@ func (c *checklistServiceClient) DeleteItem(ctx context.Context, in *DeleteItemR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteItemResponse)
 	err := c.cc.Invoke(ctx, ChecklistService_DeleteItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *checklistServiceClient) DeleteItems(ctx context.Context, in *DeleteItemsRequest, opts ...grpc.CallOption) (*DeleteItemsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteItemsResponse)
+	err := c.cc.Invoke(ctx, ChecklistService_DeleteItems_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +217,8 @@ type ChecklistServiceServer interface {
 	ToggleItem(context.Context, *ToggleItemRequest) (*ToggleItemResponse, error)
 	// DeleteItem — see (api.v1.description).
 	DeleteItem(context.Context, *DeleteItemRequest) (*DeleteItemResponse, error)
+	// DeleteItems — see (api.v1.description).
+	DeleteItems(context.Context, *DeleteItemsRequest) (*DeleteItemsResponse, error)
 	// DeduplicateItems — see (api.v1.description).
 	DeduplicateItems(context.Context, *DeduplicateItemsRequest) (*DeduplicateItemsResponse, error)
 	// ReorderItem — see (api.v1.description).
@@ -234,6 +249,9 @@ func (UnimplementedChecklistServiceServer) ToggleItem(context.Context, *ToggleIt
 }
 func (UnimplementedChecklistServiceServer) DeleteItem(context.Context, *DeleteItemRequest) (*DeleteItemResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteItem not implemented")
+}
+func (UnimplementedChecklistServiceServer) DeleteItems(context.Context, *DeleteItemsRequest) (*DeleteItemsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteItems not implemented")
 }
 func (UnimplementedChecklistServiceServer) DeduplicateItems(context.Context, *DeduplicateItemsRequest) (*DeduplicateItemsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeduplicateItems not implemented")
@@ -334,6 +352,24 @@ func _ChecklistService_DeleteItem_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ChecklistServiceServer).DeleteItem(ctx, req.(*DeleteItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChecklistService_DeleteItems_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteItemsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChecklistServiceServer).DeleteItems(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChecklistService_DeleteItems_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChecklistServiceServer).DeleteItems(ctx, req.(*DeleteItemsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -471,6 +507,10 @@ var ChecklistService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteItem",
 			Handler:    _ChecklistService_DeleteItem_Handler,
+		},
+		{
+			MethodName: "DeleteItems",
+			Handler:    _ChecklistService_DeleteItems_Handler,
 		},
 		{
 			MethodName: "DeduplicateItems",
