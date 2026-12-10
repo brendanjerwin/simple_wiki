@@ -24,7 +24,7 @@
     "@open-wc/testing": "^4.0.0",
     "@rollup/plugin-commonjs": "^29.1.0",
     "@storybook/addon-docs": "^9.0.18",
-    "@storybook/web-components-vite": "^9.0.18",
+    "@storybook/web-components-vite": "^11.0.3",
     "@types/dompurify": "^3.2.0",
     "@types/leaflet": "^1.9.23",
     "@types/mocha": "^10.0.10",
