@@ -113,6 +113,9 @@ function applyCliArg(opts: CliOptions, arg: string): void {
   }
   const eqIdx = arg.indexOf('=');
   if (eqIdx === -1) {
+    if (!arg.startsWith('-') && opts.base === undefined && opts.command !== 'run-slices') {
+      opts.base = arg;
+    }
     return;
   }
   applyKeyValueArg(opts, arg.slice(0, eqIdx), arg.slice(eqIdx + 1));

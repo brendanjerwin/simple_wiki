@@ -67,9 +67,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-e2e-deps-
 
-      - name: Cache Go build cache (rolling)
+      - name: Restore Go build cache
+        id: e2e-go-cache
         if: steps.plan.outputs.has_e2e == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ runner.os }}-go-build-e2e-${{ hashFiles('go.sum') }}-${{ github.sha }}
@@ -81,12 +82,20 @@ jobs:
         if: steps.plan.outputs.has_e2e == 'true'
         run: ./scripts/build_e2e.sh linux amd64
 
+      - name: Save Go build cache (main push only)
+        if: github.event_name == 'push' && steps.plan.outputs.has_e2e == 'true' && steps.e2e-go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-e2e-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
       - name: Upload E2E binary artifact
         if: steps.plan.outputs.has_e2e == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simple-wiki-e2e-binary
           path: simple_wiki-linux-amd64
+          compression-level: 1
           retention-days: 1
 
   e2e-shard:

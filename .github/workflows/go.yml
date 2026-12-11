@@ -153,9 +153,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-lint-tools-
 
-      - name: Cache Go build and Nx caches (rolling)
+      - name: Restore Go build and Nx lint cache
+        id: lint-cache
         if: needs.generate-matrix.outputs.go_lint_mode != 'none'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
@@ -186,6 +187,17 @@ jobs:
           else
             ./scripts/run_go_lint.sh
           fi
+
+      - name: Save Go build and Nx lint cache (main push only)
+        if: github.event_name == 'push' && needs.generate-matrix.outputs.go_lint_mode != 'none' && steps.lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+            ~/.cache/golangci-lint
+            .nx/cache
+          key: ${{ runner.os }}-go-lint-work-${{ hashFiles('go.sum', 'revive.toml', '.golangci.yml') }}-${{ github.sha }}
 
   opengrep:
     runs-on: ubuntu-latest
@@ -224,27 +236,30 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Cache Go modules (static)
+      - name: Cache Go modules and gremlins binary (static)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          path: |
+            ~/go/pkg/mod
+            .devbox/gobin
+          key: ${{ runner.os }}-gremlins-${{ hashFiles('go.sum', 'scripts/ensure_gremlins.sh') }}
           restore-keys: |
-            ${{ runner.os }}-gomod-
+            ${{ runner.os }}-gremlins-
 
-      - name: Cache Go build cache (rolling)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Go build cache (read-only on PR)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-go-build-mut-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-go-build-mut-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-
             ${{ runner.os }}-go-build-
 
       - name: Run mutation testing ratchet
         env:
           MUTATION_BASE_REF: origin/${{ github.base_ref }}
           MUTATION_WORKERS: '4'
+          MUTATION_TEST_CPU: '1'
         run: ./scripts/run_go_mutation.sh
 
   build-tests:
@@ -274,9 +289,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      - name: Cache Go build cache (rolling)
+      - name: Restore Go build cache
+        id: build-tests-cache
         if: needs.generate-matrix.outputs.has_go_tests == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
@@ -299,8 +315,15 @@ jobs:
           printf '%s\n' "$PKGS" | xargs -P 4 -I {} bash -c '
             pkg="$1"
             out="test-binaries/$(echo "$pkg" | tr "/" "-").test"
-            go test -c -cover -o "$out" "$pkg"
+            go test -c -cover -ldflags="-s -w" -o "$out" "$pkg"
           ' _ {}
+
+      - name: Save Go build cache (main push only)
+        if: github.event_name == 'push' && needs.generate-matrix.outputs.has_go_tests == 'true' && steps.build-tests-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
       - name: Upload test binaries
         if: needs.generate-matrix.outputs.has_go_tests == 'true'
@@ -308,6 +331,7 @@ jobs:
         with:
           name: test-binaries
           path: test-binaries/
+          compression-level: 1
           retention-days: 1
 
   test:

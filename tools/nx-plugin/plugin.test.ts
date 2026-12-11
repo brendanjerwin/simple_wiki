@@ -505,6 +505,9 @@ describe('cli helpers', () => {
     expect(defaultE2EParallel()).toBeGreaterThanOrEqual(2);
 
     expect(parseArgs(['unknown', '--json', '--ignored']).command).toBe('plan');
+    expect(parseArgs(['plan', 'HEAD']).base).toBe('HEAD');
+    expect(parseArgs(['affected', 'origin/main', '--dry-run']).base).toBe('origin/main');
+    expect(parseArgs(['run-slices', 'e2e-table']).base).toBeUndefined();
     expect(() => parseArgs(['plan', '--target=bogus'])).toThrow('Invalid --target value');
     expect(() => parseArgs(['plan', '--format=bogus'])).toThrow('Invalid --format value');
   });

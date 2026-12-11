@@ -54,8 +54,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-sonar-go-deps-
 
-      - name: Cache Go build and Nx trunk coverage cache (rolling)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Go build and Nx trunk coverage cache
+        id: nx-cov-go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
@@ -73,6 +74,15 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           ./node_modules/.bin/nx run-many -t coverage-go --parallel=4
           ./scripts/merge_go_coverage.sh coverage/go coverage.txt
+
+      - name: Save Go build and Nx trunk coverage cache (main push only)
+        if: github.event_name == 'push' && steps.nx-cov-go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            .nx/cache
+          key: ${{ runner.os }}-nx-cov-go-${{ hashFiles('nx.json', 'go.mod', 'go.sum') }}-${{ github.sha }}
 
       - name: Upload Go coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,8 +115,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Cache Nx trunk FE coverage cache (rolling)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Nx trunk FE coverage cache
+        id: nx-cov-fe-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .nx/cache
           key: ${{ runner.os }}-nx-cov-fe-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
@@ -127,6 +138,13 @@ jobs:
             ./node_modules/.bin/playwright install chromium
           fi
           ./node_modules/.bin/nx run-many -t coverage-js,coverage-eslint-rules,coverage-nx-plugin --parallel=4
+
+      - name: Save Nx trunk FE coverage cache (main push only)
+        if: github.event_name == 'push' && steps.nx-cov-fe-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-cov-fe-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
 
       - name: Upload frontend and tooling LCOV coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

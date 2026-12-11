@@ -172,10 +172,10 @@ if [[ "$SKIP_GENERATE" != "true" ]]; then
     fi
 fi
 
-# Build the binary
+# Build the binary (-s -w strips DWARF/symbol tables while preserving stack trace file/line info)
 echo "Building binary"
 GOOS=$TARGET_OS GOARCH=$TARGET_ARCH CGO_ENABLED=0 go build \
-    -ldflags "-X 'main.commit=$COMMIT' -X 'main.buildTime=$BUILD_TIME'" \
+    -ldflags "-s -w -X 'main.commit=$COMMIT' -X 'main.buildTime=$BUILD_TIME'" \
     -o "$BINARY_NAME" .
 
 echo "Build complete: $BINARY_NAME"

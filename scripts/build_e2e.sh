@@ -11,6 +11,12 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+if [[ $# -eq 0 && -z "${CI:-}" && -z "${NX_TASK_TARGET_PROJECT:-}" && -z "${SW_NO_NX_CACHE:-}" ]]; then
+  ./scripts/ensure_bun_install.sh
+  NX_DAEMON="${NX_DAEMON:-false}" ./node_modules/.bin/nx run wiki-main:build-e2e
+  exit $?
+fi
+
 TARGET_OS="${1:-$(go env GOOS)}"
 TARGET_ARCH="${2:-$(go env GOARCH)}"
 BINARY_NAME="simple_wiki-${TARGET_OS}-${TARGET_ARCH}"
@@ -34,7 +40,7 @@ BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 echo "[build_e2e] Compiling ${BINARY_NAME} (fast E2E build)..."
 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" CGO_ENABLED=0 go build \
-  -ldflags "-X 'main.commit=e2e-${COMMIT_HASH}' -X 'main.buildTime=${BUILD_TIME}'" \
+  -ldflags "-s -w -X 'main.commit=e2e-${COMMIT_HASH}' -X 'main.buildTime=${BUILD_TIME}'" \
   -o "$BINARY_NAME" .
 
 echo "[build_e2e] Ready: ${BINARY_NAME} ($(du -h "$BINARY_NAME" | awk '{print $1}'))"
