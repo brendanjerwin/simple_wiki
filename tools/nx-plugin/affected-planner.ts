@@ -114,6 +114,7 @@ interface MutablePlanState {
   feTypecheckNeeded: boolean;
   feBuildNeeded: boolean;
   extensionAffected: boolean;
+  wikiCliAffected: boolean;
   e2eAll: boolean;
   e2eSliceSet: Set<string>;
   unclassifiedFeFiles: string[];
@@ -138,6 +139,7 @@ function createEmptyState(): MutablePlanState {
     feTypecheckNeeded: false,
     feBuildNeeded: false,
     extensionAffected: false,
+    wikiCliAffected: false,
     e2eAll: false,
     e2eSliceSet: new Set<string>(),
     unclassifiedFeFiles: [],
@@ -266,6 +268,17 @@ function classifyGoAndStatic(
   if (isEmbeddedStaticAsset(file)) {
     state.goBuildNeeded = true;
     state.directlyChangedGoDirs.add('static');
+    addReason(state.reasons, 'go-build', file);
+  }
+
+  if (file === 'scripts/build.sh') {
+    state.goBuildNeeded = true;
+    addReason(state.reasons, 'go-build', file);
+  }
+
+  if (file === 'cmd/wiki-cli/build-all.sh') {
+    state.goBuildNeeded = true;
+    state.wikiCliAffected = true;
     addReason(state.reasons, 'go-build', file);
   }
 }
@@ -501,7 +514,7 @@ function expandGoPackages(
   return {
     goPackages: sortAlphabetically(affectedGoTests),
     goLintPackages,
-    wikiCliAffected: affectedGoTests.has('cmd/wiki-cli'),
+    wikiCliAffected: state.wikiCliAffected || affectedGoTests.has('cmd/wiki-cli'),
   };
 }
 

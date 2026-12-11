@@ -67,12 +67,22 @@ jobs:
           elif [ "$EVENT_NAME" = "pull_request" ]; then
             PLAN=$(bun run tools/nx-plugin/cli.ts plan --base="origin/${BASE_BRANCH}" --json)
             NEED_BUILD=$(echo "$PLAN" | jq -r '.goBuildNeeded')
-            echo "should_build=$NEED_BUILD" >> "$GITHUB_OUTPUT"
-            echo "has_assets=false" >> "$GITHUB_OUTPUT"
+            RELEASE_PIPELINE_CHANGED=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(. == ".github/workflows/release.yml" or . == "cmd/wiki-cli/build-all.sh" or . == "extensions/online-order-recorder/build-extension.sh")] | length > 0')
+            if [ "$RELEASE_PIPELINE_CHANGED" = "true" ]; then
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+              echo "has_assets=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_build=$NEED_BUILD" >> "$GITHUB_OUTPUT"
+              echo "has_assets=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             if git rev-parse --verify --quiet HEAD~1 >/dev/null; then
               PLAN=$(bun run tools/nx-plugin/cli.ts plan --base=HEAD~1 --json)
               NEED_BUILD=$(echo "$PLAN" | jq -r '.goBuildNeeded')
+              RELEASE_PIPELINE_CHANGED=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(. == ".github/workflows/release.yml" or . == "cmd/wiki-cli/build-all.sh" or . == "extensions/online-order-recorder/build-extension.sh")] | length > 0')
+              if [ "$RELEASE_PIPELINE_CHANGED" = "true" ]; then
+                NEED_BUILD="true"
+              fi
             else
               NEED_BUILD="true"
             fi
@@ -262,7 +272,7 @@ jobs:
             --clobber --repo "$GITHUB_REPOSITORY"
 
   build-linux-amd64:
-    name: Build and Release Go Binary (linux/amd64)
+    name: Build and Release Go Binary (linux, amd64)
     runs-on: ubuntu-latest
     needs: [plan, prepare-web-assets, build-wiki-cli]
     if: >-
@@ -366,7 +376,7 @@ jobs:
         run: gh release upload "$RELEASE_TAG" "./simple_wiki-linux-amd64" --clobber --repo "$GITHUB_REPOSITORY"
 
   build-other-archs:
-    name: Build and Release Go Binary (${{ matrix.goos }}/${{ matrix.goarch }})
+    name: Build and Release Go Binary (${{ matrix.goos }}, ${{ matrix.goarch }})
     runs-on: ubuntu-latest
     needs: [plan, prepare-web-assets, build-wiki-cli]
     if: >-
