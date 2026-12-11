@@ -3,7 +3,7 @@
  *
  * Flags string-typed `error` / `errorMessage` properties on LitElement
  * subclasses. The project's standard error-handling pattern (documented
- * in AGENTS.md "Keep Errors as Objects Until the UI Edge") is:
+ * in .agents/skills/error-handling/SKILL.md "Keep Errors as Objects Until the UI Edge") is:
  *
  *   @state() declare error: AugmentedError | null;
  *   ...
@@ -42,7 +42,7 @@ module.exports = {
         'AugmentedError | null (not string), assigned via ' +
         'AugmentErrorService.augmentError(err, ...), and rendered via ' +
         '<error-display .augmentedError=${this.{{propName}}}></error-display>. ' +
-        'See AGENTS.md "Keep Errors as Objects Until the UI Edge".',
+        'See .agents/skills/error-handling/SKILL.md ("Keep Errors as Objects Until the UI Edge").',
     },
     schema: [],
   },

@@ -1,6 +1,6 @@
 # Test File Conformance Checklist
 
-To ensure consistency and readability, all test files should adhere to the following guidelines:
+To ensure consistency and readability, all test files should adhere to the following guidelines (see [.agents/skills/testing-conventions/SKILL.md](../.agents/skills/testing-conventions/SKILL.md) for the full TDD, async, and E2E guide):
 
 - **Context-Specification Style:**
   - `describe` blocks are nested to build up context.
@@ -15,7 +15,7 @@ To ensure consistency and readability, all test files should adhere to the follo
   - For web components that add/remove event listeners in `connectedCallback`/`disconnectedCallback`, always include tests that verify the event handlers are properly wired up.
   - Use spies to verify that `addEventListener` and `removeEventListener` are called with the correct parameters and function references.
   - This ensures the event listeners are properly registered and prevents memory leaks from incorrectly bound functions.
-  - Follow the pattern established in `wiki-search.test.js` for testing event listener registration/deregistration.
+  - Follow the pattern established in `wiki-search.test.ts` for testing event listener registration/deregistration.
 
 - **No Actions in `It` Blocks:**
   - `It` blocks contain only assertions.

@@ -12,7 +12,7 @@ conditions:
     pattern: "# [REVIEWED:"
 ---
 
-**BLOCKED: Critical Code Review Required Before Push**
+# BLOCKED: Critical Code Review Required Before Push
 
 This push is **blocked** because it doesn't include a review summary marker.
 
@@ -27,7 +27,7 @@ This push is **blocked** because it doesn't include a review summary marker.
    - **Linus Torvalds**: Systems programming, efficiency, no-nonsense critique
    - **Rich Hickey**: Simplicity vs complexity, state management, design
 
-   **IMPORTANT**: Also review against the project's CONVENTIONS.md / CLAUDE.md guidelines.
+   **IMPORTANT**: Also review against AGENTS.md (symlinked as CLAUDE.md / CONVENTIONS.md) and the relevant skills under `.agents/skills/`.
 
    Review all modified files in the current git status. For each issue found:
    - Severity: Critical / High / Medium / Low
@@ -37,7 +37,7 @@ This push is **blocked** because it doesn't include a review summary marker.
    - Fix: Recommended solution
 
    Be thorough but practical. Small fixes should be actionable immediately.
-   Ensure all code follows the established conventions in CLAUDE.md."
+   Ensure all code follows AGENTS.md and the applicable skills under `.agents/skills/`."
 
 2. **Review ALL issues with the user:**
    - Present EVERY issue to the user with AskUserQuestion (no automatic fixes)
@@ -58,6 +58,7 @@ This push is **blocked** because it doesn't include a review summary marker.
    ```
 
    Examples:
+
    ```bash
    git push origin main # [REVIEWED: 3 issues found, 3 fixed, 0 skipped, 0 deferred]
    git push # [REVIEWED: 0 issues found]

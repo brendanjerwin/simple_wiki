@@ -84,4 +84,4 @@ For contributors:
 3. Link it from the [[help]] index page if it should be user-discoverable.
 4. Open a PR.
 
-If the new page is documentation for a feature you're adding in the same change, the help update is part of the feature — not a follow-up. See `CLAUDE.md`'s "Help Documentation" section for the rule.
+If the new page is documentation for a feature you're adding in the same change, the help update is part of the feature — not a follow-up. See `AGENTS.md` and `.agents/skills/planning-and-delivery/SKILL.md` ("Embedded Help Documentation") for the rule.
