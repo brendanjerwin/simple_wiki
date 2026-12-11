@@ -5,7 +5,9 @@ import { ConnectError, Code } from '@connectrpc/connect';
 import {
  WatchPageAppResponseSchema,
  WatchPageAppResponse_Kind,
+ WatchSiteChangesResponseSchema,
  type WatchPageAppResponse,
+ type WatchSiteChangesResponse,
 } from '../gen/api/v1/page_app_pb.js';
 import {
  PageDataWatchBus,
@@ -302,6 +304,171 @@ describe('PageDataWatchBus', () => {
 
   it('should publish the advanced dataVersionHash observed on reconnect INITIAL', () => {
    expect(received).to.deep.equal(['hash-after-reconnect']);
+  });
+ });
+
+ describe('when subscribing to live STATE_CHANGED events on the shared stream', () => {
+  let streamMock: ReturnType<typeof makeControlledStream>;
+  let stateUpdates: Array<{ snapshot: Record<string, unknown>; hash: string }>;
+  let dataUpdates: string[];
+  let unsubData: () => void;
+  let unsubState: () => void;
+
+  beforeEach(async () => {
+   streamMock = makeControlledStream();
+   stateUpdates = [];
+   dataUpdates = [];
+   unsubData = bus.subscribe('pantry_inventory', (h) => dataUpdates.push(h), streamMock.factory);
+   unsubState = bus.subscribeState(
+    'pantry_inventory',
+    (snapshot, hash) => stateUpdates.push({ snapshot, hash }),
+    streamMock.factory,
+   );
+   streamMock.controllers[0]?.push(create(WatchPageAppResponseSchema, {
+    kind: WatchPageAppResponse_Kind.STATE_CHANGED,
+    stateVersionHash: 'sha256:state-2',
+    state: { $filter: 'Proteins' },
+   }));
+   await flushMicrotasks();
+  });
+
+  afterEach(() => {
+   unsubData();
+   unsubState();
+  });
+
+  it('should share the single WatchPageApp stream between data and state listeners', () => {
+   expect(streamMock.factory.callCount).to.equal(1);
+  });
+
+  it('should deliver STATE_CHANGED to state listeners without firing data listeners', () => {
+   expect(stateUpdates).to.deep.equal([{ snapshot: { $filter: 'Proteins' }, hash: 'sha256:state-2' }]);
+   expect(dataUpdates).to.deep.equal([]);
+  });
+ });
+
+ describe('when subscribing to site-wide changes via WatchSiteChanges', () => {
+  let siteFactory: SinonStub;
+  let siteEmitter: { push: ((evt: WatchSiteChangesResponse) => void) | null };
+  let aborted: boolean;
+  let receivedA: string[];
+  let receivedB: string[];
+  let unsubA: () => void;
+  let unsubB: () => void;
+
+  beforeEach(async () => {
+   receivedA = [];
+   receivedB = [];
+   aborted = false;
+   siteEmitter = { push: null };
+   siteFactory = stub().callsFake((signal: AbortSignal) => {
+    const queue: WatchSiteChangesResponse[] = [];
+    let notify: (() => void) | null = null;
+    let closed = false;
+    siteEmitter.push = (evt) => {
+     queue.push(evt);
+     notify?.();
+     notify = null;
+    };
+    signal.addEventListener('abort', () => {
+     aborted = true;
+     closed = true;
+     notify?.();
+     notify = null;
+    });
+    return (async function* () {
+     while (true) {
+      while (queue.length > 0) {
+       const next = queue.shift();
+       if (next !== undefined) yield next;
+      }
+      if (closed) return;
+      await new Promise<void>((resolve) => { notify = resolve; });
+     }
+    })();
+   });
+
+   unsubA = bus.subscribeSiteChanges((p) => receivedA.push(p), siteFactory);
+   unsubB = bus.subscribeSiteChanges((p) => receivedB.push(p), siteFactory);
+
+   siteEmitter.push?.(create(WatchSiteChangesResponseSchema, { page: '', sequence: 0n }));
+   siteEmitter.push?.(create(WatchSiteChangesResponseSchema, { page: 'recipes_book', sequence: 1n }));
+   await flushMicrotasks();
+  });
+
+  afterEach(() => {
+   unsubA();
+   unsubB();
+  });
+
+  it('should open at most one shared WatchSiteChanges stream', () => {
+   expect(siteFactory.callCount).to.equal(1);
+  });
+
+  it('should ignore the baseline frame and deliver subsequent page changes to all listeners', () => {
+   expect(receivedA).to.deep.equal(['recipes_book']);
+   expect(receivedB).to.deep.equal(['recipes_book']);
+  });
+
+  describe('when all site listeners unsubscribe', () => {
+   beforeEach(() => {
+    unsubA();
+    unsubB();
+   });
+
+   it('should abort the shared site watch stream', () => {
+    expect(aborted).to.be.true;
+   });
+  });
+
+  describe('when WatchSiteChanges fails terminally and a fresh subscriber later attaches after cleanup', () => {
+   let clock: SinonFakeTimers;
+   let reconnectEvents: string[];
+   let unsubReconnect: () => void;
+
+   beforeEach(async () => {
+    clock = useFakeTimers();
+    unsubA();
+    unsubB();
+    reconnectEvents = [];
+
+    let callNum = 0;
+    const reconnectFactory = stub().callsFake((signal: AbortSignal) => {
+     callNum += 1;
+     const thisCall = callNum;
+     return (async function* () {
+      if (thisCall === 1) {
+       throw new ConnectError('forbidden', Code.PermissionDenied);
+      }
+      yield create(WatchSiteChangesResponseSchema, { page: '', sequence: 0n });
+      if (thisCall === 2) {
+       throw new ConnectError('unavailable', Code.Unavailable);
+      }
+      await new Promise<void>((resolve) => {
+       signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+     })();
+    });
+
+    const u1 = bus.subscribeSiteChanges((p) => reconnectEvents.push(p), reconnectFactory);
+    await flushMicrotasks();
+    u1();
+
+    // Fresh mount after all previous listeners unsubscribed should clear terminalError.
+    unsubReconnect = bus.subscribeSiteChanges((p) => reconnectEvents.push(p), reconnectFactory);
+    await flushMicrotasks();
+    await clock.tickAsync(1500);
+    await flushMicrotasks();
+   });
+
+   afterEach(() => {
+    unsubReconnect();
+    clock.restore();
+   });
+
+   it('should clear terminal state on unmount and emit wildcard catch-up on reconnect baseline', () => {
+    expect(reconnectEvents).to.deep.equal(['*']);
+   });
   });
  });
 });

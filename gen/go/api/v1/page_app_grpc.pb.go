@@ -19,10 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion8
 
 const (
-	PageAppService_GetPageApp_FullMethodName   = "/api.v1.PageAppService/GetPageApp"
-	PageAppService_SetPageApp_FullMethodName   = "/api.v1.PageAppService/SetPageApp"
-	PageAppService_ClearPageApp_FullMethodName = "/api.v1.PageAppService/ClearPageApp"
-	PageAppService_WatchPageApp_FullMethodName = "/api.v1.PageAppService/WatchPageApp"
+	PageAppService_GetPageApp_FullMethodName       = "/api.v1.PageAppService/GetPageApp"
+	PageAppService_SetPageApp_FullMethodName       = "/api.v1.PageAppService/SetPageApp"
+	PageAppService_ClearPageApp_FullMethodName     = "/api.v1.PageAppService/ClearPageApp"
+	PageAppService_WatchPageApp_FullMethodName     = "/api.v1.PageAppService/WatchPageApp"
+	PageAppService_WatchSiteChanges_FullMethodName = "/api.v1.PageAppService/WatchSiteChanges"
 )
 
 // PageAppServiceClient is the client API for PageAppService service.
@@ -39,6 +40,8 @@ type PageAppServiceClient interface {
 	ClearPageApp(ctx context.Context, in *ClearPageAppRequest, opts ...grpc.CallOption) (*ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
 	WatchPageApp(ctx context.Context, in *WatchPageAppRequest, opts ...grpc.CallOption) (PageAppService_WatchPageAppClient, error)
+	// WatchSiteChanges — see (api.v1.description).
+	WatchSiteChanges(ctx context.Context, in *WatchSiteChangesRequest, opts ...grpc.CallOption) (PageAppService_WatchSiteChangesClient, error)
 }
 
 type pageAppServiceClient struct {
@@ -112,6 +115,39 @@ func (x *pageAppServiceWatchPageAppClient) Recv() (*WatchPageAppResponse, error)
 	return m, nil
 }
 
+func (c *pageAppServiceClient) WatchSiteChanges(ctx context.Context, in *WatchSiteChangesRequest, opts ...grpc.CallOption) (PageAppService_WatchSiteChangesClient, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &PageAppService_ServiceDesc.Streams[1], PageAppService_WatchSiteChanges_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &pageAppServiceWatchSiteChangesClient{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+type PageAppService_WatchSiteChangesClient interface {
+	Recv() (*WatchSiteChangesResponse, error)
+	grpc.ClientStream
+}
+
+type pageAppServiceWatchSiteChangesClient struct {
+	grpc.ClientStream
+}
+
+func (x *pageAppServiceWatchSiteChangesClient) Recv() (*WatchSiteChangesResponse, error) {
+	m := new(WatchSiteChangesResponse)
+	if err := x.ClientStream.RecvMsg(m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // PageAppServiceServer is the server API for PageAppService service.
 // All implementations must embed UnimplementedPageAppServiceServer
 // for forward compatibility
@@ -126,6 +162,8 @@ type PageAppServiceServer interface {
 	ClearPageApp(context.Context, *ClearPageAppRequest) (*ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
 	WatchPageApp(*WatchPageAppRequest, PageAppService_WatchPageAppServer) error
+	// WatchSiteChanges — see (api.v1.description).
+	WatchSiteChanges(*WatchSiteChangesRequest, PageAppService_WatchSiteChangesServer) error
 	mustEmbedUnimplementedPageAppServiceServer()
 }
 
@@ -144,6 +182,9 @@ func (UnimplementedPageAppServiceServer) ClearPageApp(context.Context, *ClearPag
 }
 func (UnimplementedPageAppServiceServer) WatchPageApp(*WatchPageAppRequest, PageAppService_WatchPageAppServer) error {
 	return status.Errorf(codes.Unimplemented, "method WatchPageApp not implemented")
+}
+func (UnimplementedPageAppServiceServer) WatchSiteChanges(*WatchSiteChangesRequest, PageAppService_WatchSiteChangesServer) error {
+	return status.Errorf(codes.Unimplemented, "method WatchSiteChanges not implemented")
 }
 func (UnimplementedPageAppServiceServer) mustEmbedUnimplementedPageAppServiceServer() {}
 
@@ -233,6 +274,27 @@ func (x *pageAppServiceWatchPageAppServer) Send(m *WatchPageAppResponse) error {
 	return x.ServerStream.SendMsg(m)
 }
 
+func _PageAppService_WatchSiteChanges_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchSiteChangesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(PageAppServiceServer).WatchSiteChanges(m, &pageAppServiceWatchSiteChangesServer{ServerStream: stream})
+}
+
+type PageAppService_WatchSiteChangesServer interface {
+	Send(*WatchSiteChangesResponse) error
+	grpc.ServerStream
+}
+
+type pageAppServiceWatchSiteChangesServer struct {
+	grpc.ServerStream
+}
+
+func (x *pageAppServiceWatchSiteChangesServer) Send(m *WatchSiteChangesResponse) error {
+	return x.ServerStream.SendMsg(m)
+}
+
 // PageAppService_ServiceDesc is the grpc.ServiceDesc for PageAppService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -257,6 +319,11 @@ var PageAppService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchPageApp",
 			Handler:       _PageAppService_WatchPageApp_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchSiteChanges",
+			Handler:       _PageAppService_WatchSiteChanges_Handler,
 			ServerStreams: true,
 		},
 	},

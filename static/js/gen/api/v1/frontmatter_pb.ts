@@ -13,7 +13,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file api/v1/frontmatter.proto.
  */
 export const file_api_v1_frontmatter: GenFile = /*@__PURE__*/
-  fileDesc("ChhhcGkvdjEvZnJvbnRtYXR0ZXIucHJvdG8SBmFwaS52MSIlChVHZXRGcm9udG1hdHRlclJlcXVlc3QSDAoEcGFnZRgBIAEoCSJGChZHZXRGcm9udG1hdHRlclJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCJVChdNZXJnZUZyb250bWF0dGVyUmVxdWVzdBIMCgRwYWdlGAEgASgJEiwKC2Zyb250bWF0dGVyGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCJIChhNZXJnZUZyb250bWF0dGVyUmVzcG9uc2USLAoLZnJvbnRtYXR0ZXIYASABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0IjwKDVBhdGhDb21wb25lbnQSDQoDa2V5GAEgASgJSAASDwoFaW5kZXgYAiABKAVIAEILCgljb21wb25lbnQiTwoWUmVtb3ZlS2V5QXRQYXRoUmVxdWVzdBIMCgRwYWdlGAEgASgJEicKCGtleV9wYXRoGAIgAygLMhUuYXBpLnYxLlBhdGhDb21wb25lbnQiRwoXUmVtb3ZlS2V5QXRQYXRoUmVzcG9uc2USLAoLZnJvbnRtYXR0ZXIYASABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0IlcKGVJlcGxhY2VGcm9udG1hdHRlclJlcXVlc3QSDAoEcGFnZRgBIAEoCRIsCgtmcm9udG1hdHRlchgCIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QiSgoaUmVwbGFjZUZyb250bWF0dGVyUmVzcG9uc2USLAoLZnJvbnRtYXR0ZXIYASABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0IrkBChBGcm9udG1hdHRlclBhdGNoEgwKBHBhdGgYASABKAkSJgoFbWF0Y2gYAiABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EiUKBXZhbHVlGAMgASgLMhYuZ29vZ2xlLnByb3RvYnVmLlZhbHVlEiYKBW1lcmdlGAQgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBINCgVmaWVsZBgFIAEoCRIRCgltYXRjaF9hbGwYBiABKAgi+QEKF1BhdGNoRnJvbnRtYXR0ZXJSZXF1ZXN0EgwKBHBhZ2UYASABKAkSDAoEcGF0aBgCIAEoCRImCgVtYXRjaBgDIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QSJQoFdmFsdWUYBCABKAsyFi5nb29nbGUucHJvdG9idWYuVmFsdWUSJgoFbWVyZ2UYBSABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0Eg0KBWZpZWxkGAYgASgJEhEKCW1hdGNoX2FsbBgHIAEoCBIpCgdwYXRjaGVzGAggAygLMhguYXBpLnYxLkZyb250bWF0dGVyUGF0Y2giSAoYUGF0Y2hGcm9udG1hdHRlclJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdDLTDgoLRnJvbnRtYXR0ZXISfgoOR2V0RnJvbnRtYXR0ZXISHS5hcGkudjEuR2V0RnJvbnRtYXR0ZXJSZXF1ZXN0Gh4uYXBpLnYxLkdldEZyb250bWF0dGVyUmVzcG9uc2UiLYq1GCVHZXQgdGhlIGZyb250bWF0dGVyIGZvciBhIGdpdmVuIHBhZ2UumLUYARKLAgoQTWVyZ2VGcm9udG1hdHRlchIfLmFwaS52MS5NZXJnZUZyb250bWF0dGVyUmVxdWVzdBogLmFwaS52MS5NZXJnZUZyb250bWF0dGVyUmVzcG9uc2UiswGKtRiuAU1lcmdlIHRoZSBnaXZlbiBmcm9udG1hdHRlciB3aXRoIHRoZSBleGlzdGluZyBmcm9udG1hdHRlciBmb3IgYSBwYWdlLiBXcml0ZXMgdW5kZXIgdGhlIHRvcC1sZXZlbCAnYWdlbnQnIG5hbWVzcGFjZSBhcmUgcmVqZWN0ZWQ7IHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3IgdGhvc2UgbXV0YXRpb25zLhL8AQoSUmVwbGFjZUZyb250bWF0dGVyEiEuYXBpLnYxLlJlcGxhY2VGcm9udG1hdHRlclJlcXVlc3QaIi5hcGkudjEuUmVwbGFjZUZyb250bWF0dGVyUmVzcG9uc2UingGKtRiZAVJlcGxhY2UgdGhlIGVudGlyZSBmcm9udG1hdHRlciBmb3IgYSBnaXZlbiBwYWdlLiBXcml0ZXMgdW5kZXIgdGhlIHRvcC1sZXZlbCAnYWdlbnQnIG5hbWVzcGFjZSBhcmUgcmVqZWN0ZWQ7IHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3IgdGhvc2UgbXV0YXRpb25zLhL3AQoPUmVtb3ZlS2V5QXRQYXRoEh4uYXBpLnYxLlJlbW92ZUtleUF0UGF0aFJlcXVlc3QaHy5hcGkudjEuUmVtb3ZlS2V5QXRQYXRoUmVzcG9uc2UiogGKtRidAVJlbW92ZSBhIGtleSBmcm9tIHRoZSBmcm9udG1hdHRlciBhdCBhIGdpdmVuIHBhdGguIFJlbW92YWxzIHVuZGVyIHRoZSB0b3AtbGV2ZWwgJ2FnZW50JyBuYW1lc3BhY2UgYXJlIHJlamVjdGVkOyB1c2UgQWdlbnRNZXRhZGF0YVNlcnZpY2UgZm9yIHRob3NlIG11dGF0aW9ucy4SggUKEFBhdGNoRnJvbnRtYXR0ZXISHy5hcGkudjEuUGF0Y2hGcm9udG1hdHRlclJlcXVlc3QaIC5hcGkudjEuUGF0Y2hGcm9udG1hdHRlclJlc3BvbnNlIqoEirUYsQNBcHBseSBvbmUgb3IgbW9yZSB0YXJnZXRlZCBwYXRoLWJhc2VkIHVwZGF0ZXMgdG8gYSBwYWdlJ3MgZnJvbnRtYXR0ZXIgYXRvbWljYWxseSB1bmRlciB0aGUgcGFnZSBsb2NrLiBTdXBwb3J0cyBkb3Qtc2VwYXJhdGVkIGtleXMsIG51bWVyaWMgYXJyYXkgaW5kaWNlcyAoZS5nLiBwYW50cnkuaXRlbXNbMF0uc3RhdHVzKSwgaW5saW5lIG1hdGNoLWJ5LWZpZWxkIGFycmF5IHNlbGVjdG9ycyAoZS5nLiBwYW50cnkuaXRlbXNbbmFtZT1PbGl2ZSBPaWxdLnN0YXR1cyksIGFuZCBzdHJ1Y3R1cmVkIHBhdGggKyBtYXRjaCArIG1lcmdlL3ZhbHVlIHVwZGF0ZXMuIFdyaXRlcyB0YXJnZXRpbmcgJ2lkZW50aWZpZXInIG9yIGFueSByZXNlcnZlZCB0b3AtbGV2ZWwgbmFtZXNwYWNlICh3aWtpLiosIGFnZW50LiosIG1hcHMuKiwgc3VydmV5cy4qKSBhcmUgcmVqZWN0ZWQukrUYcHsicGFnZSI6ICJwYW50cnlfaW52ZW50b3J5IiwgInBhdGgiOiAicGFudHJ5Lml0ZW1zIiwgIm1hdGNoIjogeyJuYW1lIjogIk9saXZlIE9pbCJ9LCAibWVyZ2UiOiB7InN0YXR1cyI6ICJvdXQifX0atwKqtRiyAlJlYWRzIGFuZCB3cml0ZXMgdGhlIHN0cnVjdHVyZWQgZnJvbnRtYXR0ZXIgKFlBTUwvVE9NTC1zdHlsZSBtZXRhZGF0YSBhdCB0aGUgdG9wIG9mIGVhY2ggbWFya2Rvd24gcGFnZSkgYXMgYSBKU09OLWxpa2Ugb2JqZWN0LiBXcml0ZXMgdGhhdCB0b3VjaCB0aGUgdG9wLWxldmVsICdhZ2VudCcgbmFtZXNwYWNlIGtleSBhcmUgcmVqZWN0ZWQg4oCUIHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3Igc2NoZWR1bGUsIGNoYXQtY29udGV4dCwgYW5kIGJhY2tncm91bmQtYWN0aXZpdHkgbXV0YXRpb25zIHVuZGVyIHRoYXQgbmFtZXNwYWNlLkI6WjhnaXRodWIuY29tL2JyZW5kYW5qZXJ3aW4vc2ltcGxlX3dpa2kvZ2VuL2dvL2FwaS92MTthcGl2MWIGcHJvdG8z", [file_api_v1_mcp_options, file_google_protobuf_struct]);
+  fileDesc("ChhhcGkvdjEvZnJvbnRtYXR0ZXIucHJvdG8SBmFwaS52MSIlChVHZXRGcm9udG1hdHRlclJlcXVlc3QSDAoEcGFnZRgBIAEoCSJcChZHZXRGcm9udG1hdHRlclJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBIUCgx2ZXJzaW9uX2hhc2gYAiABKAkiVQoXTWVyZ2VGcm9udG1hdHRlclJlcXVlc3QSDAoEcGFnZRgBIAEoCRIsCgtmcm9udG1hdHRlchgCIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QiSAoYTWVyZ2VGcm9udG1hdHRlclJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCI8Cg1QYXRoQ29tcG9uZW50Eg0KA2tleRgBIAEoCUgAEg8KBWluZGV4GAIgASgFSABCCwoJY29tcG9uZW50Ik8KFlJlbW92ZUtleUF0UGF0aFJlcXVlc3QSDAoEcGFnZRgBIAEoCRInCghrZXlfcGF0aBgCIAMoCzIVLmFwaS52MS5QYXRoQ29tcG9uZW50IkcKF1JlbW92ZUtleUF0UGF0aFJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCJXChlSZXBsYWNlRnJvbnRtYXR0ZXJSZXF1ZXN0EgwKBHBhZ2UYASABKAkSLAoLZnJvbnRtYXR0ZXIYAiABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0IkoKGlJlcGxhY2VGcm9udG1hdHRlclJlc3BvbnNlEiwKC2Zyb250bWF0dGVyGAEgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCLbAgoQRnJvbnRtYXR0ZXJQYXRjaBIMCgRwYXRoGAEgASgJEiYKBW1hdGNoGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBIlCgV2YWx1ZRgDIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5WYWx1ZRImCgVtZXJnZRgEIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QSDQoFZmllbGQYBSABKAkSEQoJbWF0Y2hfYWxsGAYgASgIEiYKBmFwcGVuZBgHIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5WYWx1ZRIOCgZyZW1vdmUYCCABKAgSFgoJaW5jcmVtZW50GAkgASgBSACIAQESEAoDbWluGAogASgBSAGIAQESEAoDbWF4GAsgASgBSAKIAQESDgoGdXBzZXJ0GAwgASgIQgwKCl9pbmNyZW1lbnRCBgoEX21pbkIGCgRfbWF4IroDChdQYXRjaEZyb250bWF0dGVyUmVxdWVzdBIMCgRwYWdlGAEgASgJEgwKBHBhdGgYAiABKAkSJgoFbWF0Y2gYAyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EiUKBXZhbHVlGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLlZhbHVlEiYKBW1lcmdlGAUgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBINCgVmaWVsZBgGIAEoCRIRCgltYXRjaF9hbGwYByABKAgSKQoHcGF0Y2hlcxgIIAMoCzIYLmFwaS52MS5Gcm9udG1hdHRlclBhdGNoEiYKBmFwcGVuZBgJIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5WYWx1ZRIOCgZyZW1vdmUYCiABKAgSFgoJaW5jcmVtZW50GAsgASgBSACIAQESEAoDbWluGAwgASgBSAGIAQESEAoDbWF4GA0gASgBSAKIAQESDgoGdXBzZXJ0GA4gASgIEh0KFWV4cGVjdGVkX3ZlcnNpb25faGFzaBgPIAEoCUIMCgpfaW5jcmVtZW50QgYKBF9taW5CBgoEX21heCJeChhQYXRjaEZyb250bWF0dGVyUmVzcG9uc2USLAoLZnJvbnRtYXR0ZXIYASABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EhQKDHZlcnNpb25faGFzaBgCIAEoCTLsDwoLRnJvbnRtYXR0ZXISfgoOR2V0RnJvbnRtYXR0ZXISHS5hcGkudjEuR2V0RnJvbnRtYXR0ZXJSZXF1ZXN0Gh4uYXBpLnYxLkdldEZyb250bWF0dGVyUmVzcG9uc2UiLYq1GCVHZXQgdGhlIGZyb250bWF0dGVyIGZvciBhIGdpdmVuIHBhZ2UumLUYARKLAgoQTWVyZ2VGcm9udG1hdHRlchIfLmFwaS52MS5NZXJnZUZyb250bWF0dGVyUmVxdWVzdBogLmFwaS52MS5NZXJnZUZyb250bWF0dGVyUmVzcG9uc2UiswGKtRiuAU1lcmdlIHRoZSBnaXZlbiBmcm9udG1hdHRlciB3aXRoIHRoZSBleGlzdGluZyBmcm9udG1hdHRlciBmb3IgYSBwYWdlLiBXcml0ZXMgdW5kZXIgdGhlIHRvcC1sZXZlbCAnYWdlbnQnIG5hbWVzcGFjZSBhcmUgcmVqZWN0ZWQ7IHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3IgdGhvc2UgbXV0YXRpb25zLhL8AQoSUmVwbGFjZUZyb250bWF0dGVyEiEuYXBpLnYxLlJlcGxhY2VGcm9udG1hdHRlclJlcXVlc3QaIi5hcGkudjEuUmVwbGFjZUZyb250bWF0dGVyUmVzcG9uc2UingGKtRiZAVJlcGxhY2UgdGhlIGVudGlyZSBmcm9udG1hdHRlciBmb3IgYSBnaXZlbiBwYWdlLiBXcml0ZXMgdW5kZXIgdGhlIHRvcC1sZXZlbCAnYWdlbnQnIG5hbWVzcGFjZSBhcmUgcmVqZWN0ZWQ7IHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3IgdGhvc2UgbXV0YXRpb25zLhL3AQoPUmVtb3ZlS2V5QXRQYXRoEh4uYXBpLnYxLlJlbW92ZUtleUF0UGF0aFJlcXVlc3QaHy5hcGkudjEuUmVtb3ZlS2V5QXRQYXRoUmVzcG9uc2UiogGKtRidAVJlbW92ZSBhIGtleSBmcm9tIHRoZSBmcm9udG1hdHRlciBhdCBhIGdpdmVuIHBhdGguIFJlbW92YWxzIHVuZGVyIHRoZSB0b3AtbGV2ZWwgJ2FnZW50JyBuYW1lc3BhY2UgYXJlIHJlamVjdGVkOyB1c2UgQWdlbnRNZXRhZGF0YVNlcnZpY2UgZm9yIHRob3NlIG11dGF0aW9ucy4SmwYKEFBhdGNoRnJvbnRtYXR0ZXISHy5hcGkudjEuUGF0Y2hGcm9udG1hdHRlclJlcXVlc3QaIC5hcGkudjEuUGF0Y2hGcm9udG1hdHRlclJlc3BvbnNlIsMFirUYygRBcHBseSBvbmUgb3IgbW9yZSB0YXJnZXRlZCBwYXRoLWJhc2VkIHVwZGF0ZXMgdG8gYSBwYWdlJ3MgZnJvbnRtYXR0ZXIgYXRvbWljYWxseSB1bmRlciB0aGUgcGFnZSBsb2NrLiBTdXBwb3J0cyBkb3Qtc2VwYXJhdGVkIGtleXMsIG51bWVyaWMgYXJyYXkgaW5kaWNlcyAoZS5nLiBwYW50cnkuaXRlbXNbMF0uc3RhdHVzKSwgaW5saW5lIG1hdGNoLWJ5LWZpZWxkIGFycmF5IHNlbGVjdG9ycyAoZS5nLiBwYW50cnkuaXRlbXNbbmFtZT1PbGl2ZSBPaWxdLnN0YXR1cyksIHN0cnVjdHVyZWQgcGF0aCArIG1hdGNoIHNlbGVjdG9ycywgYW5kIGZ1bGwgQ1JVRCBvcGVyYXRpb25zOiB2YWx1ZSwgbWVyZ2UsIGFwcGVuZCwgcmVtb3ZlLCBpbmNyZW1lbnQgKHdpdGggb3B0aW9uYWwgbWluL21heCBjbGFtcHMpLCB1cHNlcnQsIGFuZCBvcHRpb25hbCBvcHRpbWlzdGljIGNvbmN1cnJlbmN5IHZpYSBleHBlY3RlZF92ZXJzaW9uX2hhc2guIFdyaXRlcyB0YXJnZXRpbmcgJ2lkZW50aWZpZXInIG9yIGFueSByZXNlcnZlZCB0b3AtbGV2ZWwgbmFtZXNwYWNlICh3aWtpLiosIGFnZW50LiosIG1hcHMuKiwgc3VydmV5cy4qKSBhcmUgcmVqZWN0ZWQukrUYcHsicGFnZSI6ICJwYW50cnlfaW52ZW50b3J5IiwgInBhdGgiOiAicGFudHJ5Lml0ZW1zIiwgIm1hdGNoIjogeyJuYW1lIjogIk9saXZlIE9pbCJ9LCAibWVyZ2UiOiB7InN0YXR1cyI6ICJvdXQifX0atwKqtRiyAlJlYWRzIGFuZCB3cml0ZXMgdGhlIHN0cnVjdHVyZWQgZnJvbnRtYXR0ZXIgKFlBTUwvVE9NTC1zdHlsZSBtZXRhZGF0YSBhdCB0aGUgdG9wIG9mIGVhY2ggbWFya2Rvd24gcGFnZSkgYXMgYSBKU09OLWxpa2Ugb2JqZWN0LiBXcml0ZXMgdGhhdCB0b3VjaCB0aGUgdG9wLWxldmVsICdhZ2VudCcgbmFtZXNwYWNlIGtleSBhcmUgcmVqZWN0ZWQg4oCUIHVzZSBBZ2VudE1ldGFkYXRhU2VydmljZSBmb3Igc2NoZWR1bGUsIGNoYXQtY29udGV4dCwgYW5kIGJhY2tncm91bmQtYWN0aXZpdHkgbXV0YXRpb25zIHVuZGVyIHRoYXQgbmFtZXNwYWNlLkI6WjhnaXRodWIuY29tL2JyZW5kYW5qZXJ3aW4vc2ltcGxlX3dpa2kvZ2VuL2dvL2FwaS92MTthcGl2MWIGcHJvdG8z", [file_api_v1_mcp_options, file_google_protobuf_struct]);
 
 /**
  * The request message containing the page name.
@@ -47,6 +47,15 @@ export type GetFrontmatterResponse = Message<"api.v1.GetFrontmatterResponse"> & 
    * @generated from field: google.protobuf.Struct frontmatter = 1;
    */
   frontmatter?: JsonObject;
+
+  /**
+   * Canonical SHA256 hash of the user-visible frontmatter (excluding identifier
+   * and reserved top-level namespaces). Pass as expected_version_hash to
+   * PatchFrontmatter for optimistic concurrency control.
+   *
+   * @generated from field: string version_hash = 2;
+   */
+  versionHash: string;
 };
 
 /**
@@ -235,6 +244,7 @@ export const ReplaceFrontmatterResponseSchema: GenMessage<ReplaceFrontmatterResp
 
 /**
  * A single targeted frontmatter patch operation.
+ * Exactly one operation must be set: `value`, `merge`, `append`, `remove`, or `increment`.
  *
  * @generated from message api.v1.FrontmatterPatch
  */
@@ -261,7 +271,7 @@ export type FrontmatterPatch = Message<"api.v1.FrontmatterPatch"> & {
 
   /**
    * Replacement value to set at the resolved target (or at `field` within a
-   * matched array element). Mutually exclusive with `merge`.
+   * matched array element). Mutually exclusive with merge/append/remove/increment.
    *
    * @generated from field: google.protobuf.Value value = 3;
    */
@@ -269,7 +279,7 @@ export type FrontmatterPatch = Message<"api.v1.FrontmatterPatch"> & {
 
   /**
    * Partial map to deep-merge into the resolved map target (or into a matched
-   * array element when `match` is set). Mutually exclusive with `value`.
+   * array element when `match` is set). Mutually exclusive with value/append/remove/increment.
    *
    * @generated from field: google.protobuf.Struct merge = 4;
    */
@@ -285,12 +295,62 @@ export type FrontmatterPatch = Message<"api.v1.FrontmatterPatch"> & {
 
   /**
    * When true and a selector (`match` or inline `[field=value]`) matches
-   * multiple elements in an array, apply the update to every matching element
-   * instead of only the first match.
+   * multiple elements in an array, apply the update (or removal) to every
+   * matching element instead of only the first match.
    *
    * @generated from field: bool match_all = 6;
    */
   matchAll: boolean;
+
+  /**
+   * Value to append to the array at the resolved target (creates missing
+   * intermediate maps and initializes an array if absent). Mutually exclusive
+   * with value/merge/remove/increment.
+   *
+   * @generated from field: google.protobuf.Value append = 7;
+   */
+  append?: Value;
+
+  /**
+   * When true, removes the resolved target: deletes the map key, removes the
+   * array element at `[i]`, or removes array element(s) matching the selector.
+   * Mutually exclusive with value/merge/append/increment.
+   *
+   * @generated from field: bool remove = 8;
+   */
+  remove: boolean;
+
+  /**
+   * Numeric delta to add to the resolved target (missing numeric keys default
+   * to 0). Mutually exclusive with value/merge/append/remove.
+   *
+   * @generated from field: optional double increment = 9;
+   */
+  increment?: number;
+
+  /**
+   * Optional lower bound applied after `increment`. Only valid with `increment`.
+   *
+   * @generated from field: optional double min = 10;
+   */
+  min?: number;
+
+  /**
+   * Optional upper bound applied after `increment`. Only valid with `increment`.
+   *
+   * @generated from field: optional double max = 11;
+   */
+  max?: number;
+
+  /**
+   * When true and an array match selector matches no element (or the target
+   * array does not yet exist), inserts a new element seeded from the match
+   * criteria with the patch mutation applied. Only valid with an array match
+   * selector and non-remove operations.
+   *
+   * @generated from field: bool upsert = 12;
+   */
+  upsert: boolean;
 };
 
 /**
@@ -350,6 +410,47 @@ export type PatchFrontmatterRequest = Message<"api.v1.PatchFrontmatterRequest"> 
    * @generated from field: repeated api.v1.FrontmatterPatch patches = 8;
    */
   patches: FrontmatterPatch[];
+
+  /**
+   * Shorthand operation fields matching FrontmatterPatch.
+   *
+   * @generated from field: google.protobuf.Value append = 9;
+   */
+  append?: Value;
+
+  /**
+   * @generated from field: bool remove = 10;
+   */
+  remove: boolean;
+
+  /**
+   * @generated from field: optional double increment = 11;
+   */
+  increment?: number;
+
+  /**
+   * @generated from field: optional double min = 12;
+   */
+  min?: number;
+
+  /**
+   * @generated from field: optional double max = 13;
+   */
+  max?: number;
+
+  /**
+   * @generated from field: bool upsert = 14;
+   */
+  upsert: boolean;
+
+  /**
+   * Optional optimistic concurrency hash from a prior GetFrontmatter or
+   * PatchFrontmatter response. When non-empty, PatchFrontmatter rejects with
+   * Aborted if the page's user-visible frontmatter changed since that read.
+   *
+   * @generated from field: string expected_version_hash = 15;
+   */
+  expectedVersionHash: string;
 };
 
 /**
@@ -371,6 +472,13 @@ export type PatchFrontmatterResponse = Message<"api.v1.PatchFrontmatterResponse"
    * @generated from field: google.protobuf.Struct frontmatter = 1;
    */
   frontmatter?: JsonObject;
+
+  /**
+   * Updated canonical SHA256 hash of the user-visible frontmatter.
+   *
+   * @generated from field: string version_hash = 2;
+   */
+  versionHash: string;
 };
 
 /**

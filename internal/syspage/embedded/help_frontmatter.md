@@ -41,9 +41,9 @@ Use `Frontmatter` for reading and writing generic frontmatter. It is exposed bot
 
 | Tool | Purpose |
 |---|---|
-| `api_v1_Frontmatter_GetFrontmatter` | Read the structured frontmatter for a page. |
+| `api_v1_Frontmatter_GetFrontmatter` | Read the structured frontmatter and canonical `version_hash` (excluding `identifier` and reserved namespaces) for a page. |
 | `api_v1_Frontmatter_MergeFrontmatter` | Merge the supplied key/value tree into the existing frontmatter. |
-| `api_v1_Frontmatter_PatchFrontmatter` | Atomically patch targeted paths or matched elements inside arrays of objects (e.g., `pantry.items[name=Olive Oil].status` or structured `path` + `match` + `merge`/`value`) without resending the whole array. |
+| `api_v1_Frontmatter_PatchFrontmatter` | Atomically apply one or more targeted CRUD updates (`value`, `merge`, `append`, `remove`, `increment` with optional `min`/`max` clamps, `upsert`) on paths or matched array elements (e.g., `pantry.items[name=Olive Oil].status` or structured `path` + `match`), with optional `expected_version_hash` OCC. |
 | `api_v1_Frontmatter_ReplaceFrontmatter` | Replace the entire frontmatter object. |
 | `api_v1_Frontmatter_RemoveKeyAtPath` | Remove a key at a dotted or indexed path. |
 

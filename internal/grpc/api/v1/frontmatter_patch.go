@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"math"
 	"os"
 	"reflect"
 	"strconv"
@@ -23,6 +24,16 @@ const (
 	patchSegmentStructMatch
 )
 
+type patchOpKind int
+
+const (
+	patchOpValue patchOpKind = iota + 1
+	patchOpMerge
+	patchOpAppend
+	patchOpRemove
+	patchOpIncrement
+)
+
 const floatBitSize = 64
 
 type patchPathSegment struct {
@@ -36,12 +47,18 @@ type patchPathSegment struct {
 }
 
 type compiledFrontmatterPatch struct {
-	rawPath  string
-	segments []patchPathSegment
-	hasValue bool
-	value    any
-	merge    map[string]any
-	matchAll bool
+	rawPath   string
+	segments  []patchPathSegment
+	op        patchOpKind
+	value     any
+	merge     map[string]any
+	increment float64
+	hasMin    bool
+	minVal    float64
+	hasMax    bool
+	maxVal    float64
+	matchAll  bool
+	upsert    bool
 }
 
 // PatchFrontmatter implements the PatchFrontmatter RPC.
@@ -50,57 +67,19 @@ func (s *Server) PatchFrontmatter(ctx context.Context, req *apiv1.PatchFrontmatt
 		return nil, status.Error(codes.InvalidArgument, pageNameRequiredErr)
 	}
 
-	rawPatches, err := normalizePatchRequest(req)
+	compiled, err := compilePatchRequest(req)
 	if err != nil {
 		return nil, err
 	}
 
-	compiled := make([]compiledFrontmatterPatch, 0, len(rawPatches))
-	for _, rawPatch := range rawPatches {
-		patch, compileErr := compileFrontmatterPatch(rawPatch)
-		if compileErr != nil {
-			return nil, compileErr
-		}
-		compiled = append(compiled, patch)
-	}
-
 	pageID := wikipage.PageIdentifier(req.GetPage())
-	if guardErr := requireUserMutable(s.pageReaderMutator, pageID); guardErr != nil {
-		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, pageID); authErr != nil {
-		return nil, authErr
+	if err := s.validatePatchPageAccess(ctx, pageID); err != nil {
+		return nil, err
 	}
 
-	// Precondition check: fail with NotFound on a missing page rather than
-	// creating a new page inside ModifyFrontMatterAndMarkdown.
-	if _, _, readErr := s.pageReaderMutator.ReadFrontMatter(pageID); readErr != nil {
-		if os.IsNotExist(readErr) {
-			return nil, status.Errorf(codes.NotFound, pageNotFoundErrFmt, req.GetPage())
-		}
-		return nil, status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, readErr)
-	}
-
-	var (
-		updatedFm map[string]any
-		patchErr  error
-	)
-	modifyErr := s.modifyFrontmatter(ctx, req.GetPage(), func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
-		cloned := cloneFrontmatterMap(current)
-		for _, patch := range compiled {
-			if applyErr := applyCompiledPatch(cloned, patch); applyErr != nil {
-				patchErr = applyErr
-				return nil, applyErr
-			}
-		}
-		updatedFm = cloned
-		return wikipage.FrontMatter(cloned), nil
-	})
-	if patchErr != nil {
-		return nil, patchErr
-	}
-	if modifyErr != nil {
-		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, modifyErr)
+	updatedFm, err := s.executeCompiledPatches(ctx, req.GetPage(), req.GetExpectedVersionHash(), compiled)
+	if err != nil {
+		return nil, err
 	}
 
 	filteredFm := filterIdentifierKey(updatedFm)
@@ -111,12 +90,100 @@ func (s *Server) PatchFrontmatter(ctx context.Context, req *apiv1.PatchFrontmatt
 
 	return &apiv1.PatchFrontmatterResponse{
 		Frontmatter: updatedFmStruct,
+		VersionHash: computeFrontmatterHash(updatedFm),
 	}, nil
+}
+
+func compilePatchRequest(req *apiv1.PatchFrontmatterRequest) ([]compiledFrontmatterPatch, error) {
+	rawPatches, err := normalizePatchRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	compiled := make([]compiledFrontmatterPatch, 0, len(rawPatches))
+	for _, rawPatch := range rawPatches {
+		patch, compileErr := compileFrontmatterPatch(rawPatch)
+		if compileErr != nil {
+			return nil, compileErr
+		}
+		compiled = append(compiled, patch)
+	}
+	return compiled, nil
+}
+
+func (s *Server) validatePatchPageAccess(ctx context.Context, pageID wikipage.PageIdentifier) error {
+	if guardErr := requireUserMutable(s.pageReaderMutator, pageID); guardErr != nil {
+		return guardErr
+	}
+	if authErr := requireAuthorized(ctx, s.pageReaderMutator, pageID); authErr != nil {
+		return authErr
+	}
+	// Precondition check: fail with NotFound on a missing page rather than
+	// creating a new page inside ModifyFrontMatterAndMarkdown.
+	if _, _, readErr := s.pageReaderMutator.ReadFrontMatter(pageID); readErr != nil {
+		if os.IsNotExist(readErr) {
+			return status.Errorf(codes.NotFound, pageNotFoundErrFmt, string(pageID))
+		}
+		return status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, readErr)
+	}
+	return nil
+}
+
+func (s *Server) executeCompiledPatches(
+	ctx context.Context,
+	page, expectedHash string,
+	compiled []compiledFrontmatterPatch,
+) (map[string]any, error) {
+	var (
+		updatedFm map[string]any
+		patchErr  error
+	)
+	modifyErr := s.modifyFrontmatter(ctx, page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
+		if err := verifyFrontmatterVersionHash(page, current, expectedHash); err != nil {
+			patchErr = err
+			return nil, err
+		}
+		cloned := cloneFrontmatterMap(current)
+		if err := applyCompiledPatchList(cloned, compiled); err != nil {
+			patchErr = err
+			return nil, err
+		}
+		updatedFm = cloned
+		return wikipage.FrontMatter(cloned), nil
+	})
+	if patchErr != nil {
+		return nil, patchErr
+	}
+	if modifyErr != nil {
+		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, modifyErr)
+	}
+	return updatedFm, nil
+}
+
+func verifyFrontmatterVersionHash(page string, current wikipage.FrontMatter, expectedHash string) error {
+	if expectedHash == "" {
+		return nil
+	}
+	currentHash := computeFrontmatterHash(current)
+	if currentHash != expectedHash {
+		return status.Errorf(codes.Aborted, "frontmatter version mismatch on %q: expected %s, got %s; refetch and retry", page, expectedHash, currentHash)
+	}
+	return nil
+}
+
+func applyCompiledPatchList(root map[string]any, compiled []compiledFrontmatterPatch) error {
+	for _, patch := range compiled {
+		if err := applyCompiledPatch(root, patch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func normalizePatchRequest(req *apiv1.PatchFrontmatterRequest) ([]*apiv1.FrontmatterPatch, error) {
 	hasShorthand := req.GetPath() != "" || req.GetMatch() != nil || req.GetValue() != nil ||
-		req.GetMerge() != nil || req.GetField() != "" || req.GetMatchAll()
+		req.GetMerge() != nil || req.GetField() != "" || req.GetMatchAll() ||
+		req.GetAppend() != nil || req.GetRemove() || req.Increment != nil ||
+		req.Min != nil || req.Max != nil || req.GetUpsert()
 	hasBatch := len(req.GetPatches()) > 0
 
 	if hasShorthand && hasBatch {
@@ -129,12 +196,18 @@ func normalizePatchRequest(req *apiv1.PatchFrontmatterRequest) ([]*apiv1.Frontma
 		return req.GetPatches(), nil
 	}
 	return []*apiv1.FrontmatterPatch{{
-		Path:     req.GetPath(),
-		Match:    req.GetMatch(),
-		Value:    req.GetValue(),
-		Merge:    req.GetMerge(),
-		Field:    req.GetField(),
-		MatchAll: req.GetMatchAll(),
+		Path:      req.GetPath(),
+		Match:     req.GetMatch(),
+		Value:     req.GetValue(),
+		Merge:     req.GetMerge(),
+		Field:     req.GetField(),
+		MatchAll:  req.GetMatchAll(),
+		Append:    req.GetAppend(),
+		Remove:    req.GetRemove(),
+		Increment: req.Increment,
+		Min:       req.Min,
+		Max:       req.Max,
+		Upsert:    req.GetUpsert(),
 	}}, nil
 }
 
@@ -151,50 +224,156 @@ func compileFrontmatterPatch(raw *apiv1.FrontmatterPatch) (compiledFrontmatterPa
 		return compiledFrontmatterPatch{}, err
 	}
 
-	hasValue := raw.GetValue() != nil
-	hasMerge := raw.GetMerge() != nil
-	if hasValue && hasMerge {
-		return compiledFrontmatterPatch{}, status.Error(codes.InvalidArgument, "value and merge are mutually exclusive")
+	op, err := extractPatchOperation(raw)
+	if err != nil {
+		return compiledFrontmatterPatch{}, err
 	}
-	if !hasValue && !hasMerge {
-		return compiledFrontmatterPatch{}, status.Error(codes.InvalidArgument, "either value or merge must be specified")
-	}
-
-	if raw.GetField() != "" && raw.GetMatch() == nil {
-		return compiledFrontmatterPatch{}, status.Error(codes.InvalidArgument, "field requires match to be specified")
+	if err := validateIncrementBounds(raw, op); err != nil {
+		return compiledFrontmatterPatch{}, err
 	}
 
-	if raw.GetMatch() != nil {
-		matchMap := raw.GetMatch().AsMap()
-		if len(matchMap) == 0 {
-			return compiledFrontmatterPatch{}, status.Error(codes.InvalidArgument, "match struct cannot be empty")
-		}
-		segments = append(segments, patchPathSegment{
-			kind:        patchSegmentStructMatch,
-			matchStruct: matchMap,
-		})
-		if raw.GetField() != "" {
-			fieldSegments, fieldErr := parsePatchPath(raw.GetField())
-			if fieldErr != nil {
-				return compiledFrontmatterPatch{}, status.Errorf(codes.InvalidArgument, "invalid field path %q: %s", raw.GetField(), status.Convert(fieldErr).Message())
-			}
-			segments = append(segments, fieldSegments...)
-		}
+	segments, err = appendMatchAndFieldSegments(segments, raw)
+	if err != nil {
+		return compiledFrontmatterPatch{}, err
+	}
+	if err := validateUpsertPatch(raw, op, segments); err != nil {
+		return compiledFrontmatterPatch{}, err
 	}
 
 	compiled := compiledFrontmatterPatch{
 		rawPath:  raw.GetPath(),
 		segments: segments,
-		hasValue: hasValue,
+		op:       op,
 		matchAll: raw.GetMatchAll(),
+		upsert:   raw.GetUpsert(),
 	}
-	if hasValue {
-		compiled.value = raw.GetValue().AsInterface()
-	}
-	if hasMerge {
-		compiled.merge = raw.GetMerge().AsMap()
-	}
+	populatePatchOpPayload(&compiled, raw)
 	return compiled, nil
+}
+
+func extractPatchOperation(raw *apiv1.FrontmatterPatch) (patchOpKind, error) {
+	var (
+		op    patchOpKind
+		count int
+	)
+	if raw.GetValue() != nil {
+		op = patchOpValue
+		count++
+	}
+	if raw.GetMerge() != nil {
+		op = patchOpMerge
+		count++
+	}
+	if raw.GetAppend() != nil {
+		op = patchOpAppend
+		count++
+	}
+	if raw.GetRemove() {
+		op = patchOpRemove
+		count++
+	}
+	if raw.Increment != nil {
+		op = patchOpIncrement
+		count++
+	}
+	if count > 1 {
+		return 0, status.Error(codes.InvalidArgument, "patch operations (value, merge, append, remove, increment) are mutually exclusive")
+	}
+	if count == 0 {
+		return 0, status.Error(codes.InvalidArgument, "one of value, merge, append, remove, or increment must be specified")
+	}
+	return op, nil
+}
+
+func validateIncrementBounds(raw *apiv1.FrontmatterPatch, op patchOpKind) error {
+	if (raw.Min != nil || raw.Max != nil) && op != patchOpIncrement {
+		return status.Error(codes.InvalidArgument, "min and max require increment to be specified")
+	}
+	if op != patchOpIncrement {
+		return nil
+	}
+	if !isFiniteFloat(raw.GetIncrement()) {
+		return status.Error(codes.InvalidArgument, "increment must be a finite number")
+	}
+	if raw.Min != nil && !isFiniteFloat(raw.GetMin()) {
+		return status.Error(codes.InvalidArgument, "min must be a finite number")
+	}
+	if raw.Max != nil && !isFiniteFloat(raw.GetMax()) {
+		return status.Error(codes.InvalidArgument, "max must be a finite number")
+	}
+	if raw.Min != nil && raw.Max != nil && raw.GetMin() > raw.GetMax() {
+		return status.Error(codes.InvalidArgument, "min cannot be greater than max")
+	}
+	return nil
+}
+
+func isFiniteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func appendMatchAndFieldSegments(segments []patchPathSegment, raw *apiv1.FrontmatterPatch) ([]patchPathSegment, error) {
+	if raw.GetField() != "" && raw.GetMatch() == nil {
+		return nil, status.Error(codes.InvalidArgument, "field requires match to be specified")
+	}
+	if raw.GetMatch() == nil {
+		return segments, nil
+	}
+	matchMap := raw.GetMatch().AsMap()
+	if len(matchMap) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "match struct cannot be empty")
+	}
+	segments = append(segments, patchPathSegment{
+		kind:        patchSegmentStructMatch,
+		matchStruct: matchMap,
+	})
+	if raw.GetField() != "" {
+		fieldSegments, fieldErr := parsePatchPath(raw.GetField())
+		if fieldErr != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid field path %q: %s", raw.GetField(), status.Convert(fieldErr).Message())
+		}
+		segments = append(segments, fieldSegments...)
+	}
+	return segments, nil
+}
+
+func validateUpsertPatch(raw *apiv1.FrontmatterPatch, op patchOpKind, segments []patchPathSegment) error {
+	if !raw.GetUpsert() {
+		return nil
+	}
+	if op == patchOpRemove {
+		return status.Error(codes.InvalidArgument, "upsert cannot be combined with remove")
+	}
+	for _, seg := range segments {
+		if seg.kind == patchSegmentInlineMatch || seg.kind == patchSegmentStructMatch {
+			return nil
+		}
+	}
+	return status.Error(codes.InvalidArgument, "upsert requires a match selector")
+}
+
+func populatePatchOpPayload(compiled *compiledFrontmatterPatch, raw *apiv1.FrontmatterPatch) {
+	switch compiled.op {
+	case patchOpValue:
+		compiled.value = raw.GetValue().AsInterface()
+	case patchOpMerge:
+		compiled.merge = raw.GetMerge().AsMap()
+	case patchOpAppend:
+		compiled.value = raw.GetAppend().AsInterface()
+	case patchOpIncrement:
+		compiled.increment = raw.GetIncrement()
+		if raw.Min != nil {
+			compiled.hasMin = true
+			compiled.minVal = raw.GetMin()
+		}
+		if raw.Max != nil {
+			compiled.hasMax = true
+			compiled.maxVal = raw.GetMax()
+		}
+	case patchOpRemove:
+		// No payload required for remove.
+	default:
+		// Unreachable: extractPatchOperation validates all known operations.
+	}
 }
 
 func validateTopLevelPatchSegment(segments []patchPathSegment) error {
@@ -414,15 +593,42 @@ func applyPatchAt(node any, segments []patchPathSegment, patch compiledFrontmatt
 }
 
 func applyLeafMutation(target any, patch compiledFrontmatterPatch) (any, error) {
-	if patch.hasValue {
+	switch patch.op {
+	case patchOpValue:
 		return cloneFrontmatterValue(patch.value), nil
+	case patchOpMerge:
+		targetMap, ok := target.(map[string]any)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "merge requires a map target at path %q", patch.rawPath)
+		}
+		mergeFrontmatterDeep(targetMap, cloneFrontmatterMap(patch.merge))
+		return targetMap, nil
+	case patchOpAppend:
+		slice, ok := asAnySlice(target)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "append requires an array target at path %q", patch.rawPath)
+		}
+		return append(slice, cloneFrontmatterValue(patch.value)), nil
+	case patchOpIncrement:
+		current, ok := asFloat64(target)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "increment requires a numeric target at path %q", patch.rawPath)
+		}
+		return applyIncrementValue(current, patch), nil
+	default:
+		return nil, status.Error(codes.Internal, "unsupported leaf mutation operation")
 	}
-	targetMap, ok := target.(map[string]any)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "merge requires a map target at path %q", patch.rawPath)
+}
+
+func applyIncrementValue(current float64, patch compiledFrontmatterPatch) float64 {
+	next := current + patch.increment
+	if patch.hasMin && next < patch.minVal {
+		next = patch.minVal
 	}
-	mergeFrontmatterDeep(targetMap, cloneFrontmatterMap(patch.merge))
-	return targetMap, nil
+	if patch.hasMax && next > patch.maxVal {
+		next = patch.maxVal
+	}
+	return next
 }
 
 func applyKeySegment(node any, seg patchPathSegment, rest []patchPathSegment, patch compiledFrontmatterPatch) (any, error) {
@@ -432,29 +638,16 @@ func applyKeySegment(node any, seg patchPathSegment, rest []patchPathSegment, pa
 	}
 
 	if len(rest) == 0 {
-		if patch.hasValue {
-			m[seg.key] = cloneFrontmatterValue(patch.value)
-			return m, nil
-		}
-		existing, exists := m[seg.key]
-		if !exists {
-			existing = make(map[string]any)
-			m[seg.key] = existing
-		}
-		updated, err := applyLeafMutation(existing, patch)
-		if err != nil {
-			return nil, err
-		}
-		m[seg.key] = updated
-		return m, nil
+		return applyLeafKeySegment(m, seg.key, patch)
 	}
 
 	child, exists := m[seg.key]
 	if !exists {
-		if rest[0].kind != patchSegmentKey {
-			return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", seg.key, patch.rawPath)
+		created, err := createMissingIntermediateChild(seg.key, rest[0].kind, patch)
+		if err != nil {
+			return nil, err
 		}
-		child = make(map[string]any)
+		child = created
 		m[seg.key] = child
 	}
 
@@ -466,6 +659,57 @@ func applyKeySegment(node any, seg patchPathSegment, rest []patchPathSegment, pa
 	return m, nil
 }
 
+func applyLeafKeySegment(m map[string]any, key string, patch compiledFrontmatterPatch) (map[string]any, error) {
+	if patch.op == patchOpRemove {
+		if _, exists := m[key]; !exists {
+			return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+		}
+		delete(m, key)
+		return m, nil
+	}
+	if patch.op == patchOpValue {
+		m[key] = cloneFrontmatterValue(patch.value)
+		return m, nil
+	}
+
+	existing, exists := m[key]
+	if !exists {
+		existing = defaultMissingLeafValue(patch.op)
+	}
+	updated, err := applyLeafMutation(existing, patch)
+	if err != nil {
+		return nil, err
+	}
+	m[key] = updated
+	return m, nil
+}
+
+func defaultMissingLeafValue(op patchOpKind) any {
+	switch op {
+	case patchOpMerge:
+		return make(map[string]any)
+	case patchOpAppend:
+		return []any{}
+	case patchOpIncrement:
+		return float64(0)
+	default:
+		return nil
+	}
+}
+
+func createMissingIntermediateChild(key string, nextKind patchSegmentKind, patch compiledFrontmatterPatch) (any, error) {
+	if patch.op == patchOpRemove {
+		return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+	}
+	if nextKind == patchSegmentKey {
+		return make(map[string]any), nil
+	}
+	if patch.upsert && (nextKind == patchSegmentInlineMatch || nextKind == patchSegmentStructMatch) {
+		return []any{}, nil
+	}
+	return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+}
+
 func applyIndexSegment(node any, seg patchPathSegment, rest []patchPathSegment, patch compiledFrontmatterPatch) (any, error) {
 	slice, ok := asAnySlice(node)
 	if !ok {
@@ -473,6 +717,11 @@ func applyIndexSegment(node any, seg patchPathSegment, rest []patchPathSegment, 
 	}
 	if seg.index < 0 || seg.index >= len(slice) {
 		return nil, status.Errorf(codes.OutOfRange, "index %d is out of range for array of length %d in path %q", seg.index, len(slice), patch.rawPath)
+	}
+	if len(rest) == 0 && patch.op == patchOpRemove {
+		copy(slice[seg.index:], slice[seg.index+1:])
+		slice[len(slice)-1] = nil
+		return slice[:len(slice)-1], nil
 	}
 	updated, err := applyPatchAt(slice[seg.index], rest, patch)
 	if err != nil {
@@ -486,6 +735,10 @@ func applyMatchSegment(node any, seg patchPathSegment, rest []patchPathSegment, 
 	slice, ok := asAnySlice(node)
 	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument, "cannot apply array selector to non-array value in path %q", patch.rawPath)
+	}
+
+	if len(rest) == 0 && patch.op == patchOpRemove {
+		return removeMatchedElements(slice, seg, patch)
 	}
 
 	matched := 0
@@ -506,9 +759,67 @@ func applyMatchSegment(node any, seg patchPathSegment, rest []patchPathSegment, 
 	}
 
 	if matched == 0 {
+		if patch.upsert {
+			return appendUpsertElement(slice, seg, rest, patch)
+		}
 		return nil, status.Errorf(codes.NotFound, "no matching element found at path %q", patch.rawPath)
 	}
 	return slice, nil
+}
+
+func removeMatchedElements(slice []any, seg patchPathSegment, patch compiledFrontmatterPatch) ([]any, error) {
+	removed := 0
+	out := make([]any, 0, len(slice))
+	for _, elem := range slice {
+		elemMap, isMap := elem.(map[string]any)
+		if isMap && elementMatchesSegment(elemMap, seg) && (patch.matchAll || removed == 0) {
+			removed++
+			continue
+		}
+		out = append(out, elem)
+	}
+	if removed == 0 {
+		return nil, status.Errorf(codes.NotFound, "no matching element found at path %q", patch.rawPath)
+	}
+	return out, nil
+}
+
+func appendUpsertElement(slice []any, seg patchPathSegment, rest []patchPathSegment, patch compiledFrontmatterPatch) ([]any, error) {
+	if len(rest) == 0 && patch.op == patchOpValue {
+		return append(slice, cloneFrontmatterValue(patch.value)), nil
+	}
+	seed := seedMapFromMatchSegment(seg)
+	updated, err := applyPatchAt(seed, rest, patch)
+	if err != nil {
+		return nil, err
+	}
+	return append(slice, updated), nil
+}
+
+func parseStrictBool(raw string) (parsed, ok bool) {
+	switch raw {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func seedMapFromMatchSegment(seg patchPathSegment) map[string]any {
+	if seg.kind == patchSegmentStructMatch {
+		return cloneFrontmatterMap(seg.matchStruct)
+	}
+	val := any(seg.matchValue)
+	if !seg.matchQuoted {
+		if b, ok := parseStrictBool(seg.matchValue); ok {
+			val = b
+		} else if num, err := strconv.ParseFloat(seg.matchValue, floatBitSize); err == nil && isFiniteFloat(num) {
+			val = num
+		}
+	}
+	return map[string]any{seg.matchKey: val}
 }
 
 func elementMatchesSegment(elem map[string]any, seg patchPathSegment) bool {
@@ -537,12 +848,12 @@ func frontmatterMatchesInlineValue(actual any, expected string, quoted bool) boo
 		return false
 	}
 	if b, ok := actual.(bool); ok {
-		parsed, err := strconv.ParseBool(expected)
-		return err == nil && b == parsed
+		parsed, okBool := parseStrictBool(expected)
+		return okBool && b == parsed
 	}
 	if num, ok := asFloat64(actual); ok {
 		parsed, err := strconv.ParseFloat(expected, floatBitSize)
-		return err == nil && num == parsed
+		return err == nil && isFiniteFloat(parsed) && num == parsed
 	}
 	return false
 }

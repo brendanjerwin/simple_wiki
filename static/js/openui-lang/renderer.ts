@@ -101,6 +101,41 @@ export interface ActiveQueryBinding {
 }
 
 /**
+ * Sentinel substituted for `$value` when evaluating custom-action arguments
+ * (`@Call`, `@Notify`, `@Copy`, `@Speak`, `@Navigate`, `@ToAssistant`) at
+ * render time. At action execution time, the host replaces this sentinel with
+ * the live control value emitted by Switch/Select/Input/Stepper/Rating/etc.
+ */
+export const ACTION_VALUE_SENTINEL = '\u0000__WIKI_PAGE_APP_EVENT_VALUE__\u0000';
+
+/**
+ * Recursively replace `ACTION_VALUE_SENTINEL` with the live `inputValue`.
+ * Exact matches preserve the exact runtime type (boolean, number, array, etc.);
+ * interpolated strings replace the sentinel substring with `String(inputValue ?? '')`.
+ */
+export function substituteActionValue(value: unknown, inputValue: unknown): unknown {
+ if (value === ACTION_VALUE_SENTINEL) {
+  return inputValue;
+ }
+ if (typeof value === 'string') {
+  if (!value.includes(ACTION_VALUE_SENTINEL)) return value;
+  const replacement = inputValue == null ? '' : String(inputValue);
+  return value.replaceAll(ACTION_VALUE_SENTINEL, replacement);
+ }
+ if (Array.isArray(value)) {
+  return value.map((item) => substituteActionValue(item, inputValue));
+ }
+ if (value != null && typeof value === 'object') {
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+   out[key] = substituteActionValue(entry, inputValue);
+  }
+  return out;
+ }
+ return value;
+}
+
+/**
  * Renderer handle: `render(source, persistedState)` renders one program;
  * `store` is the live lang-core store (source of truth for flushes);
  * `queryManager` tracks Query()/Mutation() results (subscribe for repaints);
@@ -113,8 +148,8 @@ export interface WikiPageAppRuntime {
  queryManager: QueryManager;
  /** Evaluate a raw AST node (a @Set step's valueAST) against the live store. */
  evaluateStepValue(ast: unknown, extraScope?: Record<string, unknown>): unknown;
- /** Execute a declared Mutation() statement against the live store and query snapshot. */
- fireMutation(statementId: string): Promise<boolean>;
+ /** Execute a declared Mutation() statement against the live store, query snapshot, and optional control `$value`. */
+ fireMutation(statementId: string, inputValue?: unknown): Promise<boolean>;
  /** List active Query() statements and their resolved tool names/args. */
  getActiveQueries(): ActiveQueryBinding[];
  refetch(statementIds?: string[]): void;
@@ -169,12 +204,23 @@ export function generateWikiPageAppRenderer(
   // resolveRef(), whereas $state bindings compile to StateRef nodes which check
   // extraScope then getState(). Checking the query snapshot in resolveRef ensures
   // `fm = Query(...)` resolves identically to `$fm = Query(...)`.
-  const buildEvaluationContext = (extraScope?: Record<string, unknown>): EvaluationContext => {
+  const buildEvaluationContext = (
+   extraScope?: Record<string, unknown>,
+   includeActionValueSentinel = false,
+  ): EvaluationContext => {
    const querySnapshot = queryManager.getSnapshot();
    const mergedScope = extraScope ? { ...querySnapshot, ...extraScope } : querySnapshot;
+   const lookupValue = (name: string): unknown => {
+    if (Object.hasOwn(mergedScope, name)) return mergedScope[name];
+    const stored = store.get(name);
+    if (includeActionValueSentinel && name === '$value' && stored == null) {
+     return ACTION_VALUE_SENTINEL;
+    }
+    return stored;
+   };
    return {
-    getState: (name) => (Object.prototype.hasOwnProperty.call(mergedScope, name) ? mergedScope[name] : store.get(name)),
-    resolveRef: (name) => (Object.prototype.hasOwnProperty.call(mergedScope, name) ? mergedScope[name] : store.get(name)),
+    getState: lookupValue,
+    resolveRef: lookupValue,
     actions: libraryActions,
     functions: libraryFunctions,
     extraScope: mergedScope,
@@ -187,7 +233,7 @@ export function generateWikiPageAppRenderer(
    if (lastResult == null) {
     return { template: nothing, errors: [], stateDeclarations: {} };
    }
-   const evaluationContext = buildEvaluationContext();
+   const evaluationContext = buildEvaluationContext(undefined, true);
    const evalContext: EvalContext = {
     ctx: evaluationContext,
     library: wikiLibrary,
@@ -251,10 +297,11 @@ export function generateWikiPageAppRenderer(
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- parser-produced AST node; no runtime discriminator exists
     return evaluate(ast as ASTNode, evaluationContext);
    },
-   fireMutation: async (statementId: string): Promise<boolean> => {
+   fireMutation: async (statementId: string, inputValue?: unknown): Promise<boolean> => {
     const mn = lastResult?.mutationStatements.find((m) => m.statementId === statementId);
     if (!mn) return false;
-    const evaluationContext = buildEvaluationContext();
+    const extraScope = inputValue !== undefined ? { $value: inputValue } : undefined;
+    const evaluationContext = buildEvaluationContext(extraScope);
     const rawArgs = mn.argsAST ? evaluate(mn.argsAST, evaluationContext) : {};
     const evaluatedArgs = isPlainArgsRecord(rawArgs) ? rawArgs : {};
     return queryManager.fireMutation(statementId, evaluatedArgs);
@@ -386,12 +433,42 @@ export function renderTree(node: unknown, evaluationContext?: EvaluationContext)
  return renderer(renderProps);
 }
 
+/**
+ * Remove any lingering `ACTION_VALUE_SENTINEL` from display/form props (while
+ * preserving `{ steps: [...] }` action plans intact for action dispatch).
+ */
+export function stripActionValueSentinel(value: unknown): unknown {
+ if (value === ACTION_VALUE_SENTINEL) return undefined;
+ if (typeof value === 'string') {
+  return value.includes(ACTION_VALUE_SENTINEL)
+   ? value.replaceAll(ACTION_VALUE_SENTINEL, '')
+   : value;
+ }
+ if (Array.isArray(value)) {
+  return value.map((item) => stripActionValueSentinel(item));
+ }
+ if (value != null && typeof value === 'object') {
+  if ('steps' in value && Array.isArray(Reflect.get(value, 'steps'))) {
+   return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+   out[key] = stripActionValueSentinel(entry);
+  }
+  return out;
+ }
+ return value;
+}
+
 function renderPropValue(value: unknown, evaluationContext: EvaluationContext): unknown {
  if (value == null) return nothing;
  if (Array.isArray(value)) return value.map((v) => renderPropValue(v, evaluationContext));
  if (isElementNode(value)) return renderTree(value, evaluationContext);
- if (isReactiveAssign(value)) return stripReactiveAssign(value, evaluationContext);
- return value;
+ const resolved = isReactiveAssign(value)
+  ? stripReactiveAssign(value, evaluationContext)
+  : value;
+ const cleaned = stripActionValueSentinel(resolved);
+ return cleaned === undefined ? nothing : cleaned;
 }
 
 /** Convenience single-tree render for tests and static programs. */

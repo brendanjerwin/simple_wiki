@@ -52,10 +52,12 @@ service Frontmatter {
         "Apply one or more targeted path-based updates to a page's frontmatter "
         "atomically under the page lock. Supports dot-separated keys, numeric "
         "array indices (e.g. pantry.items[0].status), inline match-by-field "
-        "array selectors (e.g. pantry.items[name=Olive Oil].status), and "
-        "structured path + match + merge/value updates. Writes targeting "
-        "'identifier' or any reserved top-level namespace (wiki.*, agent.*, "
-        "maps.*, surveys.*) are rejected.";
+        "array selectors (e.g. pantry.items[name=Olive Oil].status), structured "
+        "path + match selectors, and full CRUD operations: value, merge, "
+        "append, remove, increment (with optional min/max clamps), upsert, and "
+        "optional optimistic concurrency via expected_version_hash. Writes "
+        "targeting 'identifier' or any reserved top-level namespace (wiki.*, "
+        "agent.*, maps.*, surveys.*) are rejected.";
     option (api.v1.example_request) =
         "{\"page\": \"pantry_inventory\", \"path\": \"pantry.items\", "
         "\"match\": {\"name\": \"Olive Oil\"}, \"merge\": {\"status\": \"out\"}}";
@@ -72,6 +74,10 @@ message GetFrontmatterResponse {
   // google.protobuf.Struct is used to represent the frontmatter,
   // which is a map[string]any.
   google.protobuf.Struct frontmatter = 1;
+  // Canonical SHA256 hash of the user-visible frontmatter (excluding identifier
+  // and reserved top-level namespaces). Pass as expected_version_hash to
+  // PatchFrontmatter for optimistic concurrency control.
+  string version_hash = 2;
 }
 
 // The request message for merging frontmatter.
@@ -127,6 +133,7 @@ message ReplaceFrontmatterResponse {
 }
 
 // A single targeted frontmatter patch operation.
+// Exactly one operation must be set: `value`, `merge`, `append`, `remove`, or `increment`.
 message FrontmatterPatch {
   // Dot-separated path into frontmatter, supporting numeric array indices ([0])
   // and inline match-by-field selectors ([field=value] or [field="value"]).
@@ -141,11 +148,11 @@ message FrontmatterPatch {
   google.protobuf.Struct match = 2;
 
   // Replacement value to set at the resolved target (or at `field` within a
-  // matched array element). Mutually exclusive with `merge`.
+  // matched array element). Mutually exclusive with merge/append/remove/increment.
   google.protobuf.Value value = 3;
 
   // Partial map to deep-merge into the resolved map target (or into a matched
-  // array element when `match` is set). Mutually exclusive with `value`.
+  // array element when `match` is set). Mutually exclusive with value/append/remove/increment.
   google.protobuf.Struct merge = 4;
 
   // Optional relative dot-separated path within a matched array element
@@ -153,9 +160,35 @@ message FrontmatterPatch {
   string field = 5;
 
   // When true and a selector (`match` or inline `[field=value]`) matches
-  // multiple elements in an array, apply the update to every matching element
-  // instead of only the first match.
+  // multiple elements in an array, apply the update (or removal) to every
+  // matching element instead of only the first match.
   bool match_all = 6;
+
+  // Value to append to the array at the resolved target (creates missing
+  // intermediate maps and initializes an array if absent). Mutually exclusive
+  // with value/merge/remove/increment.
+  google.protobuf.Value append = 7;
+
+  // When true, removes the resolved target: deletes the map key, removes the
+  // array element at `[i]`, or removes array element(s) matching the selector.
+  // Mutually exclusive with value/merge/append/increment.
+  bool remove = 8;
+
+  // Numeric delta to add to the resolved target (missing numeric keys default
+  // to 0). Mutually exclusive with value/merge/append/remove.
+  optional double increment = 9;
+
+  // Optional lower bound applied after `increment`. Only valid with `increment`.
+  optional double min = 10;
+
+  // Optional upper bound applied after `increment`. Only valid with `increment`.
+  optional double max = 11;
+
+  // When true and an array match selector matches no element (or the target
+  // array does not yet exist), inserts a new element seeded from the match
+  // criteria with the patch mutation applied. Only valid with an array match
+  // selector and non-remove operations.
+  bool upsert = 12;
 }
 
 // The request for patching frontmatter at one or more targeted paths.
@@ -173,10 +206,25 @@ message PatchFrontmatterRequest {
 
   // Multiple targeted patches applied atomically in order under one page lock.
   repeated FrontmatterPatch patches = 8;
+
+  // Shorthand operation fields matching FrontmatterPatch.
+  google.protobuf.Value append = 9;
+  bool remove = 10;
+  optional double increment = 11;
+  optional double min = 12;
+  optional double max = 13;
+  bool upsert = 14;
+
+  // Optional optimistic concurrency hash from a prior GetFrontmatter or
+  // PatchFrontmatter response. When non-empty, PatchFrontmatter rejects with
+  // Aborted if the page's user-visible frontmatter changed since that read.
+  string expected_version_hash = 15;
 }
 
 // The response for patching frontmatter.
 message PatchFrontmatterResponse {
   // The updated frontmatter (with identifier and reserved keys filtered out).
   google.protobuf.Struct frontmatter = 1;
+  // Updated canonical SHA256 hash of the user-visible frontmatter.
+  string version_hash = 2;
 }
