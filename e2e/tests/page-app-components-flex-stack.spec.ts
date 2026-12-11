@@ -8,8 +8,8 @@
  * - Stack([MicButton], "horizontal", "sm", "center", "center") centers on both desktop & mobile.
  * - Flex keeps compact rows ([Text, Badge], [Button, Button]) horizontal on mobile (< 520px)
  *   and wraps only when children actually overflow the container width.
- * - Stack with wrap=true stays horizontal on mobile, while plain horizontal Stack without
- *   wrap/justify retains its legacy < 520px column collapse.
+ * - Plain horizontal Stack(..., "horizontal", "sm") and Stack(..., wrap=true) both stay
+ *   horizontal on mobile (< 520px) and wrap naturally only when items overflow container width.
  * - Explicit Stack align="center" centers Buttons (overriding align-self: flex-start).
  */
 import { expect, test } from '@playwright/test';
@@ -28,8 +28,9 @@ const FLEX_STACK_PROGRAM = [
  'chipRow = Flex([Badge("Proteins"), Badge("Vegetables"), Badge("Condiments"), Badge("Dry Goods"), Badge("Beverages"), Badge("Spices")], "sm")',
  'wrapStack = Stack([Button("Wrap A", undefined, "secondary"), Button("Wrap B")], "horizontal", "sm", "center", "start", true)',
  'verticalCentered = Stack([Button("Centered CTA")], "vertical", "sm", "center")',
- 'legacyHorizontal = Stack([Button("Legacy A", undefined, "secondary"), Button("Legacy B")], "horizontal", "sm")',
- 'root = Card("Flex and Stack Layout", Stack([centeredMic, itemHeader, itemActions, chipRow, wrapStack, verticalCentered, legacyHorizontal], "vertical", "md"))',
+ 'plainHorizontal = Stack([Button("Plain A", undefined, "secondary"), Button("Plain B")], "horizontal", "sm")',
+ 'plainOverflow = Stack([Badge("Pantry"), Badge("Produce"), Badge("Bakery"), Badge("Beverages"), Badge("Snacks"), Badge("Spices")], "horizontal", "sm")',
+ 'root = Card("Flex and Stack Layout", Stack([centeredMic, itemHeader, itemActions, chipRow, wrapStack, verticalCentered, plainHorizontal, plainOverflow], "vertical", "md"))',
 ].join('\n');
 
 function pageBody(program: string): string {
@@ -67,14 +68,14 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
     (b) => b.textContent?.trim() === 'Centered CTA',
    );
    const centeredStack = centeredBtn?.closest('.wiki-page-app-stack');
-   const legacyA = Array.from(root.querySelectorAll('button.wiki-page-app-button')).find(
-    (b) => b.textContent?.trim() === 'Legacy A',
+   const plainA = Array.from(root.querySelectorAll('button.wiki-page-app-button')).find(
+    (b) => b.textContent?.trim() === 'Plain A',
    );
-   const legacyB = Array.from(root.querySelectorAll('button.wiki-page-app-button')).find(
-    (b) => b.textContent?.trim() === 'Legacy B',
+   const plainB = Array.from(root.querySelectorAll('button.wiki-page-app-button')).find(
+    (b) => b.textContent?.trim() === 'Plain B',
    );
 
-   if (!mic || !micStack || !centeredBtn || !centeredStack || !legacyA || !legacyB) {
+   if (!mic || !micStack || !centeredBtn || !centeredStack || !plainA || !plainB) {
     return null;
    }
 
@@ -82,26 +83,26 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
    const micStackRect = micStack.getBoundingClientRect();
    const btnRect = centeredBtn.getBoundingClientRect();
    const centeredStackRect = centeredStack.getBoundingClientRect();
-   const legacyARect = legacyA.getBoundingClientRect();
-   const legacyBRect = legacyB.getBoundingClientRect();
+   const plainARect = plainA.getBoundingClientRect();
+   const plainBRect = plainB.getBoundingClientRect();
 
    return {
     micCenterDeltaPx: Math.abs((micRect.left + micRect.width / 2) - (micStackRect.left + micStackRect.width / 2)),
     centeredBtnDeltaPx: Math.abs((btnRect.left + btnRect.width / 2) - (centeredStackRect.left + centeredStackRect.width / 2)),
-    legacyARightPx: legacyARect.right,
-    legacyBLeftPx: legacyBRect.left,
-    legacyTopDeltaPx: Math.abs(legacyARect.top - legacyBRect.top),
+    plainARightPx: plainARect.right,
+    plainBLeftPx: plainBRect.left,
+    plainTopDeltaPx: Math.abs(plainARect.top - plainBRect.top),
    };
   });
 
   expect(metrics).not.toBeNull();
   expect(metrics!.micCenterDeltaPx).toBeLessThan(3);
   expect(metrics!.centeredBtnDeltaPx).toBeLessThan(3);
-  expect(metrics!.legacyBLeftPx).toBeGreaterThan(metrics!.legacyARightPx);
-  expect(metrics!.legacyTopDeltaPx).toBeLessThan(4);
+  expect(metrics!.plainBLeftPx).toBeGreaterThan(metrics!.plainARightPx);
+  expect(metrics!.plainTopDeltaPx).toBeLessThan(4);
  });
 
- test('keeps Flex rows and wrap=true Stack horizontal on mobile (< 520px), wraps overflowing badges, and centers MicButton', async ({ page }) => {
+ test('keeps Flex and horizontal Stack rows side-by-side on mobile (< 520px), wraps overflowing badges, and centers MicButton', async ({ page }) => {
   await page.setViewportSize(MOBILE_VIEWPORT);
   await page.goto(`/${TEST_PAGE}/view`);
 
@@ -130,12 +131,21 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
    const buttons = Array.from(root.querySelectorAll('button.wiki-page-app-button'));
    const wrapA = buttons.find((b) => b.textContent?.trim() === 'Wrap A');
    const wrapB = buttons.find((b) => b.textContent?.trim() === 'Wrap B');
-   const legacyA = buttons.find((b) => b.textContent?.trim() === 'Legacy A');
-   const legacyB = buttons.find((b) => b.textContent?.trim() === 'Legacy B');
+   const plainA = buttons.find((b) => b.textContent?.trim() === 'Plain A');
+   const plainB = buttons.find((b) => b.textContent?.trim() === 'Plain B');
+   const allBadges = Array.from(root.querySelectorAll('.wiki-page-app-badge'));
+   const plainFirstBadge = allBadges.find((b) => b.textContent?.trim() === 'Pantry');
+   const plainOverflowStack = plainFirstBadge?.closest('.wiki-page-app-stack');
+   const plainOverflowBadges = plainOverflowStack
+    ? Array.from(plainOverflowStack.querySelectorAll('.wiki-page-app-badge'))
+    : [];
+   const plainSecondBadge = plainOverflowBadges[1];
+   const plainLastBadge = plainOverflowBadges.at(-1);
 
    if (
     !mic || !micStack || !headerFlex || !headerText || !headerBadge
-    || actionBtns.length < 2 || chips.length < 6 || !wrapA || !wrapB || !legacyA || !legacyB
+    || actionBtns.length < 2 || chips.length < 6 || !wrapA || !wrapB || !plainA || !plainB
+    || !plainFirstBadge || !plainSecondBadge || !plainLastBadge
    ) {
     return null;
    }
@@ -152,8 +162,11 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
    const lastChipRect = chips[chips.length - 1]!.getBoundingClientRect();
    const wrapARect = wrapA.getBoundingClientRect();
    const wrapBRect = wrapB.getBoundingClientRect();
-   const legacyARect = legacyA.getBoundingClientRect();
-   const legacyBRect = legacyB.getBoundingClientRect();
+   const plainARect = plainA.getBoundingClientRect();
+   const plainBRect = plainB.getBoundingClientRect();
+   const plainFirstBadgeRect = plainFirstBadge.getBoundingClientRect();
+   const plainSecondBadgeRect = plainSecondBadge.getBoundingClientRect();
+   const plainLastBadgeRect = plainLastBadge.getBoundingClientRect();
 
    return {
     micCenterDeltaPx: Math.abs((micRect.left + micRect.width / 2) - (micStackRect.left + micStackRect.width / 2)),
@@ -173,8 +186,13 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
     wrapBLeftPx: wrapBRect.left,
     wrapARightPx: wrapARect.right,
     wrapRowTopDeltaPx: Math.abs(wrapARect.top - wrapBRect.top),
-    legacyBTopPx: legacyBRect.top,
-    legacyABottomPx: legacyARect.bottom,
+    plainBLeftPx: plainBRect.left,
+    plainARightPx: plainARect.right,
+    plainRowTopDeltaPx: Math.abs(plainARect.top - plainBRect.top),
+    plainSecondBadgeLeftPx: plainSecondBadgeRect.left,
+    plainFirstBadgeRightPx: plainFirstBadgeRect.right,
+    plainLastBadgeTopPx: plainLastBadgeRect.top,
+    plainFirstBadgeBottomPx: plainFirstBadgeRect.bottom,
    };
   });
 
@@ -194,7 +212,10 @@ test.describe.serial('Stack flexbox props and Flex container (wiki-core@8)', () 
   // Stack with wrap=true stays horizontal on mobile
   expect(metrics!.wrapBLeftPx).toBeGreaterThan(metrics!.wrapARightPx);
   expect(metrics!.wrapRowTopDeltaPx).toBeLessThan(4);
-  // Legacy horizontal Stack without wrap/justify collapses to a vertical column on mobile
-  expect(metrics!.legacyBTopPx).toBeGreaterThanOrEqual(metrics!.legacyABottomPx);
+  // Plain horizontal Stack (without wrap/justify) also stays horizontal on mobile and wraps only on overflow
+  expect(metrics!.plainBLeftPx).toBeGreaterThan(metrics!.plainARightPx);
+  expect(metrics!.plainRowTopDeltaPx).toBeLessThan(4);
+  expect(metrics!.plainSecondBadgeLeftPx).toBeGreaterThan(metrics!.plainFirstBadgeRightPx);
+  expect(metrics!.plainLastBadgeTopPx).toBeGreaterThanOrEqual(metrics!.plainFirstBadgeBottomPx);
  });
 });

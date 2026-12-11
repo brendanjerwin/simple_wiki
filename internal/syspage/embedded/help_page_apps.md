@@ -434,7 +434,7 @@ root = Card("Paprika chicken", Stack([
 
 - `align` (4th, optional): `"start"` | `"center"` | `"end"` | `"stretch"` (`align-items`)
 - `justify` (5th, optional): `"start"` | `"center"` | `"end"` | `"between"` | `"around"` (`justify-content`)
-- `wrap` (6th, optional boolean): `true` wraps items cleanly on overflow without collapsing to a column below 520px; `false` disables wrapping (`nowrap`). When both `wrap` and `justify` are omitted, a horizontal `Stack` collapses to a column on narrow viewports (`<= 520px`).
+- `wrap` (6th, optional boolean): `true` wraps items cleanly on overflow (default for horizontal `Stack`); `false` disables wrapping (`nowrap`). Horizontal `Stack`s stay horizontal on phones and wrap only when items overflow the container width — they do not unconditionally collapse to a column at 520px.
 
 ```
 voiceBtn = MicButton("Dictate")
@@ -444,7 +444,7 @@ root = Card("Pantry", Stack([
 ], "vertical", "md", "center"))
 ```
 
-**Flex**(children, gap?, align?, justify?, wrap?, direction?) — horizontal-first CSS flexbox container (`direction`: `"row"` default or `"column"`, `wrap`: `true` default, `align`: `"center"` default in row mode, `gap`: 8px default). **Never** unconditionally collapses to a column below 520px — items stay side-by-side on phones and wrap to the next line only when they actually overflow the container width. Prefer `Flex` over horizontal `Stack` for compact rows like item title + badge headers, side-by-side button pairs, wrapping chip/badge rows, or centering standalone controls:
+**Flex**(children, gap?, align?, justify?, wrap?, direction?) — horizontal-first CSS flexbox container (`direction`: `"row"` default or `"column"`, `wrap`: `true` default, `align`: `"center"` default in row mode, `gap`: 8px default). Stays side-by-side on phones and wraps to the next line only when children actually overflow the container width. Prefer `Flex` for compact rows like item title + badge headers, side-by-side button pairs, wrapping chip/badge rows, or centering standalone controls without passing `"horizontal"`:
 
 ```
 header = Flex([Text("Chicken Breast"), Badge("Proteins")], "sm", "center", "between")
@@ -625,21 +625,21 @@ root = Card("Pomodoro", Stack([
 - **Styling**: comes from the wiki component library — all components carry a full
   responsive design system automatically (theme vars, dark mode, mobile breakpoints).
   You cannot add per-page-app CSS in this mode.
-  **Responsive rules that come free**: `Flex` stays horizontal on phones and wraps
-  items only when they overflow the container width; a plain horizontal `Stack`
-  (without `wrap` or `justify`) collapses to vertical below 520px (pass `wrap: true`
-  or use `Flex` for compact mobile rows like `[Text(name), Badge("Tag")]` or
-  `[Button("Shop"), Button("Restocked")]`); `Table` scrolls horizontally inside the
-  card rather than overflowing the page; `Card` caps at 720px and centers on wide
-  screens; buttons/inputs use the theme's action colors. **Design guidance**: prefer
-  one outer `Card` per app; use `Stack` (vertical) for form-like flows, `Flex` for
-  compact horizontal rows, wrapping badge groups, or centered controls, and
-  `ActionBar` for card/step footers; use `Chart` for any numeric comparison
-  (labels+values arrays) and `Table` for tabular data — both are styled automatically;
-  keep text in `Text`, never embed raw formatting. Control emphasis with button
-  `variant`s (`primary`/`secondary`/`ghost`/`danger`) and text size with `Text`
-  `variant`s (`title`/`body`/`caption`); keep spacing on the 4pt grid with
-  `Stack`/`Flex` gap tokens `sm`/`md`/`lg`/`xl`.
+  **Responsive rules that come free**: `Flex` and horizontal `Stack` both stay
+  horizontal on phones and wrap items only when they overflow the container width
+  (so compact mobile rows like `[Text(name), Badge("Tag")]` or
+  `[Button("Shop"), Button("Restocked")]` stay side-by-side instead of burning
+  vertical space); `Grid` and `ActionBar` collapse to a single column below 520px;
+  `Table` scrolls horizontally inside the card rather than overflowing the page;
+  `Card` caps at 720px and centers on wide screens; buttons/inputs use the theme's
+  action colors. **Design guidance**: prefer one outer `Card` per app; use `Stack`
+  (vertical) for form-like flows, `Flex` for compact horizontal rows, wrapping badge
+  groups, or centered controls, and `ActionBar` for card/step footers; use `Chart`
+  for any numeric comparison (labels+values arrays) and `Table` for tabular data —
+  both are styled automatically; keep text in `Text`, never embed raw formatting.
+  Control emphasis with button `variant`s (`primary`/`secondary`/`ghost`/`danger`)
+  and text size with `Text` `variant`s (`title`/`body`/`caption`); keep spacing on
+  the 4pt grid with `Stack`/`Flex` gap tokens `sm`/`md`/`lg`/`xl`.
 - **No external resources**: programs must be self-contained; external CDN fetches are not loadable from the page app runtime. Media/images go through the wiki's existing upload surface if genuinely needed.
 - **History**: every program write snapshots the page (ADR-0016). "Revert to an hour ago" = the page-history tooling; there is no separate page app history.
 
