@@ -23,6 +23,7 @@ echo "Logging to: $LOG_FILE"
   fi
 
   if [[ $# -eq 0 ]]; then
+    ./scripts/print_fast_hint.sh "Running all 16 E2E slices. For faster feedback on your diff, use 'devbox run affected:e2e' (or 'devbox run nx -- run simple-wiki-e2e-tests:<slice>' / 'devbox run e2e:test -- tests/<spec>.spec.ts')."
     PARALLEL="${E2E_PARALLEL:-4}"
     echo "Running all 16 E2E slices in parallel via Nx (--parallel=${PARALLEL})..."
     NX_DAEMON="${NX_DAEMON:-false}" ./node_modules/.bin/nx run simple-wiki-e2e-tests:e2e-all --parallel="$PARALLEL"

@@ -10,6 +10,7 @@ LOG_FILE="$LOG_DIR/go_lint_$(date +%Y%m%d_%H%M%S).log"
 ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
+./scripts/print_fast_hint.sh "Running full Go lint across all packages. For faster cached/affected linting on your diff, use 'devbox run affected:lint'."
 
 # Ensure staticcheck, golangci-lint, and revive are available
 . ./scripts/ensure_staticcheck.sh

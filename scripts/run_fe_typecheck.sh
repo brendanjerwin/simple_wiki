@@ -10,6 +10,7 @@ LOG_FILE="$LOG_DIR/fe_typecheck_$(date +%Y%m%d_%H%M%S).log"
 ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
+./scripts/print_fast_hint.sh "Running frontend typecheck directly (uncached). For cached/affected typechecking on your diff, use 'devbox run affected:typecheck' or 'devbox run nx -- run @simple-wiki/frontend:typecheck'."
 
 {
   ./scripts/ensure_bun_install.sh

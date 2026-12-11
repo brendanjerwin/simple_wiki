@@ -10,6 +10,7 @@ LOG_FILE="$LOG_DIR/go_coverage_$(date +%Y%m%d_%H%M%S).log"
 ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
+./scripts/print_fast_hint.sh "Running full Go coverage from scratch. For Nx-cached per-package coverage (replaying unchanged packages from .nx/cache), run 'devbox run nx -- run-many -t coverage-go --parallel=4 && ./scripts/merge_go_coverage.sh'."
 
 {
   go list ./... | grep -v "/gen/" | xargs go test -coverprofile=coverage.out

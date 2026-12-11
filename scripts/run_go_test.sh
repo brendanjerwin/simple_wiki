@@ -15,6 +15,7 @@ echo "Logging to: $LOG_FILE"
   if [[ $# -gt 0 ]]; then
     go test "$@"
   else
+    ./scripts/print_fast_hint.sh "Running all Go package tests. For faster cached/affected runs on your diff, use 'devbox run affected:test' (or 'devbox run go:test -- ./<pkg>/...'). See 'devbox run affected:plan'."
     go test ./...
   fi
 } 2>&1 | tee "$LOG_FILE"
