@@ -43,13 +43,13 @@ Use `Frontmatter` for reading and writing generic frontmatter. It is exposed bot
 |---|---|
 | `api_v1_Frontmatter_GetFrontmatter` | Read the structured frontmatter for a page. |
 | `api_v1_Frontmatter_MergeFrontmatter` | Merge the supplied key/value tree into the existing frontmatter. |
+| `api_v1_Frontmatter_PatchFrontmatter` | Atomically patch targeted paths or matched elements inside arrays of objects (e.g., `pantry.items[name=Olive Oil].status` or structured `path` + `match` + `merge`/`value`) without resending the whole array. |
 | `api_v1_Frontmatter_ReplaceFrontmatter` | Replace the entire frontmatter object. |
 | `api_v1_Frontmatter_RemoveKeyAtPath` | Remove a key at a dotted or indexed path. |
 
 ### Reserved namespaces
 
-- The top-level `agent` namespace is rejected by all writes. Use `AgentMetadataService` for schedules, chat-context, and background-activity mutations under that namespace.
-- The top-level `wiki` namespace is also rejected by `MergeFrontmatter`, `ReplaceFrontmatter`, and `RemoveKeyAtPath`. The dedicated services above are the only legitimate mutation paths for their respective sub-trees.
+- The top-level `agent`, `wiki`, `maps`, and `surveys` namespaces, plus the top-level `identifier` key, are rejected by `MergeFrontmatter`, `PatchFrontmatter`, `ReplaceFrontmatter`, and `RemoveKeyAtPath`. Use `AgentMetadataService`, `PageAppService`, `PageAppStateService`, `ChecklistService`, `MapService`, or `SurveyService` for their respective sub-trees.
 
 ## See Also
 

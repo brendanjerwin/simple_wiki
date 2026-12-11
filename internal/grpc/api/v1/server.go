@@ -111,6 +111,12 @@ type AgentChatContextStore interface {
 	AppendBackgroundActivitySummary(page, scheduleID, summary string) (*apiv1.BackgroundActivityEntry, error)
 }
 
+// PageChangeSubscriber notifies listeners whenever a page's persisted content
+// or frontmatter changes in the backing store.
+type PageChangeSubscriber interface {
+	SubscribePageChanges(listener func(wikipage.PageIdentifier)) func()
+}
+
 // Server is the implementation of the gRPC services.
 type Server struct {
 	apiv1.UnimplementedSystemInfoServiceServer
@@ -153,6 +159,7 @@ type Server struct {
 	surveyMutator           *surveymutator.Mutator
 	pageAppMutator          *pageAppMutator
 	pageAppMutatorOnce      sync.Once
+	pageChangeUnsub         func()
 
 	// Connector runtimes contain the polymorphic engine-path wiring
 	// used by ConnectorService. Per-kind auth collaborators remain
@@ -320,6 +327,21 @@ func (s *Server) WithSurveyMutator(m *surveymutator.Mutator) *Server {
 // handlers construct a default funnel over the page store.
 func (s *Server) WithArtifactMutator(a *pageAppMutator) *Server {
 	s.pageAppMutator = a
+	return s
+}
+
+// WithPageChangeSubscriber connects backing-store page change notifications to
+// server-streaming watchers (WatchPageApp DATA_CHANGED and WatchPage push).
+func (s *Server) WithPageChangeSubscriber(sub PageChangeSubscriber) *Server {
+	if s.pageChangeUnsub != nil {
+		s.pageChangeUnsub()
+		s.pageChangeUnsub = nil
+	}
+	if sub != nil {
+		s.pageChangeUnsub = sub.SubscribePageChanges(func(page wikipage.PageIdentifier) {
+			s.notifyPageDataChanged(page)
+		})
+	}
 	return s
 }
 

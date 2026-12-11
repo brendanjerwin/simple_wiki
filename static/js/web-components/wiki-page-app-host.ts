@@ -14,7 +14,8 @@
 import { html, css, LitElement, nothing, type CSSResultArray, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { createClient, ConnectError, Code, type Client } from '@connectrpc/connect';
-import { create, type JsonObject } from '@bufbuild/protobuf';
+import { create, fromJson, type JsonObject, type JsonValue } from '@bufbuild/protobuf';
+import { ValueSchema } from '@bufbuild/protobuf/wkt';
 import {
  PageAppService,
  PageAppStateService,
@@ -26,6 +27,7 @@ import {
  WatchPageAppRequestSchema,
  WatchPageAppResponse_Kind,
  type GetPageAppResponse,
+ type WatchPageAppResponse,
 } from '../gen/api/v1/page_app_pb.js';
 import {
  ChatService,
@@ -45,7 +47,12 @@ import {
 } from '../gen/api/v1/page_management_pb.js';
 import {
  Frontmatter as FrontmatterService,
+ FrontmatterPatchSchema,
  GetFrontmatterRequestSchema,
+ MergeFrontmatterRequestSchema,
+ PatchFrontmatterRequestSchema,
+ type FrontmatterPatch,
+ type PatchFrontmatterRequest,
 } from '../gen/api/v1/frontmatter_pb.js';
 import {
  MapService,
@@ -72,12 +79,20 @@ import {
  generateWikiPageAppRenderer,
  type WikiPageAppRuntime,
 } from '../openui-lang/renderer.js';
-import { createToolProvider } from '../openui-lang/toolProvider.js';
+import { createToolProvider, qualifyToolName } from '../openui-lang/toolProvider.js';
 import { ensureAudioUnlocked, playBeepSound } from '../openui-lang/audio.js';
 import { copyToClipboard, speakText } from '../openui-lang/effects.js';
 import {
  wikiPageAppDesignSystem,
 } from '../openui-lang/page-app-design-system.js';
+import {
+ canonicalizeWatchPageKey,
+ isTerminalWatchError,
+ sharedPageDataWatchBus,
+ WATCH_RETRY_MAX_ATTEMPTS,
+ watchBackoffDelayMs,
+ type PageDataWatchBus,
+} from './page-data-watch-bus.js';
 
 /** Read the page name from a tool args record, defaulting to this page. */
 function argPage(args: Record<string, unknown>, fallbackPage: string): string {
@@ -96,6 +111,100 @@ function argString(args: Record<string, unknown>, camel: string, snake?: string)
   if (typeof alt === 'string' && alt !== '') return alt;
  }
  return '';
+}
+
+function argBoolean(args: Record<string, unknown>, camel: string, snake?: string): boolean {
+ const direct = args[camel];
+ if (typeof direct === 'boolean') return direct;
+ if (snake !== undefined) {
+  const alt = args[snake];
+  if (typeof alt === 'boolean') return alt;
+ }
+ return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+ return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function toOptionalJsonObject(raw: unknown): JsonObject | undefined {
+ return isPlainRecord(raw) ? plainToJsonObject(raw) : undefined;
+}
+
+function requireOptionalPlainRecord(raw: Record<string, unknown>, fieldName: string): JsonObject | undefined {
+ if (!Object.hasOwn(raw, fieldName) || raw[fieldName] === undefined) {
+  return undefined;
+ }
+ if (!isPlainRecord(raw[fieldName])) {
+  throw new Error(`PatchFrontmatter "${fieldName}" must be an object`);
+ }
+ return plainToJsonObject(raw[fieldName]);
+}
+
+function hasShorthandPatchFields(args: Record<string, unknown>): boolean {
+ const shorthandKeys = ['path', 'match', 'value', 'merge', 'field', 'matchAll', 'match_all'];
+ return shorthandKeys.some((key) => Object.hasOwn(args, key) && args[key] !== undefined);
+}
+
+function extractPatchFields(raw: Record<string, unknown>) {
+ const match = requireOptionalPlainRecord(raw, 'match');
+ const merge = requireOptionalPlainRecord(raw, 'merge');
+ const hasValue = Object.hasOwn(raw, 'value') && raw['value'] !== undefined;
+ return {
+  path: argString(raw, 'path'),
+  ...(match !== undefined ? { match } : {}),
+  ...(hasValue ? { value: fromJson(ValueSchema, jsonValueToPlain(raw['value'], new Set())) } : {}),
+  ...(merge !== undefined ? { merge } : {}),
+  field: argString(raw, 'field'),
+  matchAll: argBoolean(raw, 'matchAll', 'match_all'),
+ };
+}
+
+function buildFrontmatterPatch(raw: Record<string, unknown>): FrontmatterPatch {
+ return create(FrontmatterPatchSchema, extractPatchFields(raw));
+}
+
+/**
+ * Build a PatchFrontmatterRequest ALWAYS pinned to `hostPage` (ignoring any
+ * `page` key supplied in program args). Rejects malformed non-object `match`,
+ * `merge`, or `patches` entries instead of coercing/dropping them.
+ */
+function buildPatchFrontmatterRequest(hostPage: string, args: Record<string, unknown>): PatchFrontmatterRequest {
+ const hasPatches = Object.hasOwn(args, 'patches') && args['patches'] !== undefined;
+ if (hasPatches) {
+  const rawPatches = args['patches'];
+  if (!Array.isArray(rawPatches) || rawPatches.length === 0) {
+   throw new Error('PatchFrontmatter "patches" must be a non-empty array');
+  }
+  if (hasShorthandPatchFields(args)) {
+   throw new Error('PatchFrontmatter cannot combine "patches" with shorthand patch fields');
+  }
+  const patches: FrontmatterPatch[] = [];
+  for (let i = 0; i < rawPatches.length; i += 1) {
+   const item: unknown = rawPatches[i];
+   if (!isPlainRecord(item)) {
+    throw new Error(`PatchFrontmatter patches[${i}] must be an object`);
+   }
+   patches.push(buildFrontmatterPatch(item));
+  }
+  return create(PatchFrontmatterRequestSchema, {
+   page: hostPage,
+   patches,
+  });
+ }
+ return create(PatchFrontmatterRequestSchema, {
+  page: hostPage,
+  ...extractPatchFields(args),
+ });
+}
+
+/** Resolve which page a read Query() targets so change events invalidate only matching queries. */
+function queryTargetPage(toolName: string, args: Record<string, unknown>, hostPage: string): string {
+ const qualified = qualifyToolName(toolName);
+ if (qualified === 'api_v1_PageAppStateService_GetPageAppState') {
+  return hostPage;
+ }
+ return argPage(args, hostPage);
 }
 
 const PAGE_APP_STATE_SYNC_EVENT = 'wiki-page-app-state-sync';
@@ -321,20 +430,35 @@ export class WikiPageAppHost extends LitElement {
  private readonly surveyClient: Client<typeof SurveyService>;
 
  private stopWatch: (() => void) | null = null;
+ private unregisterHostStream: (() => void) | null = null;
+ private readonly hostStreamId = Symbol('wiki-page-app-host-stream');
+ private readonly dataWatchBus: PageDataWatchBus = sharedPageDataWatchBus;
+ private readonly queryPageUnsubs = new Map<string, () => void>();
+ private readonly pendingRefreshQueryIds = new Set<string>();
+ private queryRefreshDebounceTimer: number | null = null;
+ private static readonly QUERY_REFRESH_DEBOUNCE_MS = 100;
  private unsubs: (() => void)[] = [];
  private runtime: WikiPageAppRuntime | null = null;
  /** Exponential-backoff retry machinery for transient load/watch failures. */
  private retryTimer: number | null = null;
  private retryAttempt = 0;
+ /** Last observed page data_version_hash from WatchPageApp (detects changes across UPDATED/CLEARED/reconnect INITIAL). */
+ private lastDataVersionHash: string | null = null;
  /** Debounce timer for live-typing state flushes (Input / Combobox `@input`). */
  private flushDebounceTimer: number | null = null;
  /** True while a reconnect is pending — renders "reconnecting" instead of an error. */
  @state()
  declare private reconnecting: boolean;
  /** Window/document wake triggers, bound once and removed on disconnect. */
- private readonly wakeOnline = (): void => { this.recoverIfDegraded(); };
+ private readonly wakeOnline = (): void => {
+  this.recoverIfDegraded();
+  this.dataWatchBus.wakeAll();
+ };
  private readonly wakeVisible = (): void => {
-  if (document.visibilityState === 'visible') this.recoverIfDegraded();
+  if (document.visibilityState === 'visible') {
+   this.recoverIfDegraded();
+   this.dataWatchBus.wakeAll();
+  }
  };
  private readonly handleSiblingStateSync = (event: Event): void => {
   if (!(event instanceof CustomEvent) || !isPageAppStateSyncDetail(event.detail)) return;
@@ -438,11 +562,87 @@ export class WikiPageAppHost extends LitElement {
   this.detachBareZoomGuard();
   this.stopWatch?.();
   this.stopWatch = null;
+  this.unregisterHostStream?.();
+  this.unregisterHostStream = null;
+  this.lastDataVersionHash = null;
+  this.clearWatchedQueryPages();
+  this.clearQueryRefreshDebounce();
   for (const unsub of this.unsubs) unsub();
   this.unsubs = [];
   this.cancelRetry();
   this.clearNotifyTimer();
   this.clearFlushDebounce();
+ }
+
+ private clearQueryRefreshDebounce(): void {
+  if (this.queryRefreshDebounceTimer !== null) {
+   window.clearTimeout(this.queryRefreshDebounceTimer);
+   this.queryRefreshDebounceTimer = null;
+  }
+  this.pendingRefreshQueryIds.clear();
+ }
+
+ private clearWatchedQueryPages(): void {
+  for (const unsub of this.queryPageUnsubs.values()) {
+   unsub();
+  }
+  this.queryPageUnsubs.clear();
+ }
+
+ private syncWatchedQueryPages(): void {
+  if (this.runtime == null || !this.isConnected) return;
+  const desiredPages = new Map<string, string>();
+  for (const query of this.runtime.getActiveQueries()) {
+   const targetPage = queryTargetPage(query.toolName, query.args, this.page);
+   const key = canonicalizeWatchPageKey(targetPage);
+   if (key !== '' && !desiredPages.has(key)) {
+    desiredPages.set(key, targetPage);
+   }
+  }
+
+  for (const [key, unsub] of this.queryPageUnsubs.entries()) {
+   if (!desiredPages.has(key)) {
+    unsub();
+    this.queryPageUnsubs.delete(key);
+   }
+  }
+
+  for (const [key, rawPage] of desiredPages.entries()) {
+   if (this.queryPageUnsubs.has(key)) continue;
+   const unsub = this.dataWatchBus.subscribe(
+    rawPage,
+    () => { this.scheduleQueryRefreshForPage(key); },
+    (watchPage, signal) => this.pageAppClient.watchPageApp(
+     create(WatchPageAppRequestSchema, { page: watchPage }),
+     { signal },
+    ),
+   );
+   this.queryPageUnsubs.set(key, unsub);
+  }
+ }
+
+ private scheduleQueryRefreshForPage(changedPageKey: string): void {
+  if (this.runtime == null || !this.isConnected) return;
+  let matched = false;
+  for (const query of this.runtime.getActiveQueries()) {
+   const targetKey = canonicalizeWatchPageKey(queryTargetPage(query.toolName, query.args, this.page));
+   if (targetKey === changedPageKey) {
+    this.pendingRefreshQueryIds.add(query.statementId);
+    matched = true;
+   }
+  }
+  if (!matched) return;
+
+  if (this.queryRefreshDebounceTimer !== null) {
+   window.clearTimeout(this.queryRefreshDebounceTimer);
+  }
+  this.queryRefreshDebounceTimer = window.setTimeout(() => {
+   this.queryRefreshDebounceTimer = null;
+   if (this.runtime == null || !this.isConnected || this.pendingRefreshQueryIds.size === 0) return;
+   const ids = [...this.pendingRefreshQueryIds];
+   this.pendingRefreshQueryIds.clear();
+   this.runtime.refetch(ids);
+  }, WikiPageAppHost.QUERY_REFRESH_DEBOUNCE_MS);
  }
 
  private clearFlushDebounce(): void {
@@ -494,19 +694,10 @@ export class WikiPageAppHost extends LitElement {
 
  /** Terminal ConnectError codes that must NOT be retried. */
  private static isTerminal(err: unknown): boolean {
-  if (err instanceof ConnectError) {
-   return err.code === Code.NotFound
-    || err.code === Code.InvalidArgument
-    || err.code === Code.PermissionDenied
-    || err.code === Code.Unauthenticated
-    || err.code === Code.FailedPrecondition;
-  }
-  return false;
+  return isTerminalWatchError(err);
  }
 
- private static readonly RETRY_MAX_ATTEMPTS = 6;
- private static readonly RETRY_BASE_MS = 1000;
- private static readonly RETRY_MAX_MS = 30_000;
+ private static readonly RETRY_MAX_ATTEMPTS = WATCH_RETRY_MAX_ATTEMPTS;
 
  /**
   * Compute the next backoff delay: exponential base with full jitter
@@ -514,9 +705,7 @@ export class WikiPageAppHost extends LitElement {
   * synchronized retry storms across many tabs.
   */
  private static backoffDelayMs(attempt: number): number {
-  const exp = WikiPageAppHost.RETRY_BASE_MS * 2 ** attempt;
-  const bounded = Math.min(exp, WikiPageAppHost.RETRY_MAX_MS);
-  return Math.floor(Math.random() * bounded);
+  return watchBackoffDelayMs(attempt);
  }
 
  private cancelRetry(): void {
@@ -718,15 +907,24 @@ export class WikiPageAppHost extends LitElement {
 
  private subscribeWatch(): void {
   this.stopWatch?.();
+  this.unregisterHostStream?.();
   const abort = new AbortController();
   const signal = abort.signal;
-  this.stopWatch = () => abort.abort();
+  const unregister = this.dataWatchBus.registerHostStream(this.page, this.hostStreamId);
+  this.unregisterHostStream = unregister;
+  this.stopWatch = () => {
+   abort.abort();
+   unregister();
+   if (this.unregisterHostStream === unregister) {
+    this.unregisterHostStream = null;
+   }
+  };
   void (async () => {
    let watchError: unknown = null;
    try {
     const request = create(WatchPageAppRequestSchema, { page: this.page });
     for await (const evt of this.pageAppClient.watchPageApp(request, { signal })) {
-     this.handleWatchEvent(evt.kind, evt.source);
+     this.handleWatchEvent(evt);
     }
    } catch (err) {
     watchError = err;
@@ -736,6 +934,10 @@ export class WikiPageAppHost extends LitElement {
    // A graceful end-of-stream also lands here; the recovery ladder
    // re-runs the full load (GetPageApp → hydrate → watch), which gets
    // the current program + a fresh stream either way.
+   unregister();
+   if (this.unregisterHostStream === unregister) {
+    this.unregisterHostStream = null;
+   }
    this.stopWatch = null;
    if (watchError !== null && WikiPageAppHost.isTerminal(watchError)) {
     this.loadError = AugmentErrorService.augmentError(watchError, 'watching page app');
@@ -747,20 +949,45 @@ export class WikiPageAppHost extends LitElement {
   })();
  }
 
- private handleWatchEvent(kind: WatchPageAppResponse_Kind, source: string): void {
-  switch (kind) {
+ private recordWatchDataHash(hash: string, publishOnBaselineAdvance: boolean): void {
+  if (hash === '') return;
+  const hadBaseline = this.lastDataVersionHash !== null;
+  const changed = this.lastDataVersionHash !== hash;
+  this.lastDataVersionHash = hash;
+  if (changed && (hadBaseline || publishOnBaselineAdvance)) {
+   this.dataWatchBus.publish(this.page, hash);
+  }
+ }
+
+ private handleWatchEvent(evt: WatchPageAppResponse): void {
+  switch (evt.kind) {
    case WatchPageAppResponse_Kind.INITIAL:
+    if (evt.source !== '') {
+     this.programSource = evt.source;
+     this.renderTick += 1;
+    }
+    this.recordWatchDataHash(evt.dataVersionHash, false);
+    break;
    case WatchPageAppResponse_Kind.UPDATED:
-    this.programSource = source;
+    this.programSource = evt.source;
+    this.renderTick += 1;
+    this.recordWatchDataHash(evt.dataVersionHash, true);
     break;
    case WatchPageAppResponse_Kind.CLEARED:
     this.removed = true;
     this.programSource = '';
+    this.clearWatchedQueryPages();
+    this.clearQueryRefreshDebounce();
+    this.renderTick += 1;
+    this.recordWatchDataHash(evt.dataVersionHash, true);
+    break;
+   case WatchPageAppResponse_Kind.DATA_CHANGED:
+    this.lastDataVersionHash = evt.dataVersionHash;
+    this.dataWatchBus.publish(this.page, evt.dataVersionHash);
     break;
    default:
     break;
   }
-  this.renderTick += 1;
  }
 
  private toolProvider() {
@@ -781,13 +1008,7 @@ export class WikiPageAppHost extends LitElement {
      return this.stateClient.mergePageAppState(
       create(MergePageAppStateRequestSchema, {
        page: this.page,
-       state: (() => {
-        const raw = args['state'];
-        return raw != null && typeof raw === 'object' && !Array.isArray(raw)
-         ? // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsonValueToPlain guarantees an object result for object input
-         jsonValueToPlain(raw, new Set()) as JsonObject
-         : {};
-       })(),
+       state: toOptionalJsonObject(args['state']) ?? {},
        stateExpectedVersionHash: argString(args, 'stateExpectedVersionHash'),
       }),
      );
@@ -814,6 +1035,28 @@ export class WikiPageAppHost extends LitElement {
      return this.frontmatterClient.getFrontmatter(
       create(GetFrontmatterRequestSchema, { page }),
      );
+    // INVARIANT: frontmatter writes from page apps are strictly own-page-only.
+    // Any `page` argument in program args is ignored; reserved top-level
+    // namespaces (wiki.*, agent.*, maps.*, surveys.*) and identifier are
+    // rejected server-side.
+    case 'api_v1_Frontmatter_MergeFrontmatter': {
+     const frontmatter = toOptionalJsonObject(args['frontmatter']);
+     if (frontmatter === undefined) {
+      throw new Error('MergeFrontmatter requires a "frontmatter" object');
+     }
+     const resp = await this.frontmatterClient.mergeFrontmatter(
+      create(MergeFrontmatterRequestSchema, { page: this.page, frontmatter }),
+     );
+     this.dataWatchBus.publish(this.page);
+     return resp;
+    }
+    case 'api_v1_Frontmatter_PatchFrontmatter': {
+     const resp = await this.frontmatterClient.patchFrontmatter(
+      buildPatchFrontmatterRequest(this.page, args),
+     );
+     this.dataWatchBus.publish(this.page);
+     return resp;
+    }
     case 'api_v1_MapService_ListMapElements':
      return this.mapClient.listMapElements(
       create(ListMapElementsRequestSchema, { page, mapName: argString(args, 'mapName', 'map_name') }),
@@ -1030,9 +1273,47 @@ export class WikiPageAppHost extends LitElement {
   if (runtime != null && step.statementId != null) runtime.refetch([step.statementId]);
  }
 
- /** Execute one action-plan step against the live runtime. Store
-  * mutations go through apply*Step; side-effect steps route through
-  * actionContext instead. */
+ private async runMutationStep(step: PlanStep): Promise<boolean> {
+  const runtime = this.runtime;
+  if (runtime == null || step.statementId == null) return false;
+  return runtime.fireMutation(step.statementId);
+ }
+
+ private async runCallActionStep(step: PlanStep): Promise<boolean> {
+  const tool = typeof step.params?.['tool'] === 'string' ? step.params['tool'] : '';
+  const rawArgs = step.params?.['args'];
+  if (rawArgs !== undefined && !isPlainRecord(rawArgs)) {
+   this.actionError = AugmentErrorService.augmentError(
+    new Error(`@Call("${tool || '(unnamed)'}") args must be an object`),
+    `running page app tool ${tool || '(unnamed)'}`,
+   );
+   this.renderTick += 1;
+   return false;
+  }
+  const callArgs = rawArgs ?? {};
+  try {
+   await this.toolProvider().callTool(tool, callArgs);
+   return true;
+  } catch (err) {
+   this.actionError = AugmentErrorService.augmentError(err, `running page app tool ${tool || '(unnamed)'}`);
+   this.renderTick += 1;
+   return false;
+  }
+ }
+
+ private async runSingleAsyncStep(step: PlanStep): Promise<boolean> {
+  if (step.type === 'run' && step.refType === 'mutation') {
+   return this.runMutationStep(step);
+  }
+  return this.runCallActionStep(step);
+ }
+
+ private static isAsyncStep(step: PlanStep): boolean {
+  return (step.type === 'run' && step.refType === 'mutation')
+   || (step.type === 'custom_action' && step.name === 'Call');
+ }
+
+ /** Execute one synchronous action-plan step against the live runtime. */
  private executePlanStep(step: PlanStep, inputValue: unknown): void {
   const mutators: Record<string, (step: PlanStep, value: unknown) => void> = {
    set: (st, value) => this.applySetStep(st, value),
@@ -1051,17 +1332,9 @@ export class WikiPageAppHost extends LitElement {
   sideEffects[step.type]?.(step);
  }
 
- private handlePageAppAction(event: CustomEvent<PageAppActionEventDetail>): void {
-  // Unlock the shared AudioContext while this (typically gesture-driven)
-  // event's call stack is live, so later @Beep steps — including ones
-  // fired from a Countdown tick — schedule tones on a running context.
-  ensureAudioUnlocked();
-  const plan = event.detail.plan;
+ private flushStoreSnapshot(debounceFlush: boolean): void {
   if (this.runtime == null) return;
-  for (const step of plan?.steps ?? []) {
-   this.executePlanStep(step, event.detail.value);
-  }
-  if (event.detail.debounceFlush === true) {
+  if (debounceFlush) {
    // Live-typing path (Input / Combobox @input): the in-memory store already
    // mutated synchronously above so reactive UI bindings (e.g. disabled) update
    // immediately; debounce the server-side MergePageAppState RPC to avoid
@@ -1081,6 +1354,50 @@ export class WikiPageAppHost extends LitElement {
   this.actionContext().setState(this.runtime.store.getSnapshot());
  }
 
+ /**
+  * Sequential async plan executor for actions containing `@Call(...)` or
+  * `@Run(mutation)` steps. Halts remaining steps when an async tool call or
+  * mutation fails so post-mutation `@Notify`/`@ToAssistant` steps only run on
+  * success.
+  */
+ private async executeAsyncPlan(steps: PlanStep[], inputValue: unknown, debounceFlush: boolean): Promise<void> {
+  let stateMutated = false;
+  for (const step of steps) {
+   if (!this.isConnected) return;
+   if (WikiPageAppHost.isAsyncStep(step)) {
+    const ok = await this.runSingleAsyncStep(step);
+    if (!this.isConnected) return;
+    if (!ok) break;
+    continue;
+   }
+   this.executePlanStep(step, inputValue);
+   if (step.type === 'set' || step.type === 'reset') {
+    stateMutated = true;
+   }
+  }
+  if (stateMutated && this.isConnected) {
+   this.flushStoreSnapshot(debounceFlush);
+  }
+ }
+
+ private handlePageAppAction(event: CustomEvent<PageAppActionEventDetail>): void {
+  // Unlock the shared AudioContext while this (typically gesture-driven)
+  // event's call stack is live, so later @Beep steps — including ones
+  // fired from a Countdown tick — schedule tones on a running context.
+  ensureAudioUnlocked();
+  const plan = event.detail.plan;
+  if (this.runtime == null) return;
+  const steps = plan?.steps ?? [];
+  if (steps.some((step) => WikiPageAppHost.isAsyncStep(step))) {
+   void this.executeAsyncPlan(steps, event.detail.value, event.detail.debounceFlush === true);
+   return;
+  }
+  for (const step of steps) {
+   this.executePlanStep(step, event.detail.value);
+  }
+  this.flushStoreSnapshot(event.detail.debounceFlush === true);
+ }
+
  private readonly handleRemoveConfirmed = (): void => {
   void this.removeApp();
  };
@@ -1096,6 +1413,8 @@ export class WikiPageAppHost extends LitElement {
     }),
    );
    this.removed = true;
+   this.clearWatchedQueryPages();
+   this.clearQueryRefreshDebounce();
    // The page app is gone: the page shell reloads plain markdown. The
    // host never reloads itself (a reload inside WTR/preview kills the
    // surrounding page's state); listeners decide what to do.
@@ -1156,6 +1475,7 @@ export class WikiPageAppHost extends LitElement {
   const rendered = this.runtime!.render(this.programSource, {});
   this.lastErrors = rendered.errors;
   this.lastDeclarations = rendered.stateDeclarations;
+  this.syncWatchedQueryPages();
   if (this.inline || this.bare) {
    return html`<div class="wiki-page-app-body">${rendered.template}</div>
       ${this.renderHostToast()}
@@ -1208,23 +1528,30 @@ function plainToJsonObject(value: Record<string, unknown>): JsonObject {
 
 const MAX_JSON_DEPTH = 16;
 
-function jsonValueToPlain(value: unknown, seen: Set<object>): unknown {
+function jsonValueToPlain(value: unknown, seen: Set<object>): JsonValue {
  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
  if (Array.isArray(value)) {
   if (seen.has(value) || seen.size >= MAX_JSON_DEPTH) return null;
   seen.add(value);
-  return value.map((v) => jsonValueToPlain(v, seen));
+  try {
+   return value.map((v) => jsonValueToPlain(v, seen));
+  } finally {
+   seen.delete(value);
+  }
  }
  if (typeof value === 'object') {
   if (seen.has(value) || seen.size >= MAX_JSON_DEPTH) return null;
   seen.add(value);
-  const out: Record<string, unknown> = {};
-  if (value === null || typeof value !== 'object') return null;
-  for (const [key, entry] of Object.entries(value)) {
-   out[key] = jsonValueToPlain(entry, seen);
+  try {
+   const out: JsonObject = {};
+   for (const [key, entry] of Object.entries(value)) {
+    out[key] = jsonValueToPlain(entry, seen);
+   }
+   return out;
+  } finally {
+   seen.delete(value);
   }
-  return out;
  }
  // Functions, symbols, undefined: not JSON — drop.
  return null;

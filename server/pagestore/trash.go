@@ -183,6 +183,15 @@ func (s *Store) SoftDeletePage(id wikipage.PageIdentifier, identity wikipage.Ide
 // of the final live content before deletion.
 func (s *Store) SoftDeletePageBy(id wikipage.PageIdentifier, deletedBy string, identity wikipage.Identity) error {
 	identifier := string(id)
+	deleted := false
+	// Registered BEFORE lockPage so LIFO defer order runs unlock() first and
+	// notifies listeners after the per-page lock is released.
+	defer func() {
+		if deleted {
+			s.notifyPageChanged(id)
+		}
+	}()
+
 	unlock := s.lockPage(identifier)
 	defer unlock()
 
@@ -240,6 +249,7 @@ func (s *Store) SoftDeletePageBy(id wikipage.PageIdentifier, deletedBy string, i
 		return err
 	}
 
+	deleted = true
 	return nil
 }
 
@@ -291,6 +301,15 @@ func (s *Store) RestorePage(trashID string) error {
 	}
 	identifier := metadata.Identifier
 
+	restored := false
+	// Registered BEFORE lockPage so LIFO defer order runs unlock() first and
+	// notifies listeners after the per-page lock is released.
+	defer func() {
+		if restored {
+			s.notifyPageChanged(wikipage.PageIdentifier(identifier))
+		}
+	}()
+
 	unlock := s.lockPage(identifier)
 	defer unlock()
 
@@ -316,6 +335,7 @@ func (s *Store) RestorePage(trashID string) error {
 		return fmt.Errorf("remove restored trash directory: %w", err)
 	}
 
+	restored = true
 	return nil
 }
 

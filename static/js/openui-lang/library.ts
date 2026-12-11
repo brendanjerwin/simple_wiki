@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@8`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@9`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -36,7 +36,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@8';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@9';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -3402,6 +3402,18 @@ function buildLibrary(): Library {
   }),
  });
 
+ const CallAction = defineAction({
+  name: 'Call',
+  description:
+   'Invoke an allowlisted wiki tool directly from an action without an assistant round-trip '
+   + '(e.g. @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, merge: { status: "out" } })). '
+   + 'Self-page mutations pin page to the host page; remaining Action([...]) steps halt on failure.',
+  params: z.object({
+   tool: z.string(),
+   args: z.record(z.string(), z.unknown()).optional(),
+  }),
+ });
+
  const Pluck = defineFunction({
   name: 'Pluck',
   description: 'Extracts a named field from each object in an array (e.g. @Pluck(fm.frontmatter.pantry.items, "name")). Supports dot-separated field paths and omits missing/null values.',
@@ -3490,7 +3502,7 @@ function buildLibrary(): Library {
    CopyButton,
   ],
   functions: [Pluck],
-  actions: [Beep, CopyAction, SpeakAction, NotifyAction],
+  actions: [Beep, CopyAction, SpeakAction, NotifyAction, CallAction],
   root: WIKI_ROOT_COMPONENT,
   id: WIKI_LIBRARY_VERSION,
  });
@@ -3517,6 +3529,8 @@ export const WIKI_TOOLS: ToolDescriptor[] = [
  'api_v1_PageAppStateService_GetPageAppState',
  'api_v1_PageAppStateService_MergePageAppState',
  'api_v1_PageAppStateService_DeletePageAppState',
+ 'api_v1_Frontmatter_MergeFrontmatter',
+ 'api_v1_Frontmatter_PatchFrontmatter',
  'api_v1_PageAppService_GetPageApp',
  'api_v1_PageHistoryService_ListPageVersions',
  'api_v1_SearchService_SearchContent',
@@ -3534,10 +3548,7 @@ export const WIKI_TOOLS: ToolDescriptor[] = [
  */
 interface LibraryActionDef {
  description?: string;
- params?: {
-  properties?: Record<string, { type?: string }>;
-  required?: string[];
- };
+ params?: Record<string, unknown>;
 }
 
 /**
@@ -3548,11 +3559,27 @@ interface LibraryActionDef {
  * need their signatures inlined the same way components get `${name}`.
  */
 function buildSignatureFromAction(name: string, def: LibraryActionDef): string {
- const props = def.params?.properties ?? {};
- const required: string[] = Array.isArray(def.params?.required) ? def.params.required : [];
+ const rawProps = def.params?.['properties'];
+ const props: Record<string, unknown> = rawProps != null && typeof rawProps === 'object' && !Array.isArray(rawProps)
+  ? Object.fromEntries(Object.entries(rawProps))
+  : {};
+ const rawRequired = def.params?.['required'];
+ const required: string[] = Array.isArray(rawRequired)
+  ? rawRequired.filter((item): item is string => typeof item === 'string')
+  : [];
  const args = Object.entries(props).map(([param, schema]) => {
   const optional = required.includes(param) ? '' : '?';
-  const kind = schema.type === 'number' ? 'number' : 'string';
+  const schemaType = schema != null && typeof schema === 'object' && 'type' in schema
+   ? schema.type
+   : undefined;
+  let kind = 'string';
+  if (schemaType === 'number') {
+   kind = 'number';
+  } else if (schemaType === 'object') {
+   kind = 'object';
+  } else if (schemaType === 'boolean') {
+   kind = 'boolean';
+  }
   return `${param}${optional}: ${kind}`;
  });
  return args.length > 0 ? `${name}(${args.join(', ')})` : `${name}()`;
@@ -3562,6 +3589,7 @@ let cachedPrompt: string | undefined;
 
 export function generateWikiSystemPrompt(): string {
  const wikiFunctions = wikiLibrary.toSpec().functions;
+ const wikiSchema = wikiLibrary.toJSONSchema();
  cachedPrompt ??= generateSystemPrompt({
   library: {
    id: wikiLibrary.id ?? WIKI_LIBRARY_VERSION,
@@ -3573,13 +3601,16 @@ export function generateWikiSystemPrompt(): string {
     ]),
    ),
    actions: Object.fromEntries(
-    Object.entries(wikiLibrary.actions ?? {}).map(([name, def]) => [
+    Object.entries(wikiSchema.actions ?? {}).map(([name, def]) => [
      name,
-     { signature: buildSignatureFromAction(name, def), description: def.description },
+     {
+      signature: buildSignatureFromAction(name, def),
+      ...(def.description !== undefined ? { description: def.description } : {}),
+     },
     ]),
    ),
    ...(wikiFunctions ? { functions: wikiFunctions } : {}),
-   schema: wikiLibrary.toJSONSchema(),
+   schema: wikiSchema,
   },
   promptOptions: {
    tools: WIKI_TOOLS,

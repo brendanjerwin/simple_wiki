@@ -93,11 +93,19 @@ export interface RenderedPageApp {
  stateDeclarations: Record<string, unknown>;
 }
 
+/** Active parsed Query() statement with its resolved tool name and args. */
+export interface ActiveQueryBinding {
+ statementId: string;
+ toolName: string;
+ args: Record<string, unknown>;
+}
+
 /**
  * Renderer handle: `render(source, persistedState)` renders one program;
  * `store` is the live lang-core store (source of truth for flushes);
  * `queryManager` tracks Query()/Mutation() results (subscribe for repaints);
- * `refetch` invalidates queries.
+ * `refetch` invalidates queries; `fireMutation` runs a Mutation() statement;
+ * `getActiveQueries` lists currently registered Query() calls and their args.
  */
 export interface WikiPageAppRuntime {
  render(source: string, persistedState: Record<string, unknown>): RenderedPageApp;
@@ -105,6 +113,10 @@ export interface WikiPageAppRuntime {
  queryManager: QueryManager;
  /** Evaluate a raw AST node (a @Set step's valueAST) against the live store. */
  evaluateStepValue(ast: unknown, extraScope?: Record<string, unknown>): unknown;
+ /** Execute a declared Mutation() statement against the live store and query snapshot. */
+ fireMutation(statementId: string): Promise<boolean>;
+ /** List active Query() statements and their resolved tool names/args. */
+ getActiveQueries(): ActiveQueryBinding[];
  refetch(statementIds?: string[]): void;
 }
 
@@ -239,11 +251,37 @@ export function generateWikiPageAppRenderer(
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- parser-produced AST node; no runtime discriminator exists
     return evaluate(ast as ASTNode, evaluationContext);
    },
-  refetch: (statementIds?: string[]) => {
-   queryManager.invalidate(statementIds);
-   actionContext.rerun(statementIds);
-  },
- };
+   fireMutation: async (statementId: string): Promise<boolean> => {
+    const mn = lastResult?.mutationStatements.find((m) => m.statementId === statementId);
+    if (!mn) return false;
+    const evaluationContext = buildEvaluationContext();
+    const rawArgs = mn.argsAST ? evaluate(mn.argsAST, evaluationContext) : {};
+    const evaluatedArgs = isPlainArgsRecord(rawArgs) ? rawArgs : {};
+    return queryManager.fireMutation(statementId, evaluatedArgs);
+   },
+   getActiveQueries: (): ActiveQueryBinding[] => {
+    if (lastResult == null) return [];
+    const active: ActiveQueryBinding[] = [];
+    for (const stmt of lastResult.queryStatements) {
+     const call = queryManager.getCall?.(stmt.statementId);
+     if (call == null) continue;
+     active.push({
+      statementId: stmt.statementId,
+      toolName: call.toolName,
+      args: isPlainArgsRecord(call.args) ? call.args : {},
+     });
+    }
+    return active;
+   },
+   refetch: (statementIds?: string[]) => {
+    queryManager.invalidate(statementIds);
+    actionContext.rerun(statementIds);
+   },
+  };
+ }
+
+function isPlainArgsRecord(value: unknown): value is Record<string, unknown> {
+ return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

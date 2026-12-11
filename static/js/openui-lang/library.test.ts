@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@8 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@8');
+ it('should export the wiki-core@9 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@9');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
@@ -825,9 +825,11 @@ describe('wiki library prompt', () => {
  });
 
  it('should derive its tools from a pinned allowlist', () => {
-  expect(WIKI_TOOLS).to.have.lengthOf(11);
+  expect(WIKI_TOOLS).to.have.lengthOf(13);
   expect(WIKI_TOOLS).to.include('api_v1_PageManagementService_ReadPageOutline');
   expect(WIKI_TOOLS).to.include('api_v1_PageAppStateService_MergePageAppState');
+  expect(WIKI_TOOLS).to.include('api_v1_Frontmatter_MergeFrontmatter');
+  expect(WIKI_TOOLS).to.include('api_v1_Frontmatter_PatchFrontmatter');
  });
 });
 
@@ -908,6 +910,110 @@ describe('wikiBeepAction', () => {
  it('should list @Beep in the generated system prompt', () => {
   const prompt = generateWikiSystemPrompt();
   expect(prompt).to.include('@Beep');
+ });
+});
+
+describe('wikiCallAction', () => {
+ let parser: Parser;
+
+ beforeEach(() => {
+  parser = createParser(wikiLibrary.toJSONSchema(), WIKI_ROOT_COMPONENT);
+ });
+
+ describe('when parsing @Call with tool name and object args', () => {
+  let evaluatedPlan: { steps: { type: string; name?: string; params?: Record<string, unknown> }[] };
+  let parseErrorCount: number;
+
+  beforeEach(() => {
+   const result = parser.parse([
+    'root = Card("Pantry", [b])',
+    'b = Button("Mark Out", Action([@Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: "Olive Oil" }, merge: { status: "out" } }), @Notify("Done", "success")]))',
+   ].join('\n'));
+   parseErrorCount = result.meta.errors.length;
+   const store = createStore();
+   store.initialize(result.stateDeclarations, {});
+   const evaluated = evaluateRoot(result, {
+    ctx: {
+     getState: (name) => store.get(name),
+     resolveRef: (name) => store.get(name),
+     actions: wikiLibrary.toJSONSchema().actions ?? {},
+    },
+    library: wikiLibrary,
+    store,
+   });
+   const button = (evaluated?.props['children'] as ElementNode[])[0] as ElementNode;
+   evaluatedPlan = button.props['action'] as typeof evaluatedPlan;
+  });
+
+  it('should parse with zero errors', () => {
+   expect(parseErrorCount).to.equal(0);
+  });
+
+  it('should evaluate @Call to a custom_action step with tool and nested args', () => {
+   expect(evaluatedPlan.steps).to.have.lengthOf(2);
+   expect(evaluatedPlan.steps[0]?.type).to.equal('custom_action');
+   expect(evaluatedPlan.steps[0]?.name).to.equal('Call');
+   expect(evaluatedPlan.steps[0]?.params).to.deep.equal({
+    tool: 'api_v1_Frontmatter_PatchFrontmatter',
+    args: {
+     path: 'pantry.items',
+     match: { name: 'Olive Oil' },
+     merge: { status: 'out' },
+    },
+   });
+  });
+
+  it('should preserve subsequent steps in Action([...])', () => {
+   expect(evaluatedPlan.steps[1]?.name).to.equal('Notify');
+  });
+ });
+
+ describe('when @Call is used inside @Each', () => {
+  let firstButtonPlan: { steps: { type: string; name?: string; params?: Record<string, unknown> }[] };
+
+  beforeEach(() => {
+   const result = parser.parse([
+    'items = [{ name: "Milk" }, { name: "Eggs" }]',
+    'rows = @Each(items, "item", Button("Mark " + item.name, @Call("PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, merge: { status: "out" } })))',
+    'root = Card("Pantry", rows)',
+   ].join('\n'));
+   const store = createStore();
+   store.initialize(result.stateDeclarations, {});
+   const evaluated = evaluateRoot(result, {
+    ctx: {
+     getState: (name) => store.get(name),
+     resolveRef: (name) => store.get(name),
+     actions: wikiLibrary.toJSONSchema().actions ?? {},
+    },
+    library: wikiLibrary,
+    store,
+   });
+   const button = (evaluated?.props['children'] as ElementNode[])[0] as ElementNode;
+   firstButtonPlan = button.props['action'] as typeof firstButtonPlan;
+  });
+
+  it('should substitute loop item fields into @Call args', () => {
+   expect(firstButtonPlan.steps[0]?.params).to.deep.equal({
+    tool: 'PatchFrontmatter',
+    args: {
+     path: 'pantry.items',
+     match: { name: 'Milk' },
+     merge: { status: 'out' },
+    },
+   });
+  });
+ });
+
+ describe('system prompt documentation', () => {
+  let prompt: string;
+
+  beforeEach(() => {
+   prompt = generateWikiSystemPrompt();
+  });
+
+  it('should include @Call with object args signature', () => {
+   expect(prompt).to.include('@Call(tool: string, args?: object)');
+  });
  });
 });
 

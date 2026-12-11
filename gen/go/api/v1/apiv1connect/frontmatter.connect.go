@@ -35,6 +35,9 @@ const (
 	// FrontmatterRemoveKeyAtPathProcedure is the procedure name of the Frontmatter's RemoveKeyAtPath
 	// RPC.
 	FrontmatterRemoveKeyAtPathProcedure = "/api.v1.Frontmatter/RemoveKeyAtPath"
+	// FrontmatterPatchFrontmatterProcedure is the procedure name of the Frontmatter's PatchFrontmatter
+	// RPC.
+	FrontmatterPatchFrontmatterProcedure = "/api.v1.Frontmatter/PatchFrontmatter"
 )
 
 var (
@@ -66,6 +69,13 @@ var (
 			Procedure:  FrontmatterRemoveKeyAtPathProcedure,
 		}
 	})
+	frontmatterPatchFrontmatterSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_frontmatter_proto.Services().ByName("Frontmatter").Methods().ByName("PatchFrontmatter"),
+			Procedure:  FrontmatterPatchFrontmatterProcedure,
+		}
+	})
 )
 
 // FrontmatterClient is a client for the api.v1.Frontmatter service.
@@ -78,6 +88,8 @@ type FrontmatterClient interface {
 	ReplaceFrontmatter(context.Context, *v1.ReplaceFrontmatterRequest) (*v1.ReplaceFrontmatterResponse, error)
 	// RemoveKeyAtPath — see (api.v1.description).
 	RemoveKeyAtPath(context.Context, *v1.RemoveKeyAtPathRequest) (*v1.RemoveKeyAtPathResponse, error)
+	// PatchFrontmatter — see (api.v1.description).
+	PatchFrontmatter(context.Context, *v1.PatchFrontmatterRequest) (*v1.PatchFrontmatterResponse, error)
 }
 
 // NewFrontmatterClient constructs a client for the api.v1.Frontmatter service. Multiple service
@@ -96,6 +108,8 @@ type FrontmatterHandler interface {
 	ReplaceFrontmatter(context.Context, *v1.ReplaceFrontmatterRequest) (*v1.ReplaceFrontmatterResponse, error)
 	// RemoveKeyAtPath — see (api.v1.description).
 	RemoveKeyAtPath(context.Context, *v1.RemoveKeyAtPathRequest) (*v1.RemoveKeyAtPathResponse, error)
+	// PatchFrontmatter — see (api.v1.description).
+	PatchFrontmatter(context.Context, *v1.PatchFrontmatterRequest) (*v1.PatchFrontmatterResponse, error)
 }
 
 // RegisterFrontmatterHandler registers svc as the api.v1.Frontmatter implementation on server.
@@ -106,6 +120,7 @@ func RegisterFrontmatterHandler(server *connect.Server, svc FrontmatterHandler) 
 		connect.Method{Spec: frontmatterMergeFrontmatterSpec(), Handler: adapter.mergeFrontmatter},
 		connect.Method{Spec: frontmatterReplaceFrontmatterSpec(), Handler: adapter.replaceFrontmatter},
 		connect.Method{Spec: frontmatterRemoveKeyAtPathSpec(), Handler: adapter.removeKeyAtPath},
+		connect.Method{Spec: frontmatterPatchFrontmatterSpec(), Handler: adapter.patchFrontmatter},
 	)
 }
 
@@ -126,6 +141,10 @@ func (UnimplementedFrontmatterHandler) ReplaceFrontmatter(context.Context, *v1.R
 
 func (UnimplementedFrontmatterHandler) RemoveKeyAtPath(context.Context, *v1.RemoveKeyAtPathRequest) (*v1.RemoveKeyAtPathResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.Frontmatter.RemoveKeyAtPath is not implemented")
+}
+
+func (UnimplementedFrontmatterHandler) PatchFrontmatter(context.Context, *v1.PatchFrontmatterRequest) (*v1.PatchFrontmatterResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.Frontmatter.PatchFrontmatter is not implemented")
 }
 
 type frontmatterClient struct {
@@ -159,6 +178,14 @@ func (c *frontmatterClient) ReplaceFrontmatter(ctx context.Context, req *v1.Repl
 func (c *frontmatterClient) RemoveKeyAtPath(ctx context.Context, req *v1.RemoveKeyAtPathRequest) (*v1.RemoveKeyAtPathResponse, error) {
 	var res v1.RemoveKeyAtPathResponse
 	if err := c.client.CallUnary(ctx, frontmatterRemoveKeyAtPathSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *frontmatterClient) PatchFrontmatter(ctx context.Context, req *v1.PatchFrontmatterRequest) (*v1.PatchFrontmatterResponse, error) {
+	var res v1.PatchFrontmatterResponse
+	if err := c.client.CallUnary(ctx, frontmatterPatchFrontmatterSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -208,6 +235,18 @@ func (h frontmatterHandler) removeKeyAtPath(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.RemoveKeyAtPath(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h frontmatterHandler) patchFrontmatter(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PatchFrontmatterRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PatchFrontmatter(ctx, &req)
 	if err != nil {
 		return err
 	}

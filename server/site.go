@@ -1097,6 +1097,12 @@ func (s *Site) GetJobQueueCoordinator() *jobs.JobQueueCoordinator {
 	return s.JobQueueCoordinator
 }
 
+// SubscribePageChanges registers a listener fired after any persisted page
+// write, soft-delete, or restore succeeds in the page store.
+func (s *Site) SubscribePageChanges(listener func(wikipage.PageIdentifier)) func() {
+	return s.ensureStore().SubscribePageChanges(listener)
+}
+
 // ReadOrInitPageForTesting exposes the readOrInitPage functionality for testing.
 // This should only be used in tests.
 func (s *Site) ReadOrInitPageForTesting(requestedIdentifier string, req *http.Request) (*wikipage.Page, error) {

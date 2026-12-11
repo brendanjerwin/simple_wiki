@@ -14,6 +14,7 @@ import (
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
+	"github.com/brendanjerwin/simple_wiki/wikiidentifiers"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
 	"github.com/pelletier/go-toml/v2"
 	"google.golang.org/grpc/codes"
@@ -30,15 +31,17 @@ const (
 	// help page teaches and every page app is stamped against.
 	// internal/grpc/api/v1/page_app_test.go pins it to WIKI_LIBRARY_VERSION
 	// in static/js/openui-lang/library.ts so the two cannot drift.
-	PageAppLibrary = "wiki-core@8"
+	PageAppLibrary = "wiki-core@9"
 )
 
 const (
-	pageAppErrPageRequired = "page is required"
-	pageAppErrReadFailed   = "failed to read page: %v"
-	pageAppHundredPercent  = 100
-	pageAppWikiRootKey     = "wiki"
-	mdNewline              = "\n"
+	pageAppErrPageRequired  = "page is required"
+	pageAppErrReadFailed    = "failed to read page: %v"
+	pageAppHundredPercent   = 100
+	pageAppWikiRootKey      = "wiki"
+	pageAppStampVersion     = "version"
+	pageAppStampVersionHash = "version_hash"
+	mdNewline               = "\n"
 )
 
 // page app program limits. The Go validator's floor: reject gross
@@ -116,15 +119,24 @@ func newWatcherRegistry[T any]() *watcherRegistry[T] {
 	return &watcherRegistry[T]{subs: make(map[wikipage.PageIdentifier]map[chan T]struct{})}
 }
 
+func canonicalWatchPageKey(page wikipage.PageIdentifier) wikipage.PageIdentifier {
+	munged, err := wikiidentifiers.MungeIdentifier(string(page))
+	if err != nil {
+		return wikipage.PageIdentifier(strings.ToLower(string(page)))
+	}
+	return wikipage.PageIdentifier(munged)
+}
+
 // subscribe returns a buffered channel that will receive future events
 // for the given page only.
 func (r *watcherRegistry[T]) subscribe(page wikipage.PageIdentifier) chan T {
+	key := canonicalWatchPageKey(page)
 	ch := make(chan T, 32)
 	r.mu.Lock()
-	pageSubs, ok := r.subs[page]
+	pageSubs, ok := r.subs[key]
 	if !ok {
 		pageSubs = make(map[chan T]struct{})
-		r.subs[page] = pageSubs
+		r.subs[key] = pageSubs
 	}
 	pageSubs[ch] = struct{}{}
 	r.mu.Unlock()
@@ -133,11 +145,12 @@ func (r *watcherRegistry[T]) subscribe(page wikipage.PageIdentifier) chan T {
 
 // unsubscribe removes a subscriber (called when its stream ends).
 func (r *watcherRegistry[T]) unsubscribe(page wikipage.PageIdentifier, ch chan T) {
+	key := canonicalWatchPageKey(page)
 	r.mu.Lock()
-	if pageSubs, ok := r.subs[page]; ok {
+	if pageSubs, ok := r.subs[key]; ok {
 		delete(pageSubs, ch)
 		if len(pageSubs) == 0 {
-			delete(r.subs, page)
+			delete(r.subs, key)
 		}
 	}
 	r.mu.Unlock()
@@ -146,9 +159,10 @@ func (r *watcherRegistry[T]) unsubscribe(page wikipage.PageIdentifier, ch chan T
 // publish delivers an event to every current subscriber of the page
 // without blocking.
 func (r *watcherRegistry[T]) publish(page wikipage.PageIdentifier, event T) {
+	key := canonicalWatchPageKey(page)
 	r.mu.Lock()
 	var subs []chan T
-	if pageSubs, ok := r.subs[page]; ok {
+	if pageSubs, ok := r.subs[key]; ok {
 		subs = make([]chan T, 0, len(pageSubs))
 		for ch := range pageSubs {
 			subs = append(subs, ch)
@@ -165,6 +179,10 @@ func (r *watcherRegistry[T]) publish(page wikipage.PageIdentifier, event T) {
 	}
 }
 
+// pageDataSignal is the unit event sent through dataWatch whenever a page's
+// persisted content or frontmatter changes.
+type pageDataSignal struct{}
+
 // pageAppMutator owns every mutation of a page's page app program. It
 // serializes concurrent Set/Clear on the same page (the page-lock the
 // page store holds inside ModifyMarkdown covers the frontmatter read-
@@ -174,6 +192,7 @@ type pageAppMutator struct {
 	pages      wikipage.PageReaderMutator
 	stateWatch *watcherRegistry[*apiv1.WatchPageAppStateResponse]
 	progWatch  *watcherRegistry[*apiv1.WatchPageAppResponse]
+	dataWatch  *watcherRegistry[pageDataSignal]
 	mu         sync.Mutex
 }
 
@@ -224,13 +243,42 @@ func (a *pageAppMutator) requirePageAppAccess(ctx context.Context, page wikipage
 	return requireAuthorized(ctx, a.pages, page)
 }
 
+// readDataVersionHash computes the whole-page hash (frontmatter + markdown,
+// excluding wiki.page_app_state) used by WatchPageApp DATA_CHANGED events so
+// app-state flushes never trigger spurious query refetches.
+func (a *pageAppMutator) readDataVersionHash(page wikipage.PageIdentifier) (string, bool, error) {
+	_, markdown, mdErr := a.pages.ReadMarkdown(page)
+	if mdErr != nil {
+		if os.IsNotExist(mdErr) {
+			return "", false, nil
+		}
+		return "", false, mdErr
+	}
+	_, fm, fmErr := a.pages.ReadFrontMatter(page)
+	if fmErr != nil && !os.IsNotExist(fmErr) {
+		return "", false, fmErr
+	}
+	return computePageHash(fm, markdown), true, nil
+}
+
 // newPageAppMutator constructs the page app funnel over a page store.
 func newPageAppMutator(pages wikipage.PageReaderMutator) *pageAppMutator {
 	return &pageAppMutator{
 		pages:      pages,
 		progWatch:  newWatcherRegistry[*apiv1.WatchPageAppResponse](),
 		stateWatch: newWatcherRegistry[*apiv1.WatchPageAppStateResponse](),
+		dataWatch:  newWatcherRegistry[pageDataSignal](),
 	}
+}
+
+// notifyPageDataChanged wakes active WatchPageApp and WatchPage streams for
+// page so they can check whether the data version hash advanced.
+func (s *Server) notifyPageDataChanged(page wikipage.PageIdentifier) {
+	mut, err := s.getPageAppMutator()
+	if err != nil {
+		return
+	}
+	mut.dataWatch.publish(page, pageDataSignal{})
 }
 
 // getPageAppMutator returns the server's page app funnel, constructing a
@@ -308,10 +356,10 @@ func (s *Server) GetPageApp(ctx context.Context, req *apiv1.GetPageAppRequest) (
 	resp := &apiv1.GetPageAppResponse{
 		Source:  source,
 		Lang:    stampString(stamps, "lang", PageAppLangOpenuiLang),
-		Version: stampInt(stamps, "version", 0),
+		Version: stampInt(stamps, pageAppStampVersion, 0),
 		Library: stampString(stamps, "library", PageAppLibrary),
 	}
-	if hash, ok := stamps["version_hash"].(string); ok {
+	if hash, ok := stamps[pageAppStampVersionHash].(string); ok {
 		resp.VersionHash = hash
 	}
 	if t, ok := readStampTime(stamps, "updated_at"); ok {
@@ -392,13 +440,17 @@ func (s *Server) SetPageApp(ctx context.Context, req *apiv1.SetPageAppRequest) (
 
 	identity := tailscale.IdentityFromContext(ctx)
 
-	var result *apiv1.SetPageAppResponse
+	var (
+		result   *apiv1.SetPageAppResponse
+		dataHash string
+	)
 	modifyErr := mutatePageMarkdown(mut.pages, page, identity, func(currentFM wikipage.FrontMatter, currentMarkdown wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
 		newFM, newMD, rpcResponse, err := applySetPageApp(currentFM, currentMarkdown, req, identity)
 		if err != nil {
 			return nil, "", err
 		}
 		result = rpcResponse
+		dataHash = computePageHash(newFM, newMD)
 		return newFM, newMD, nil
 	})
 	if modifyErr != nil {
@@ -407,10 +459,11 @@ func (s *Server) SetPageApp(ctx context.Context, req *apiv1.SetPageAppRequest) (
 	// The UPDATED watch event is fully derivable from the RPC response.
 	if result != nil {
 		s.pageAppMutator.progWatch.publish(page, &apiv1.WatchPageAppResponse{
-			Kind:        apiv1.WatchPageAppResponse_UPDATED,
-			Source:      req.GetSource(),
-			Version:     result.GetVersion(),
-			VersionHash: result.GetVersionHash(),
+			Kind:            apiv1.WatchPageAppResponse_UPDATED,
+			Source:          req.GetSource(),
+			Version:         result.GetVersion(),
+			VersionHash:     result.GetVersionHash(),
+			DataVersionHash: dataHash,
 		})
 	}
 	return result, nil
@@ -462,12 +515,12 @@ func applySetPageApp(
 		return nil, "", nil, guardErr
 	}
 
-	nextVersion := stampInt(stamps, "version", 0) + 1
+	nextVersion := stampInt(stamps, pageAppStampVersion, 0) + 1
 	newHash := pageAppVersionHash(storedSource)
 
 	stamps["lang"] = PageAppLangOpenuiLang
-	stamps["version"] = nextVersion
-	stamps["version_hash"] = newHash
+	stamps[pageAppStampVersion] = nextVersion
+	stamps[pageAppStampVersionHash] = newHash
 	stamps["library"] = PageAppLibrary
 	// RFC3339 string, not time.Time: the frontmatter indexer rejects
 	// non-scalar values (a time.Time left whole pages unindexed — see e2e).
@@ -525,8 +578,9 @@ func (s *Server) ClearPageApp(ctx context.Context, req *apiv1.ClearPageAppReques
 		newMD := stripPageAppFences(string(currentMarkdown))
 
 		publishEvent = &apiv1.WatchPageAppResponse{
-			Kind:        apiv1.WatchPageAppResponse_CLEARED,
-			VersionHash: currentHash,
+			Kind:            apiv1.WatchPageAppResponse_CLEARED,
+			VersionHash:     currentHash,
+			DataVersionHash: computePageHash(newFM, wikipage.Markdown(newMD)),
 		}
 		return newFM, wikipage.Markdown(newMD), nil
 	})
@@ -556,25 +610,15 @@ func (s *Server) WatchPageApp(req *apiv1.WatchPageAppRequest, stream apiv1.PageA
 
 	ch := mut.progWatch.subscribe(page)
 	defer mut.progWatch.unsubscribe(page, ch)
+	dataCh := mut.dataWatch.subscribe(page)
+	defer mut.dataWatch.unsubscribe(page, dataCh)
 
-	// Subscribe BEFORE the snapshot: an accepted SetPageApp landing
-	// between the snapshot read and subscription would otherwise be
-	// silently lost. The version-hash guard drops the redundant replay.
-	source, stamps, found, err := mut.getCurrentPageApp(page)
-	if err != nil && !os.IsNotExist(err) {
-		return status.Errorf(codes.Internal, "failed to read current page app: %v", err)
-	}
-	var lastHash string
-	if found {
-		lastHash = stampString(stamps, "version_hash", "")
-		if err := stream.Send(&apiv1.WatchPageAppResponse{
-			Kind:        apiv1.WatchPageAppResponse_INITIAL,
-			Source:      source,
-			Version:     stampInt(stamps, "version", 0),
-			VersionHash: lastHash,
-		}); err != nil {
-			return err
-		}
+	// Subscribe BEFORE the snapshot: an accepted SetPageApp or page data
+	// mutation landing between the snapshot read and subscription would
+	// otherwise be silently lost. The version-hash guards drop redundant replays.
+	lastHash, lastDataHash, err := sendInitialWatchPageAppFrame(stream, mut, page)
+	if err != nil {
+		return err
 	}
 
 	for {
@@ -590,11 +634,101 @@ func (s *Server) WatchPageApp(req *apiv1.WatchPageAppRequest, stream apiv1.PageA
 				continue
 			}
 			lastHash = event.GetVersionHash()
+			if event.GetDataVersionHash() != "" {
+				lastDataHash = event.GetDataVersionHash()
+			}
 			if err := stream.Send(event); err != nil {
 				return err
 			}
+		case <-dataCh:
+			drainPageDataSignals(dataCh)
+			nextHash, sendErr := s.sendDataChangedIfAdvanced(stream, mut, page, lastDataHash)
+			if sendErr != nil {
+				return sendErr
+			}
+			lastDataHash = nextHash
 		}
 	}
+}
+
+func sendInitialWatchPageAppFrame(
+	stream apiv1.PageAppService_WatchPageAppServer,
+	mut *pageAppMutator,
+	page wikipage.PageIdentifier,
+) (progHash, dataHash string, err error) {
+	source, stamps, found, readErr := mut.getCurrentPageApp(page)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return "", "", status.Errorf(codes.Internal, "failed to read current page app: %v", readErr)
+	}
+	dataHash, _, dataErr := mut.readDataVersionHash(page)
+	if dataErr != nil {
+		return "", "", status.Errorf(codes.Internal, "failed to read current page data hash: %v", dataErr)
+	}
+	// Always emit an INITIAL frame on subscribe (even when the page has no
+	// top-level fence, e.g. inline-only or cross-page Query data pages) so
+	// response headers flush immediately and clients receive the baseline
+	// data_version_hash.
+	initial := &apiv1.WatchPageAppResponse{
+		Kind:            apiv1.WatchPageAppResponse_INITIAL,
+		DataVersionHash: dataHash,
+	}
+	if found {
+		progHash = stampString(stamps, pageAppStampVersionHash, "")
+		initial.Source = source
+		initial.Version = stampInt(stamps, pageAppStampVersion, 0)
+		initial.VersionHash = progHash
+	}
+	if sendErr := stream.Send(initial); sendErr != nil {
+		return "", "", sendErr
+	}
+	return progHash, dataHash, nil
+}
+
+func drainPageDataSignals(ch <-chan pageDataSignal) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+func (s *Server) sendDataChangedIfAdvanced(
+	stream apiv1.PageAppService_WatchPageAppServer,
+	mut *pageAppMutator,
+	page wikipage.PageIdentifier,
+	lastDataHash string,
+) (string, error) {
+	currentDataHash, exists, err := mut.readDataVersionHash(page)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("WatchPageApp: failed to read page data hash for %q: %v", page, err)
+		}
+		return lastDataHash, nil
+	}
+	if !exists {
+		if lastDataHash == "" {
+			return lastDataHash, nil
+		}
+		if err := stream.Send(&apiv1.WatchPageAppResponse{
+			Kind:            apiv1.WatchPageAppResponse_DATA_CHANGED,
+			DataVersionHash: "",
+		}); err != nil {
+			return lastDataHash, err
+		}
+		return "", nil
+	}
+	if currentDataHash == lastDataHash {
+		return lastDataHash, nil
+	}
+	if err := stream.Send(&apiv1.WatchPageAppResponse{
+		Kind:            apiv1.WatchPageAppResponse_DATA_CHANGED,
+		DataVersionHash: currentDataHash,
+	}); err != nil {
+		return lastDataHash, err
+	}
+	return currentDataHash, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1082,69 +1216,98 @@ func (s *Server) modifyMarkdownWithPageAppFunnelCtx(
 	mut.mu.Lock()
 	defer mut.mu.Unlock()
 
-	var finalFM wikipage.FrontMatter
+	var (
+		finalFM   wikipage.FrontMatter
+		progEvent *apiv1.WatchPageAppResponse
+	)
 	modErr := mutatePageMarkdown(mut.pages, page, identity, func(currentFM wikipage.FrontMatter, currentMarkdown wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
 		newFM, newMD, err := baseModifier(currentFM, currentMarkdown)
 		if err != nil {
 			return nil, "", err
 		}
-
-		oldSource, _, oldFound := splitPageAppBody(string(currentMarkdown))
-		newSource, _, newFound := splitPageAppBody(string(newMD))
-
-		// Placement guard: fires whenever the write touches the page-app shape.
-		// allow_shrink=true is the only override — an unchanged fence does NOT
-		// auto-bypass the guard (a wipe of ~100% prose with an identical program
-		// is the exact hazard the guard exists for).
-		if (newFound || oldFound) && !allowShrink {
-			if guardErr := checkPageAppProseGuard(string(currentMarkdown), string(newMD)); guardErr != nil {
-				return nil, "", guardErr
-			}
+		outFM, outMD, evt, funnelErr := applyPageAppEditFunnel(currentFM, currentMarkdown, newFM, newMD, identity, allowShrink)
+		if funnelErr != nil {
+			return nil, "", funnelErr
 		}
-
-		// No fence in the candidate: nothing page app-shaped left to
-		// funnel (the guard above already vetted the prose removal). An
-		// existing page app whose fence the write removed keeps its stamps
-		// (they describe the last written program; ClearPageApp is the
-		// explicit removal path that also drops them).
-		if !newFound {
-			finalFM = newFM
-			return newFM, newMD, nil
-		}
-
-		// Unchanged program: ordinary prose edit; stamps stay valid.
-		if oldFound && oldSource == newSource {
-			finalFM = newFM
-			return newFM, newMD, nil
-		}
-
-		// Changed or new fence: run the funnel — validation + restamp,
-		// atomically with the body write (the placement guard already ran
-		// above, on the real body).
-		if err := validatePageAppSource(newSource); err != nil {
-			return nil, "", err
-		}
-
-		stamps, _ := getPageAppStamps(currentFM)
-		if stamps == nil {
-			stamps = map[string]any{}
-		}
-		if identity != nil && !identity.IsAnonymous() {
-			stamps["updated_by"] = identity.LoginName()
-			stamps["automated"] = identity.IsAgent()
-		}
-		stamps["lang"] = PageAppLangOpenuiLang
-		stamps["version"] = stampInt(stamps, "version", 0) + 1
-		stamps["version_hash"] = pageAppVersionHash(newSource)
-		stamps["library"] = PageAppLibrary
-		// RFC3339 string (see SetPageApp's stamp write for the indexer rationale).
-		stamps["updated_at"] = time.Now().UTC().Format(time.RFC3339)
-
-		finalFM = setWikiSubtree(newFM, "page_app", stamps)
-		return finalFM, newMD, nil
+		finalFM = outFM
+		progEvent = evt
+		return outFM, outMD, nil
 	})
 	if modErr != nil {
 		return nil, modErr
 	}
+	if progEvent != nil {
+		mut.progWatch.publish(page, progEvent)
+	}
+	s.notifyPageDataChanged(page)
 	return finalFM, nil
+}
+
+// applyPageAppEditFunnel runs the edit-path placement guard, validation, and
+// stamp update for a candidate body write and returns any WatchPageApp event
+// to publish after persistence succeeds.
+// revive:disable-next-line:flag-parameter -- allowShrink IS the allow_shrink request field
+func applyPageAppEditFunnel(
+	currentFM wikipage.FrontMatter,
+	currentMarkdown wikipage.Markdown,
+	newFM wikipage.FrontMatter,
+	newMD wikipage.Markdown,
+	identity wikipage.Identity,
+	allowShrink bool,
+) (wikipage.FrontMatter, wikipage.Markdown, *apiv1.WatchPageAppResponse, error) {
+	oldSource, _, oldFound := splitPageAppBody(string(currentMarkdown))
+	newSource, _, newFound := splitPageAppBody(string(newMD))
+
+	if (newFound || oldFound) && !allowShrink {
+		if guardErr := checkPageAppProseGuard(string(currentMarkdown), string(newMD)); guardErr != nil {
+			return nil, "", nil, guardErr
+		}
+	}
+
+	if !newFound {
+		var evt *apiv1.WatchPageAppResponse
+		if oldFound {
+			evt = &apiv1.WatchPageAppResponse{
+				Kind:            apiv1.WatchPageAppResponse_CLEARED,
+				VersionHash:     pageAppVersionHash(oldSource),
+				DataVersionHash: computePageHash(newFM, newMD),
+			}
+		}
+		return newFM, newMD, evt, nil
+	}
+
+	if oldFound && oldSource == newSource {
+		return newFM, newMD, nil, nil
+	}
+
+	if err := validatePageAppSource(newSource); err != nil {
+		return nil, "", nil, err
+	}
+
+	stamps, _ := getPageAppStamps(currentFM)
+	if stamps == nil {
+		stamps = map[string]any{}
+	}
+	if identity != nil && !identity.IsAnonymous() {
+		stamps["updated_by"] = identity.LoginName()
+		stamps["automated"] = identity.IsAgent()
+	}
+	nextVersion := stampInt(stamps, pageAppStampVersion, 0) + 1
+	newHash := pageAppVersionHash(newSource)
+	stamps["lang"] = PageAppLangOpenuiLang
+	stamps[pageAppStampVersion] = nextVersion
+	stamps[pageAppStampVersionHash] = newHash
+	stamps["library"] = PageAppLibrary
+	// RFC3339 string (see SetPageApp's stamp write for the indexer rationale).
+	stamps["updated_at"] = time.Now().UTC().Format(time.RFC3339)
+
+	finalFM := setWikiSubtree(newFM, "page_app", stamps)
+	evt := &apiv1.WatchPageAppResponse{
+		Kind:            apiv1.WatchPageAppResponse_UPDATED,
+		Source:          newSource,
+		Version:         nextVersion,
+		VersionHash:     newHash,
+		DataVersionHash: computePageHash(finalFM, newMD),
+	}
+	return finalFM, newMD, evt, nil
 }

@@ -837,4 +837,125 @@ describe('PageAutoRefresh', () => {
       });
     });
   });
+
+  describe('preserving wiki-page-app-host during refreshPageContent', () => {
+    describe('when prose changes around a mounted top-level wiki-page-app-host', () => {
+      let el: PageAutoRefresh;
+      let renderedDiv: HTMLDivElement;
+      let originalHost: HTMLElement;
+
+      beforeEach(async () => {
+        const mockHtml = '<html><body><div id="rendered"><wiki-page-app-host page="pantry"></wiki-page-app-host><p>Updated Prose</p></div></body></html>';
+        fetchStub.resolves(new Response(mockHtml, { status: 200 }));
+
+        renderedDiv = document.createElement('div');
+        renderedDiv.id = 'rendered';
+        originalHost = document.createElement('wiki-page-app-host');
+        originalHost.setAttribute('page', 'pantry');
+        renderedDiv.appendChild(originalHost);
+        const oldProse = document.createElement('p');
+        oldProse.textContent = 'Old Prose';
+        renderedDiv.appendChild(oldProse);
+        document.body.appendChild(renderedDiv);
+
+        el = document.createElement('page-auto-refresh') as PageAutoRefresh;
+        sinon.stub(el as unknown as { startWatching: () => void }, 'startWatching');
+        document.body.appendChild(el);
+        await el.updateComplete;
+
+        await (el as unknown as { refreshPageContent: () => Promise<void> }).refreshPageContent();
+      });
+
+      afterEach(() => {
+        el.remove();
+        renderedDiv.remove();
+        sinon.restore();
+      });
+
+      it('should keep the exact same top-level wiki-page-app-host DOM node mounted', () => {
+        const currentHost = renderedDiv.querySelector('wiki-page-app-host');
+        expect(currentHost).to.equal(originalHost);
+      });
+
+      it('should update the surrounding prose content', () => {
+        expect(renderedDiv.textContent).to.include('Updated Prose');
+        expect(renderedDiv.textContent).to.not.include('Old Prose');
+      });
+    });
+
+    describe('when only frontmatter changed and prose HTML is unchanged on an inline-app page', () => {
+      let el: PageAutoRefresh;
+      let renderedDiv: HTMLDivElement;
+      let originalInlineHost: HTMLElement;
+
+      beforeEach(async () => {
+        // Server renders inline="true", whereas upgraded Lit reflects boolean inline as inline="".
+        const fetchedBody = '<p>Static Prose</p><wiki-page-app-host page="pantry" inline="true" data-source-b64="YWJj"></wiki-page-app-host>';
+        fetchStub.resolves(new Response(`<html><body><div id="rendered">${fetchedBody}</div></body></html>`, { status: 200 }));
+
+        renderedDiv = document.createElement('div');
+        renderedDiv.id = 'rendered';
+        renderedDiv.innerHTML = '<p>Static Prose</p><wiki-page-app-host page="pantry" inline="" data-source-b64="YWJj"></wiki-page-app-host>';
+        originalInlineHost = renderedDiv.querySelector('wiki-page-app-host[inline]') as HTMLElement;
+        document.body.appendChild(renderedDiv);
+
+        el = document.createElement('page-auto-refresh') as PageAutoRefresh;
+        sinon.stub(el as unknown as { startWatching: () => void }, 'startWatching');
+        document.body.appendChild(el);
+        await el.updateComplete;
+
+        await (el as unknown as { refreshPageContent: () => Promise<void> }).refreshPageContent();
+      });
+
+      afterEach(() => {
+        el.remove();
+        renderedDiv.remove();
+        sinon.restore();
+      });
+
+      it('should preserve the exact inline host node across inline="" vs inline="true" comparison', () => {
+        expect(renderedDiv.querySelector('wiki-page-app-host[inline]')).to.equal(originalInlineHost);
+      });
+    });
+
+    describe('when a page has both a top-level host and a live inline host with unchanged prose', () => {
+      let el: PageAutoRefresh;
+      let renderedDiv: HTMLDivElement;
+      let originalTopHost: HTMLElement;
+      let originalInlineHost: HTMLElement;
+
+      beforeEach(async () => {
+        const fetchedBody = '<wiki-page-app-host page="pantry"></wiki-page-app-host><p>Static</p><wiki-page-app-host page="pantry" inline="true" data-source-b64="YWJj"></wiki-page-app-host>';
+        fetchStub.resolves(new Response(`<html><body><div id="rendered">${fetchedBody}</div></body></html>`, { status: 200 }));
+
+        renderedDiv = document.createElement('div');
+        renderedDiv.id = 'rendered';
+        renderedDiv.innerHTML = '<wiki-page-app-host page="pantry"></wiki-page-app-host><p>Static</p><wiki-page-app-host page="pantry" inline="" data-source-b64="YWJj"></wiki-page-app-host>';
+        originalTopHost = renderedDiv.querySelector('wiki-page-app-host:not([inline])') as HTMLElement;
+        originalInlineHost = renderedDiv.querySelector('wiki-page-app-host[inline]') as HTMLElement;
+        document.body.appendChild(renderedDiv);
+
+        el = document.createElement('page-auto-refresh') as PageAutoRefresh;
+        sinon.stub(el as unknown as { startWatching: () => void }, 'startWatching');
+        document.body.appendChild(el);
+        await el.updateComplete;
+
+        await (el as unknown as { refreshPageContent: () => Promise<void> }).refreshPageContent();
+      });
+
+      afterEach(() => {
+        el.remove();
+        renderedDiv.remove();
+        sinon.restore();
+      });
+
+      it('should preserve the top-level host node', () => {
+        expect(renderedDiv.querySelector('wiki-page-app-host:not([inline])')).to.equal(originalTopHost);
+      });
+
+      it('should preserve the inline host node', () => {
+        expect(renderedDiv.querySelector('wiki-page-app-host[inline]')).to.equal(originalInlineHost);
+      });
+    });
+  });
 });

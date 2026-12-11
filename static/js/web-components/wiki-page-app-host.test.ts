@@ -6,7 +6,7 @@
  * connectedCallback fires — no real network calls ever happen.
  */
 import { expect } from '@open-wc/testing';
-import { stub, type SinonStub } from 'sinon';
+import { stub, useFakeTimers, type SinonFakeTimers, type SinonStub } from 'sinon';
 import { create } from '@bufbuild/protobuf';
 import { ConnectError, Code } from '@connectrpc/connect';
 import {
@@ -16,7 +16,14 @@ import {
  WatchPageAppResponseSchema,
  WatchPageAppResponse_Kind,
  type GetPageAppResponse,
+ type WatchPageAppResponse,
 } from '../gen/api/v1/page_app_pb.js';
+import {
+ GetFrontmatterResponseSchema,
+ MergeFrontmatterResponseSchema,
+ PatchFrontmatterResponseSchema,
+} from '../gen/api/v1/frontmatter_pb.js';
+import { PageDataWatchBus } from './page-data-watch-bus.js';
 import {
  WikiPageAppHost,
 } from './wiki-page-app-host.js';
@@ -1079,6 +1086,616 @@ describe('WikiPageAppHost live Input keystroke reactivity (Issue #1607)', () => 
     expect(mergeCalls).to.have.lengthOf(1);
     expect(mergeCalls[0]?.['$itemName']).to.equal('Eggs');
    });
+  });
+ });
+});
+
+async function flushAsyncMicrotasks(rounds = 8): Promise<void> {
+ for (let i = 0; i < rounds; i += 1) {
+  await Promise.resolve();
+ }
+}
+
+describe('WikiPageAppHost self-page frontmatter mutations (Issue #1623)', () => {
+ type ToolProviderHost = { toolProvider(): { callTool(t: string, a: Record<string, unknown>): Promise<unknown> } };
+
+ describe('when a program invokes MergeFrontmatter or PatchFrontmatter naming another page', () => {
+  let mergeFrontmatterStub: SinonStub;
+  let patchFrontmatterStub: SinonStub;
+  let el: WikiPageAppHost;
+
+  beforeEach(async () => {
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   mergeFrontmatterStub = stub().resolves(create(MergeFrontmatterResponseSchema, { frontmatter: {} }));
+   patchFrontmatterStub = stub().resolves(create(PatchFrontmatterResponseSchema, { frontmatter: {} }));
+   const internal = el as unknown as {
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.frontmatterClient = {
+    mergeFrontmatter: mergeFrontmatterStub,
+    patchFrontmatter: patchFrontmatterStub,
+   };
+   internal.dataWatchBus = new PageDataWatchBus();
+
+   const { callTool } = (el as unknown as ToolProviderHost).toolProvider();
+   await callTool('api_v1_Frontmatter_MergeFrontmatter', {
+    page: 'secret_other_page',
+    frontmatter: { pantry: { last_checked: '2026-12-11' } },
+   });
+   await callTool('api_v1_Frontmatter_PatchFrontmatter', {
+    page: 'secret_other_page',
+    path: 'pantry.items',
+    match: { name: 'Olive Oil' },
+    merge: { status: 'out' },
+   });
+   await callTool('api_v1_Frontmatter_PatchFrontmatter', {
+    page: 'secret_other_page',
+    patches: [
+     { path: 'pantry.items[name=Milk].status', value: 'out' },
+    ],
+   });
+  });
+
+  afterEach(() => {
+   el.remove();
+  });
+
+  it('pins MergeFrontmatter to the host page', () => {
+   expect(mergeFrontmatterStub.callCount).to.equal(1);
+   const req = mergeFrontmatterStub.firstCall.args[0] as { page: string; frontmatter: Record<string, unknown> };
+   expect(req.page).to.equal('pantry_inventory');
+   expect(req.frontmatter).to.deep.equal({ pantry: { last_checked: '2026-12-11' } });
+  });
+
+  it('pins shorthand PatchFrontmatter to the host page', () => {
+   expect(patchFrontmatterStub.callCount).to.equal(2);
+   const req = patchFrontmatterStub.firstCall.args[0] as {
+    page: string;
+    path: string;
+    match: Record<string, unknown>;
+    merge: Record<string, unknown>;
+   };
+   expect(req.page).to.equal('pantry_inventory');
+   expect(req.path).to.equal('pantry.items');
+   expect(req.match).to.deep.equal({ name: 'Olive Oil' });
+   expect(req.merge).to.deep.equal({ status: 'out' });
+  });
+
+  it('pins batch patches PatchFrontmatter to the host page', () => {
+   const req = patchFrontmatterStub.secondCall.args[0] as {
+    page: string;
+    patches: Array<{ path: string }>;
+   };
+   expect(req.page).to.equal('pantry_inventory');
+   expect(req.patches).to.have.lengthOf(1);
+   expect(req.patches[0]?.path).to.equal('pantry.items[name=Milk].status');
+  });
+ });
+
+ describe('when calling frontmatter write tools with malformed arguments', () => {
+  let el: WikiPageAppHost;
+  let mergeFrontmatterStub: SinonStub;
+  let patchFrontmatterStub: SinonStub;
+  let badMatchErr: unknown;
+  let combinedPatchErr: unknown;
+  let badBatchItemErr: unknown;
+  let badMergeErr: unknown;
+
+  beforeEach(async () => {
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   mergeFrontmatterStub = stub().resolves(create(MergeFrontmatterResponseSchema, { frontmatter: {} }));
+   patchFrontmatterStub = stub().resolves(create(PatchFrontmatterResponseSchema, { frontmatter: {} }));
+   const internal = el as unknown as {
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.frontmatterClient = {
+    mergeFrontmatter: mergeFrontmatterStub,
+    patchFrontmatter: patchFrontmatterStub,
+   };
+   internal.dataWatchBus = new PageDataWatchBus();
+
+   const { callTool } = (el as unknown as ToolProviderHost).toolProvider();
+   try {
+    await callTool('api_v1_Frontmatter_PatchFrontmatter', {
+     path: 'pantry.items',
+     match: 'Olive Oil',
+     value: 'out',
+    });
+   } catch (err) {
+    badMatchErr = err;
+   }
+   try {
+    await callTool('api_v1_Frontmatter_PatchFrontmatter', {
+     path: 'pantry.items',
+     value: 'out',
+     patches: [{ path: 'title', value: 'x' }],
+    });
+   } catch (err) {
+    combinedPatchErr = err;
+   }
+   try {
+    await callTool('api_v1_Frontmatter_PatchFrontmatter', {
+     patches: ['not-an-object'],
+    });
+   } catch (err) {
+    badBatchItemErr = err;
+   }
+   try {
+    await callTool('api_v1_Frontmatter_MergeFrontmatter', {
+     frontmatter: 'not-an-object',
+    });
+   } catch (err) {
+    badMergeErr = err;
+   }
+  });
+
+  afterEach(() => {
+   el.remove();
+  });
+
+  it('rejects non-object match instead of overwriting the array', () => {
+   expect(badMatchErr).to.be.instanceOf(Error);
+   expect((badMatchErr as Error).message).to.include('"match" must be an object');
+  });
+
+  it('rejects combining patches with shorthand patch fields', () => {
+   expect(combinedPatchErr).to.be.instanceOf(Error);
+   expect((combinedPatchErr as Error).message).to.include('cannot combine');
+  });
+
+  it('rejects non-object entries in patches array', () => {
+   expect(badBatchItemErr).to.be.instanceOf(Error);
+   expect((badBatchItemErr as Error).message).to.include('patches[0]');
+  });
+
+  it('rejects missing or non-object frontmatter in MergeFrontmatter', () => {
+   expect(badMergeErr).to.be.instanceOf(Error);
+   expect((badMergeErr as Error).message).to.include('"frontmatter" object');
+  });
+
+  it('never dispatches malformed write RPCs', () => {
+   expect(patchFrontmatterStub.callCount).to.equal(0);
+   expect(mergeFrontmatterStub.callCount).to.equal(0);
+  });
+ });
+
+ describe('when clicking a button wired to Action([@Call(...), @Notify(...), @ToAssistant(...)])', () => {
+  let stubs: StubbedHost;
+  let patchFrontmatterStub: SinonStub;
+  let sendMessageStub: SinonStub;
+
+  beforeEach(async () => {
+   const program = [
+    'btn = Button("Mark Out", Action([',
+    '  @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: "Olive Oil" }, merge: { status: "out" } }),',
+    '  @Notify("Marked out!", "success"),',
+    '  @ToAssistant("Olive Oil is out"),',
+    ']))',
+    'root = Card("Pantry", [btn])',
+   ].join('\n');
+   stubs = await stubbedHost(program);
+   patchFrontmatterStub = stub().resolves(create(PatchFrontmatterResponseSchema, { frontmatter: {} }));
+   sendMessageStub = stub().resolves({});
+   const internal = stubs.el as unknown as {
+    frontmatterClient: Record<string, unknown>;
+    chatClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.frontmatterClient['patchFrontmatter'] = patchFrontmatterStub;
+   internal.chatClient['sendMessage'] = sendMessageStub;
+   internal.dataWatchBus = new PageDataWatchBus();
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  describe('when @Call succeeds', () => {
+   beforeEach(async () => {
+    const btn = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+    btn?.click();
+    await flushAsyncMicrotasks();
+    await stubs.el.updateComplete;
+   });
+
+   it('executes PatchFrontmatter pinned to the host page', () => {
+    expect(patchFrontmatterStub.callCount).to.equal(1);
+    const req = patchFrontmatterStub.firstCall.args[0] as { page: string; path: string };
+    expect(req.page).to.equal('stub-page');
+    expect(req.path).to.equal('pantry.items');
+   });
+
+   it('shows the @Notify toast after success', () => {
+    expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-toast')?.textContent).to.include('Marked out!');
+   });
+
+   it('runs the subsequent @ToAssistant step after success', () => {
+    expect(sendMessageStub.callCount).to.equal(1);
+   });
+  });
+
+  describe('when @Call fails', () => {
+   beforeEach(async () => {
+    patchFrontmatterStub.rejects(new ConnectError('reserved namespace wiki', Code.InvalidArgument));
+    const btn = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+    btn?.click();
+    await flushAsyncMicrotasks();
+    await stubs.el.updateComplete;
+   });
+
+   it('halts subsequent @Notify step', () => {
+    expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-toast')).to.not.exist;
+   });
+
+   it('halts subsequent @ToAssistant step', () => {
+    expect(sendMessageStub.callCount).to.equal(0);
+   });
+
+   it('surfaces the error through error-display', () => {
+    expect(stubs.el.shadowRoot?.querySelector('error-display')).to.exist;
+   });
+  });
+ });
+
+ describe('when clicking a button wired to @Run(mutation)', () => {
+  let stubs: StubbedHost;
+  let patchFrontmatterStub: SinonStub;
+  let sendMessageStub: SinonStub;
+
+  beforeEach(async () => {
+   const program = [
+    '$target = "Olive Oil"',
+    'markOut = Mutation("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: $target }, merge: { status: "out" } })',
+    'btn = Button("Mark Out", Action([@Set($target, "Eggs"), @Run(markOut), @ToAssistant("Done")]))',
+    'root = Card("Pantry", [btn])',
+   ].join('\n');
+   stubs = await stubbedHost(program);
+   patchFrontmatterStub = stub().resolves(create(PatchFrontmatterResponseSchema, { frontmatter: {} }));
+   sendMessageStub = stub().resolves({});
+   const internal = stubs.el as unknown as {
+    frontmatterClient: Record<string, unknown>;
+    chatClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.frontmatterClient['patchFrontmatter'] = patchFrontmatterStub;
+   internal.chatClient['sendMessage'] = sendMessageStub;
+   internal.dataWatchBus = new PageDataWatchBus();
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  describe('when the mutation succeeds', () => {
+   beforeEach(async () => {
+    const btn = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+    btn?.click();
+    await flushAsyncMicrotasks();
+    await stubs.el.updateComplete;
+   });
+
+   it('evaluates the Mutation against the @Set-updated $target', () => {
+    expect(patchFrontmatterStub.callCount).to.equal(1);
+    const req = patchFrontmatterStub.firstCall.args[0] as { match: Record<string, unknown> };
+    expect(req.match).to.deep.equal({ name: 'Eggs' });
+   });
+
+   it('proceeds to @ToAssistant after mutation success', () => {
+    expect(sendMessageStub.callCount).to.equal(1);
+   });
+  });
+
+  describe('when the mutation fails', () => {
+   beforeEach(async () => {
+    patchFrontmatterStub.rejects(new ConnectError('no element matched', Code.NotFound));
+    const btn = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+    btn?.click();
+    await flushAsyncMicrotasks();
+    await stubs.el.updateComplete;
+   });
+
+   it('halts subsequent @ToAssistant step', () => {
+    expect(sendMessageStub.callCount).to.equal(0);
+   });
+  });
+ });
+});
+
+describe('WikiPageAppHost Query() auto-refresh on DATA_CHANGED (Issue #1625)', () => {
+ describe('when WatchPageApp emits rapid DATA_CHANGED events on a top-level host', () => {
+  let clock: SinonFakeTimers;
+  let el: WikiPageAppHost;
+  let getFrontmatterStub: SinonStub;
+  let pushEvent: (evt: WatchPageAppResponse) => void;
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   clock = useFakeTimers();
+   const program = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { status: "loading" } })',
+    'root = Card("Pantry", Text("Status: " + fm.frontmatter.status))',
+   ].join('\n');
+
+   bus = new PageDataWatchBus();
+   let callIndex = 0;
+   getFrontmatterStub = stub().callsFake(() => {
+    callIndex += 1;
+    const status = callIndex === 1 ? 'in_stock' : 'out';
+    return Promise.resolve(create(GetFrontmatterResponseSchema, {
+     frontmatter: { status },
+    }));
+   });
+
+   const queue: WatchPageAppResponse[] = [];
+   let wake: (() => void) | null = null;
+   pushEvent = (evt: WatchPageAppResponse) => {
+    queue.push(evt);
+    wake?.();
+    wake = null;
+   };
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => (async function* () {
+    yield create(WatchPageAppResponseSchema, {
+     kind: WatchPageAppResponse_Kind.INITIAL,
+     source: program,
+     dataVersionHash: 'data-hash-1',
+    });
+    while (!opts?.signal?.aborted) {
+     while (queue.length > 0) {
+      const next = queue.shift();
+      if (next !== undefined) yield next;
+     }
+     await new Promise<void>((resolve) => {
+      wake = resolve;
+      opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+     });
+    }
+   })());
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 'state-1'));
+   internal.frontmatterClient['getFrontmatter'] = getFrontmatterStub;
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+
+   // Push 3 rapid DATA_CHANGED events — debounce must coalesce them into 1 refetch.
+   pushEvent(create(WatchPageAppResponseSchema, { kind: WatchPageAppResponse_Kind.DATA_CHANGED, dataVersionHash: 'data-hash-2' }));
+   pushEvent(create(WatchPageAppResponseSchema, { kind: WatchPageAppResponse_Kind.DATA_CHANGED, dataVersionHash: 'data-hash-3' }));
+   pushEvent(create(WatchPageAppResponseSchema, { kind: WatchPageAppResponse_Kind.DATA_CHANGED, dataVersionHash: 'data-hash-4' }));
+
+   await flushAsyncMicrotasks();
+   await clock.tickAsync(150);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+   clock.restore();
+  });
+
+  it('coalesces rapid DATA_CHANGED events into a single debounced query refetch', () => {
+   expect(getFrontmatterStub.callCount).to.equal(2);
+  });
+
+  it('re-renders the updated query binding in place', () => {
+   expect(el.shadowRoot?.textContent).to.include('Status: out');
+  });
+
+  describe('when UPDATED arrives with a newer dataVersionHash', () => {
+   beforeEach(async () => {
+    pushEvent(create(WatchPageAppResponseSchema, {
+     kind: WatchPageAppResponse_Kind.UPDATED,
+     source: [
+      'fm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { status: "loading" } })',
+      'root = Card("Pantry v2", Text("Status: " + fm.frontmatter.status))',
+     ].join('\n'),
+     dataVersionHash: 'data-hash-5',
+    }));
+    await flushAsyncMicrotasks();
+    await clock.tickAsync(150);
+    await flushAsyncMicrotasks();
+    await el.updateComplete;
+   });
+
+   it('invalidates and refetches active Query bindings on UPDATED data changes', () => {
+    expect(getFrontmatterStub.callCount).to.equal(3);
+   });
+  });
+ });
+
+ describe('when a host has both self-page and cross-page Query() bindings', () => {
+  let clock: SinonFakeTimers;
+  let el: WikiPageAppHost;
+  let getFrontmatterStub: SinonStub;
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   clock = useFakeTimers();
+   const program = [
+    'selfFm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { label: "self-init" } })',
+    'otherFm = Query("api_v1_Frontmatter_GetFrontmatter", { page: "other_page" }, { frontmatter: { label: "other-init" } })',
+    'root = Card("Cross", Stack([Text("Self: " + selfFm.frontmatter.label), Text("Other: " + otherFm.frontmatter.label)]))',
+   ].join('\n');
+
+   bus = new PageDataWatchBus();
+   let otherCalls = 0;
+   getFrontmatterStub = stub().callsFake((req: { page: string }) => {
+    if (req.page === 'other_page') {
+     otherCalls += 1;
+     return Promise.resolve(create(GetFrontmatterResponseSchema, {
+      frontmatter: { label: otherCalls === 1 ? 'other-v1' : 'other-v2' },
+     }));
+    }
+    return Promise.resolve(create(GetFrontmatterResponseSchema, {
+     frontmatter: { label: 'self-v1' },
+    }));
+   });
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => (async function* () {
+    yield create(WatchPageAppResponseSchema, {
+     kind: WatchPageAppResponse_Kind.INITIAL,
+     source: program,
+     dataVersionHash: 'h-1',
+    });
+    await new Promise<void>((resolve) => {
+     opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+    });
+   })());
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 'state-1'));
+   internal.frontmatterClient['getFrontmatter'] = getFrontmatterStub;
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+
+   // Publish a change ONLY for other_page.
+   bus.publish('other_page', 'other-hash-2');
+   await clock.tickAsync(150);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+   clock.restore();
+  });
+
+  it('refetches only the query targeting the changed cross-page', () => {
+   const selfCalls = getFrontmatterStub.getCalls().filter((c) => (c.args[0] as { page: string }).page === 'pantry_inventory');
+   const otherPageCalls = getFrontmatterStub.getCalls().filter((c) => (c.args[0] as { page: string }).page === 'other_page');
+   expect(selfCalls).to.have.lengthOf(1);
+   expect(otherPageCalls).to.have.lengthOf(2);
+  });
+
+  it('updates the cross-page binding in place', () => {
+   expect(el.shadowRoot?.textContent).to.include('Other: other-v2');
+  });
+ });
+
+ describe('when an inline host has an active Query() on a page without a top-level app', () => {
+  let clock: SinonFakeTimers;
+  let inlineEl: WikiPageAppHost;
+  let watchPageAppStub: SinonStub;
+  let getFrontmatterStub: SinonStub;
+  let bus: PageDataWatchBus;
+
+  function toBase64Utf8(source: string): string {
+   const bytes = new TextEncoder().encode(source);
+   let binary = '';
+   for (const b of bytes) binary += String.fromCharCode(b);
+   return btoa(binary);
+  }
+
+  beforeEach(async () => {
+   clock = useFakeTimers();
+   const program = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { stock: "pending" } })',
+    'root = Card("Inline Stock", Text("Stock: " + fm.frontmatter.stock))',
+   ].join('\n');
+
+   bus = new PageDataWatchBus();
+   let calls = 0;
+   getFrontmatterStub = stub().callsFake(() => {
+    calls += 1;
+    return Promise.resolve(create(GetFrontmatterResponseSchema, {
+     frontmatter: { stock: calls === 1 ? 'full' : 'empty' },
+    }));
+   });
+
+   const inlineEmitter: { push: ((evt: WatchPageAppResponse) => void) | null } = { push: null };
+   watchPageAppStub = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => {
+    const queue: WatchPageAppResponse[] = [];
+    let wake: (() => void) | null = null;
+    inlineEmitter.push = (evt: WatchPageAppResponse) => {
+     queue.push(evt);
+     wake?.();
+     wake = null;
+    };
+    return (async function* () {
+     while (!opts?.signal?.aborted) {
+      while (queue.length > 0) {
+       const next = queue.shift();
+       if (next !== undefined) yield next;
+      }
+      await new Promise<void>((resolve) => {
+       wake = resolve;
+       opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+     }
+    })();
+   });
+
+   inlineEl = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   inlineEl.setAttribute('page', 'inline_pantry');
+   inlineEl.setAttribute('inline', 'true');
+   inlineEl.setAttribute('data-source-b64', toBase64Utf8(program));
+   const internal = inlineEl as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['watchPageApp'] = watchPageAppStub;
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 'h1'));
+   internal.frontmatterClient['getFrontmatter'] = getFrontmatterStub;
+
+   document.body.appendChild(inlineEl);
+   await flushAsyncMicrotasks();
+   await inlineEl.updateComplete;
+
+   inlineEmitter.push?.(create(WatchPageAppResponseSchema, {
+    kind: WatchPageAppResponse_Kind.DATA_CHANGED,
+    dataVersionHash: 'inline-hash-2',
+   }));
+   await flushAsyncMicrotasks();
+   await clock.tickAsync(150);
+   await flushAsyncMicrotasks();
+   await inlineEl.updateComplete;
+  });
+
+  afterEach(() => {
+   inlineEl.remove();
+   bus.reset();
+   clock.restore();
+  });
+
+  it('opens one shared watch stream through the watch bus', () => {
+   expect(watchPageAppStub.callCount).to.equal(1);
+  });
+
+  it('refetches the inline Query binding automatically', () => {
+   expect(getFrontmatterStub.callCount).to.equal(2);
+   expect(inlineEl.shadowRoot?.textContent).to.include('Stock: empty');
   });
  });
 });
