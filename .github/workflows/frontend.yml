@@ -130,20 +130,23 @@ jobs:
             FE_ESLINT_RULES=$(echo "$PLAN" | jq -r '.feEslintRuleTests')
             EXT=$(echo "$PLAN" | jq -r '.extensionAffected')
             E2E_UNIT=$(echo "$PLAN" | jq -r '.e2eUnitTestsNeeded')
-            NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or startswith("e2e/tests/") or . == ".markdownlintignore")] | length > 0')
+            NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or . == ".markdownlintignore")] | length > 0')
+            NX_SLICES=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("e2e/tests/"))] | length > 0')
           else
             FE_TESTS_JSON='"all"'
             FE_ESLINT_RULES="true"
             EXT="true"
             E2E_UNIT="true"
             NX_PLUGIN="true"
+            NX_SLICES="false"
           fi
           echo "fe_tests_json=$FE_TESTS_JSON" >> "$GITHUB_OUTPUT"
           echo "fe_eslint_rules=$FE_ESLINT_RULES" >> "$GITHUB_OUTPUT"
           echo "extension=$EXT" >> "$GITHUB_OUTPUT"
           echo "e2e_unit=$E2E_UNIT" >> "$GITHUB_OUTPUT"
           echo "nx_plugin=$NX_PLUGIN" >> "$GITHUB_OUTPUT"
-          if [ "$FE_TESTS_JSON" != "[]" ] || [ "$FE_ESLINT_RULES" = "true" ] || [ "$EXT" = "true" ] || [ "$E2E_UNIT" = "true" ] || [ "$NX_PLUGIN" = "true" ]; then
+          echo "nx_slices=$NX_SLICES" >> "$GITHUB_OUTPUT"
+          if [ "$FE_TESTS_JSON" != "[]" ] || [ "$FE_ESLINT_RULES" = "true" ] || [ "$EXT" = "true" ] || [ "$E2E_UNIT" = "true" ] || [ "$NX_PLUGIN" = "true" ] || [ "$NX_SLICES" = "true" ]; then
             echo "run_any=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_any=false" >> "$GITHUB_OUTPUT"
@@ -189,6 +192,7 @@ jobs:
           NX_DAEMON: 'false'
           FE_TESTS_JSON: ${{ steps.plan.outputs.fe_tests_json }}
           RUN_NX_PLUGIN: ${{ steps.plan.outputs.nx_plugin }}
+          RUN_NX_SLICES: ${{ steps.plan.outputs.nx_slices }}
           RUN_E2E_UNIT: ${{ steps.plan.outputs.e2e_unit }}
           RUN_FE_ESLINT_RULES: ${{ steps.plan.outputs.fe_eslint_rules }}
           RUN_EXTENSION: ${{ steps.plan.outputs.extension }}
@@ -203,6 +207,8 @@ jobs:
           if [ "$RUN_NX_PLUGIN" = "true" ]; then
             ./node_modules/.bin/tsc -p tools/nx-plugin/tsconfig.json
             bun test tools/nx-plugin/
+          elif [ "$RUN_NX_SLICES" = "true" ]; then
+            bun test tools/nx-plugin/slices.test.ts
           fi
 
           if [ "$RUN_E2E_UNIT" = "true" ]; then

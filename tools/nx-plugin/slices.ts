@@ -42,8 +42,11 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     frontendPatterns: [
       'static/js/openui-lang/**',
       'static/js/web-components/wiki-page-app-host.ts',
+      'static/js/web-components/wiki-pwa-install.ts',
+      'static/js/web-components/pwa-*.ts',
       'static/js/web-components/page-chat-panel.ts',
       'static/js/web-components/page-auto-refresh.ts',
+      'static/templates/bare.tmpl',
     ],
     goPatterns: [
       'internal/grpc/api/v1/page_app.go',
@@ -444,7 +447,7 @@ export const GLOBAL_E2E_PATTERNS: readonly string[] = [
   'gen/go/**',
   'static/embed.go',
   'static/manifest.json',
-  'static/templates/**',
+  'static/templates/index.tmpl',
   'static/css/**',
   'static/img/**',
   'static/vendor/**',

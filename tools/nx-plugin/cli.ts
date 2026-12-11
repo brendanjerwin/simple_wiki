@@ -353,14 +353,6 @@ function needsGoLinterWarmup(workspaceRoot: string): boolean {
   return false;
 }
 
-function setsEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  const setA = new Set(a);
-  return b.every((item) => setA.has(item));
-}
-
 interface FastCheckBuilderContext {
   readonly workspaceRoot: string;
   readonly plan: AffectedPlan;
@@ -392,26 +384,33 @@ function addGoFastChecks(
     });
   }
 
-  if (runGoLint && runGoTest && setsEqual(selectedGoLintDirs, selectedGoTestDirs)) {
-    const projects = selectedGoLintDirs.map(goRelDirToProjectName).join(',');
+  const lintDirs = runGoLint ? selectedGoLintDirs : [];
+  const testDirs = runGoTest ? selectedGoTestDirs : [];
+  const lintSet = new Set(lintDirs);
+  const testSet = new Set(testDirs);
+
+  const sharedDirs = lintDirs.filter((d) => testSet.has(d));
+  const lintOnlyDirs = lintDirs.filter((d) => !testSet.has(d));
+  const testOnlyDirs = testDirs.filter((d) => !lintSet.has(d));
+
+  if (sharedDirs.length > 0) {
+    const projects = sharedDirs.map(goRelDirToProjectName).join(',');
     ctx.fastChecks.push({
       cmd: ctx.nx,
       args: ['run-many', '-t', 'lint,test', `--projects=${projects}`, ctx.parallelFlag],
       extraEnv: ctx.nxEnv,
     });
-    return;
   }
-
-  if (runGoLint) {
-    const projects = selectedGoLintDirs.map(goRelDirToProjectName).join(',');
+  if (lintOnlyDirs.length > 0) {
+    const projects = lintOnlyDirs.map(goRelDirToProjectName).join(',');
     ctx.fastChecks.push({
       cmd: ctx.nx,
       args: ['run-many', '-t', 'lint', `--projects=${projects}`, ctx.parallelFlag],
       extraEnv: ctx.nxEnv,
     });
   }
-  if (runGoTest) {
-    const projects = selectedGoTestDirs.map(goRelDirToProjectName).join(',');
+  if (testOnlyDirs.length > 0) {
+    const projects = testOnlyDirs.map(goRelDirToProjectName).join(',');
     ctx.fastChecks.push({
       cmd: ctx.nx,
       args: ['run-many', '-t', 'test', `--projects=${projects}`, ctx.parallelFlag],
@@ -472,20 +471,20 @@ function addAuxProjectFastChecks(ctx: FastCheckBuilderContext): void {
     });
   }
 
-  const nxPluginTouched =
+  const nxPluginCoreTouched =
     plan.changedFiles.includes('<all>') ||
-    plan.changedFiles.some(
-      (f) =>
-        f.startsWith('tools/nx-plugin/') ||
-        f.startsWith('e2e/tests/') ||
-        f === '.markdownlintignore',
-    );
+    plan.changedFiles.some((f) => f.startsWith('tools/nx-plugin/') || f === '.markdownlintignore');
+  const e2eSpecsTouched =
+    !nxPluginCoreTouched && plan.changedFiles.some((f) => f.startsWith('e2e/tests/'));
+
   const nxPluginTargets: string[] = [];
-  if (ctx.wantTypecheck && nxPluginTouched) {
+  if (ctx.wantTypecheck && nxPluginCoreTouched) {
     nxPluginTargets.push('typecheck');
   }
-  if (ctx.wantTest && nxPluginTouched) {
+  if (ctx.wantTest && nxPluginCoreTouched) {
     nxPluginTargets.push('test');
+  } else if (ctx.wantTest && e2eSpecsTouched) {
+    nxPluginTargets.push('test-slices');
   }
   if (nxPluginTargets.length > 0) {
     ctx.fastChecks.push({
@@ -532,11 +531,37 @@ function buildBuildCommands(
   return cmds;
 }
 
+export function rebalanceNxParallelism(
+  invocations: readonly CommandInvocation[],
+  totalParallel: number,
+): CommandInvocation[] {
+  const parallelBatches = invocations.filter((inv) =>
+    inv.args.some((arg) => arg.startsWith('--parallel=')),
+  );
+  if (parallelBatches.length <= 1) {
+    return [...invocations];
+  }
+  const perBatch = Math.max(2, Math.floor(totalParallel / parallelBatches.length));
+  const replacementFlag = `--parallel=${perBatch}`;
+  return invocations.map((inv) => {
+    if (!inv.args.some((arg) => arg.startsWith('--parallel='))) {
+      return inv;
+    }
+    return {
+      ...inv,
+      args: inv.args.map((arg) => (arg.startsWith('--parallel=') ? replacementFlag : arg)),
+    };
+  });
+}
+
 export function buildAffectedExecutionPlan(
   workspaceRoot: string,
   plan: AffectedPlan,
   goPackages: readonly GoPackageInfo[],
-  opts: Pick<CliOptions, 'target' | 'parallel'> & Partial<Pick<CliOptions, 'e2eParallel' | 'skipE2E'>>,
+  opts: Pick<CliOptions, 'target' | 'parallel'> &
+    Partial<Pick<CliOptions, 'e2eParallel' | 'skipE2E'>> & {
+      goPackagesCacheFile?: string;
+    },
 ): AffectedExecutionPlan {
   const nx = nxBin(workspaceRoot);
   const parallelFlag = `--parallel=${opts.parallel}`;
@@ -546,7 +571,13 @@ export function buildAffectedExecutionPlan(
   const wantTypecheck = runAll || opts.target === 'typecheck';
   const wantTest = runAll || opts.target === 'test';
   const wantE2E = !opts.skipE2E && (runAll || opts.target === 'e2e');
-  const nxEnv = { NX_DAEMON: process.env['NX_DAEMON'] ?? 'false', SW_QUIET_HINTS: '1' };
+  const nxEnv: Record<string, string> = {
+    NX_DAEMON: process.env['NX_DAEMON'] ?? 'false',
+    SW_QUIET_HINTS: '1',
+  };
+  if (opts.goPackagesCacheFile) {
+    nxEnv['SW_GO_PACKAGES_CACHE'] = opts.goPackagesCacheFile;
+  }
 
   const goTestableByDir = new Set(goPackages.filter((p) => p.hasTests).map((p) => p.relDir));
   const selectedGoTestDirs =
@@ -594,7 +625,11 @@ export function buildAffectedExecutionPlan(
     });
   }
 
-  return { prep, fastChecks, e2e };
+  return {
+    prep,
+    fastChecks: rebalanceNxParallelism(fastChecks, opts.parallel),
+    e2e,
+  };
 }
 
 export function buildAffectedCommands(
@@ -677,10 +712,21 @@ export async function runConcurrent(
   if (invocations.length <= 1) {
     return runSequential(workspaceRoot, invocations, dryRun);
   }
-  const codes = await Promise.all(
-    invocations.map((inv) => runInvocation(workspaceRoot, inv, dryRun)),
+  const results = await Promise.all(
+    invocations.map(async (inv) => ({
+      inv,
+      code: await runInvocation(workspaceRoot, inv, dryRun),
+    })),
   );
-  return codes.find((c) => c !== 0) ?? 0;
+  const failures = results.filter((r) => r.code !== 0);
+  if (failures.length > 0) {
+    process.stderr.write('\n=== FAILED concurrent checks ===\n');
+    for (const f of failures) {
+      process.stderr.write(`  - ${f.inv.cmd} ${f.inv.args.join(' ')} (exit ${f.code})\n`);
+    }
+    return failures[0]?.code ?? 1;
+  }
+  return 0;
 }
 
 function executeSingleSlice(
@@ -774,19 +820,31 @@ async function main(): Promise<void> {
   }
 
   console.log(formatHumanPlan(plan));
-  const execPlan = buildAffectedExecutionPlan(workspaceRoot, plan, goPackages, opts);
 
-  const prepCode = await runSequential(workspaceRoot, execPlan.prep, opts.dryRun);
-  if (prepCode !== 0) {
-    process.exit(prepCode);
-  }
-  const fastCode = await runConcurrent(workspaceRoot, execPlan.fastChecks, opts.dryRun);
-  if (fastCode !== 0) {
-    process.exit(fastCode);
-  }
-  const e2eCode = await runSequential(workspaceRoot, execPlan.e2e, opts.dryRun);
-  if (e2eCode !== 0) {
-    process.exit(e2eCode);
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-nx-go-pkgs-'));
+  const goPackagesCacheFile = path.join(cacheDir, 'go-packages.json');
+  fs.writeFileSync(goPackagesCacheFile, JSON.stringify(goPackages));
+
+  try {
+    const execPlan = buildAffectedExecutionPlan(workspaceRoot, plan, goPackages, {
+      ...opts,
+      goPackagesCacheFile,
+    });
+
+    const prepCode = await runSequential(workspaceRoot, execPlan.prep, opts.dryRun);
+    if (prepCode !== 0) {
+      process.exit(prepCode);
+    }
+    const fastCode = await runConcurrent(workspaceRoot, execPlan.fastChecks, opts.dryRun);
+    if (fastCode !== 0) {
+      process.exit(fastCode);
+    }
+    const e2eCode = await runSequential(workspaceRoot, execPlan.e2e, opts.dryRun);
+    if (e2eCode !== 0) {
+      process.exit(e2eCode);
+    }
+  } finally {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 }
 

@@ -107,4 +107,5 @@ eval/results/
 # Nx cache & workspace data
 .nx/cache/
 .nx/workspace-data/
+.bun-install.lock
 e2e/test-data*/

@@ -333,6 +333,87 @@ describe('planAffected', () => {
       expect(plan.goLintPackages).toEqual([]);
       expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
     });
+
+    it('should scope static/templates/bare.tmpl to e2e-page-app-core only', () => {
+      const plan = planAffected(['static/templates/bare.tmpl'], REAL_CONTEXT);
+      expect(plan.e2eSlices).toEqual(['e2e-page-app-core']);
+      expect(plan.goLintPackages).toEqual([]);
+    });
+
+    it('should trigger all E2E slices for static/templates/index.tmpl', () => {
+      const plan = planAffected(['static/templates/index.tmpl'], REAL_CONTEXT);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+    });
+  });
+
+  describe('when a new helper TS module is classified via the frontend import graph', () => {
+    it('should inherit only its classified consumers E2E slices without hitting fail-safe', () => {
+      const syntheticCtx: PlannerContext = {
+        goPackages: [],
+        feGraph: {
+          reverseImports: new Map([
+            [
+              'static/js/utils/custom-table-formatter.ts',
+              new Set(['static/js/web-components/wiki-table.ts']),
+            ],
+            ['static/js/web-components/wiki-table.ts', new Set(['static/js/index.ts'])],
+          ]),
+          allTestFiles: ['static/js/web-components/wiki-table.test.ts'],
+          allSourceFiles: [
+            'static/js/utils/custom-table-formatter.ts',
+            'static/js/web-components/wiki-table.ts',
+          ],
+        },
+      };
+      const plan = planAffected(['static/js/utils/custom-table-formatter.ts'], syntheticCtx);
+      expect(plan.e2eSlices).toEqual(['e2e-table', 'e2e-core-b']);
+    });
+
+    it('should fall back to all E2E slices when imported by an unclassified leaf component', () => {
+      const syntheticCtx: PlannerContext = {
+        goPackages: [],
+        feGraph: {
+          reverseImports: new Map([
+            [
+              'static/js/utils/new-helper.ts',
+              new Set([
+                'static/js/web-components/wiki-table.ts',
+                'static/js/web-components/unmapped-widget.ts',
+              ]),
+            ],
+            ['static/js/web-components/unmapped-widget.ts', new Set(['static/js/index.ts'])],
+          ]),
+          allTestFiles: [],
+          allSourceFiles: [
+            'static/js/utils/new-helper.ts',
+            'static/js/web-components/wiki-table.ts',
+            'static/js/web-components/unmapped-widget.ts',
+          ],
+        },
+      };
+      const plan = planAffected(['static/js/utils/new-helper.ts'], syntheticCtx);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+    });
+
+    it('should fall back to all E2E slices when an unmapped component is imported only by index.ts', () => {
+      const syntheticCtx: PlannerContext = {
+        goPackages: [],
+        feGraph: {
+          reverseImports: new Map([
+            ['static/js/web-components/unmapped-widget.ts', new Set(['static/js/index.ts'])],
+          ]),
+          allTestFiles: [],
+          allSourceFiles: ['static/js/web-components/unmapped-widget.ts'],
+        },
+      };
+      const plan = planAffected(['static/js/web-components/unmapped-widget.ts'], syntheticCtx);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+    });
+
+    it('should map wiki-pwa-install.ts to both e2e-page-app-core and e2e-core-b', () => {
+      const plan = planAffected(['static/js/web-components/wiki-pwa-install.ts'], REAL_CONTEXT);
+      expect(plan.e2eSlices).toEqual(['e2e-page-app-core', 'e2e-core-b']);
+    });
   });
 
   describe('MARKDOWNLINT_IGNORED_PREFIXES parity with .markdownlintignore', () => {
