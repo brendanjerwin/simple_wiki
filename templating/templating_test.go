@@ -2164,4 +2164,111 @@ var _ = Describe(" templating artifact-fence choke points", func() {
 			Expect(string(out)).To(ContainSubstring("plain prose with p"))
 		})
 	})
+
+	Describe("when templates generate or interpolate inline openui fences", func() {
+		var (
+			mockSite  *mockPageReader
+			mockIndex *mockFrontmatterIndex
+			fm        wikipage.FrontMatter
+		)
+
+		BeforeEach(func() {
+			mockSite = &mockPageReader{pages: map[string]wikipage.FrontMatter{}}
+			mockIndex = &mockFrontmatterIndex{
+				index:  map[string]map[string][]wikipage.PageIdentifier{},
+				values: map[string]map[string]string{},
+			}
+			fm = wikipage.FrontMatter{
+				"identifier": "pantry_inventory",
+				"pantry": map[string]any{
+					"items": []any{
+						map[string]any{"name": "Olive oil", "status": "out"},
+						map[string]any{"name": "Tempeh", "status": "in_stock"},
+					},
+				},
+			}
+		})
+
+		Describe("when a literal openui fence sits inside a range loop", func() {
+			const md = "{{ range .Map.pantry.items }}\n### {{ .name }}\n```openui\nroot = Row([\n  {{ if eq .status \"out\" }}Button(\"Restocked\", @ToAssistant({{ printf \"%q\" .name }})){{ else }}Button(\"Mark Out\", @ToAssistant({{ printf \"%q\" .name }})){{ end }}\n])\n```\n{{ end }}\n"
+
+			var (
+				validateErr error
+				out         []byte
+				execErr     error
+			)
+
+			BeforeEach(func() {
+				validateErr = templating.ValidateTemplate(md)
+				out, execErr = templating.ExecuteTemplate(md, fm, mockSite, mockIndex)
+			})
+
+			It("should pass template validation", func() {
+				Expect(validateErr).NotTo(HaveOccurred())
+			})
+
+			It("should execute without error", func() {
+				Expect(execErr).NotTo(HaveOccurred())
+			})
+
+			It("should expand Go template directives inside each emitted openui fence", func() {
+				outStr := string(out)
+				Expect(outStr).To(ContainSubstring(`Button("Restocked", @ToAssistant("Olive oil"))`))
+				Expect(outStr).To(ContainSubstring(`Button("Mark Out", @ToAssistant("Tempeh"))`))
+				Expect(outStr).NotTo(ContainSubstring("{{"))
+			})
+		})
+
+		Describe("when a template emits an openui fence dynamically via string literal", func() {
+			const md = "{{ range .Map.pantry.items }}\n{{ \"```openui\" }}\nroot = Text({{ printf \"%q\" .name }})\n{{ \"```\" }}\n{{ end }}\n"
+
+			var (
+				out     []byte
+				execErr error
+			)
+
+			BeforeEach(func() {
+				out, execErr = templating.ExecuteTemplate(md, fm, mockSite, mockIndex)
+			})
+
+			It("should execute without error", func() {
+				Expect(execErr).NotTo(HaveOccurred())
+			})
+
+			It("should emit extractable openui fences for each item", func() {
+				fences, _ := wikipage.ExtractInlinePageAppFences(string(out))
+				Expect(fences).To(Equal([]string{
+					`root = Text("Olive oil")`,
+					`root = Text("Tempeh")`,
+				}))
+			})
+		})
+
+		Describe("when an inline openui fence uses MicButton's {{transcript}} token", func() {
+			const md = "```openui\nmic = MicButton(\"Speak\", \"Log on {{ .Identifier }}: {{transcript}}\")\nroot = Card(\"Voice\", mic)\n```\n"
+
+			var (
+				validateErr error
+				out         []byte
+				execErr     error
+			)
+
+			BeforeEach(func() {
+				validateErr = templating.ValidateTemplate(md)
+				out, execErr = templating.ExecuteTemplate(md, fm, mockSite, mockIndex)
+			})
+
+			It("should pass template validation without choking on {{transcript}}", func() {
+				Expect(validateErr).NotTo(HaveOccurred())
+			})
+
+			It("should execute without error", func() {
+				Expect(execErr).NotTo(HaveOccurred())
+			})
+
+			It("should expand Go expressions while preserving literal {{transcript}}", func() {
+				Expect(string(out)).To(ContainSubstring(`Log on pantry_inventory: {{transcript}}`))
+			})
+		})
+	})
 })

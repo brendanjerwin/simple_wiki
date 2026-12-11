@@ -198,43 +198,43 @@ test.describe('Chat Panel', () => {
       await expect(disconnectedBanner).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should disable textarea and send button when assistant is not connected', async ({ page }) => {
+    test('should disable composer input and send button when assistant is not connected', async ({ page }) => {
       await openChatPanel(page);
 
-      // Textarea and send button should be disabled
-      await expect(page.locator('page-chat-panel textarea')).toBeDisabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      // Composer input should be disabled
+      await expect(page.locator('page-chat-panel .composer-input')).toBeDisabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       // Send button renders only once the draft has content (#1349); with the
       // assistant disconnected the draft is empty, so the button is absent.
       await expect(page.locator('page-chat-panel .send-button')).toHaveCount(0);
     });
 
-    test('should enable textarea and send button when assistant is connected', async ({ page }) => {
+    test('should enable composer input and send button when assistant is connected', async ({ page }) => {
       await openChatPanel(page);
 
       // Simulate assistant becoming connected
       await setChatPanelProperty(page, 'agentConnected', true);
 
-      // Textarea should now be enabled
-      await expect(page.locator('page-chat-panel textarea')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      // Composer input should now be enabled
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await expect(composerInput).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
 
       // Send button renders once the draft has content (#1349)
-      const textarea = page.locator('page-chat-panel textarea');
-      await textarea.fill('draft');
+      await composerInput.fill('draft');
       await expect(page.locator('page-chat-panel .send-button')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should allow typing in the message textarea when assistant is connected', async ({ page }) => {
+    test('should allow typing in the message input when assistant is connected', async ({ page }) => {
       await openChatPanel(page);
 
       // Simulate assistant becoming connected
       await setChatPanelProperty(page, 'agentConnected', true);
 
-      // Type a message in the textarea
-      const textarea = page.locator('page-chat-panel textarea');
-      await expect(textarea).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      await textarea.fill('Hello, how can you help me?');
+      // Type a message in the composer input
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await expect(composerInput).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await composerInput.fill('Hello, how can you help me?');
 
-      await expect(textarea).toHaveValue('Hello, how can you help me?');
+      await expect(composerInput).toHaveText('Hello, how can you help me?');
     });
 
     test('should attempt to send a message when send button is clicked', async ({ page }) => {
@@ -251,9 +251,9 @@ test.describe('Chat Panel', () => {
       // Simulate assistant becoming connected
       await setChatPanelProperty(page, 'agentConnected', true);
 
-      const textarea = page.locator('page-chat-panel textarea');
-      await expect(textarea).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      await textarea.fill('Hello!');
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await expect(composerInput).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await composerInput.fill('Hello!');
 
       // Wait for the SendMessage request when the button is clicked
       const requestPromise = page.waitForRequest(

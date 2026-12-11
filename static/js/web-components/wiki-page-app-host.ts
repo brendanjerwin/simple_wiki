@@ -137,47 +137,56 @@ export class WikiPageAppHost extends LitElement {
       :host {
         display: block;
       }
+      :host {
+        display: block;
+        margin-bottom: 12px;
+      }
       :host([inline]) {
-        margin: 1rem 0;
-      }
-      :host([inline]) .wiki-page-app-app {
-        padding: 0;
-        border: none;
-        background: transparent;
-        overflow: visible;
-      }
-      :host([inline]) .wiki-page-app-body {
-        padding-top: 0;
+        margin: 0.75rem 0;
       }
       .wiki-page-app-app {
         position: relative;
         box-sizing: border-box;
         width: 100%;
-        padding: clamp(10px, 2.5vw, 18px);
-        border: 1px solid var(--color-border-subtle, #d4d4d8);
-        border-radius: 12px;
-        background: var(--color-surface-sunken, #f8f9fa);
-        overflow: hidden;
+        padding: 0;
+        border: none;
+        background: transparent;
+        overflow: visible;
       }
       .wiki-page-app-body {
         display: flex;
         flex-direction: column;
         gap: 10px;
         min-width: 0;
-        padding-top: 32px;
+      }
+      .wiki-page-app-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        max-width: 720px;
+        margin-top: 4px;
+        padding: 0 2px;
+        opacity: 0.45;
+        transition: opacity 150ms ease;
+      }
+      .wiki-page-app-footer:hover,
+      .wiki-page-app-footer:focus-within {
+        opacity: 1;
       }
       .wiki-page-app-remove {
-        position: absolute;
-        top: 8px;
-        right: 8px;
         border: none;
         background: transparent;
         color: var(--color-text-muted, #71717a);
         cursor: pointer;
-        font-size: 12px;
+        font-family: inherit;
+        font-size: 11px;
+        line-height: 1.3;
+        padding: 2px 4px;
       }
       .wiki-page-app-remove:hover {
         color: var(--color-danger, #ef4444);
+        text-decoration: underline;
       }
       .wiki-page-app-parse-errors {
         margin-top: 8px;
@@ -257,6 +266,8 @@ export class WikiPageAppHost extends LitElement {
  /** Exponential-backoff retry machinery for transient load/watch failures. */
  private retryTimer: number | null = null;
  private retryAttempt = 0;
+ /** Debounce timer for live-typing state flushes (Input / Combobox `@input`). */
+ private flushDebounceTimer: number | null = null;
  /** True while a reconnect is pending — renders "reconnecting" instead of an error. */
  @state()
  declare private reconnecting: boolean;
@@ -356,6 +367,14 @@ export class WikiPageAppHost extends LitElement {
   this.unsubs = [];
   this.cancelRetry();
   this.clearNotifyTimer();
+  this.clearFlushDebounce();
+ }
+
+ private clearFlushDebounce(): void {
+  if (this.flushDebounceTimer !== null) {
+   window.clearTimeout(this.flushDebounceTimer);
+   this.flushDebounceTimer = null;
+  }
  }
 
  // ---------------------------------------------------------------------------
@@ -936,10 +955,23 @@ export class WikiPageAppHost extends LitElement {
   for (const step of plan?.steps ?? []) {
    this.executePlanStep(step, event.detail.value);
   }
-  // Flush once per event (not per step): the plan may batch several @Set
-  // steps and each merge is a separate CAS'd RPC. Every action event
-  // flushes — matching the pre-refactor behavior — even when no step
-  // mutated the store.
+  if (event.detail.debounceFlush === true) {
+   // Live-typing path (Input / Combobox @input): the in-memory store already
+   // mutated synchronously above so reactive UI bindings (e.g. disabled) update
+   // immediately; debounce the server-side MergePageAppState RPC to avoid
+   // per-keystroke network churn.
+   this.clearFlushDebounce();
+   this.flushDebounceTimer = window.setTimeout(() => {
+    this.flushDebounceTimer = null;
+    if (this.runtime != null) {
+     this.actionContext().setState(this.runtime.store.getSnapshot());
+    }
+   }, 250);
+   return;
+  }
+  // Immediate flush (button clicks, blur/change, option selects): cancel any
+  // queued debounced flush and persist the live snapshot right away.
+  this.clearFlushDebounce();
   this.actionContext().setState(this.runtime.store.getSnapshot());
  }
 
@@ -1015,9 +1047,11 @@ export class WikiPageAppHost extends LitElement {
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
   }
-  return html`<wiki-pwa-install page="${this.page}"></wiki-pwa-install>
-      <button class="wiki-page-app-remove" @click=${() => void this.removeApp()}>Remove the app</button>
-      <div class="wiki-page-app-body">${rendered.template}</div>
+  return html`<div class="wiki-page-app-body">${rendered.template}</div>
+      <div class="wiki-page-app-footer">
+        <wiki-pwa-install page="${this.page}"></wiki-pwa-install>
+        <button class="wiki-page-app-remove" aria-label="Remove the app" @click=${() => void this.removeApp()}>Remove app</button>
+      </div>
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
  }

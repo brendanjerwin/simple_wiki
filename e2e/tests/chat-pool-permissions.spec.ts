@@ -125,13 +125,13 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await expect(banner).toContainText('Send a message to start', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should enable textarea when poolConnected is true', async ({ page }) => {
+    test('should enable composer input when poolConnected is true', async ({ page }) => {
       await setChatPanelProperty(page, 'poolConnected', true);
       await waitForUpdate(page);
 
       await openChatPanel(page);
 
-      await expect(page.locator('page-chat-panel textarea')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
     test('should enable send button when poolConnected is true', async ({ page }) => {
@@ -142,16 +142,16 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
 
       // Send button is hidden while the draft is empty (#1349); type a draft
       // so it renders, then assert it is enabled.
-      await page.locator('page-chat-panel textarea').fill('draft');
+      await page.locator('page-chat-panel .composer-input').fill('draft');
       await expect(page.locator('page-chat-panel .send-button')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should enable textarea when agentConnected is true', async ({ page }) => {
+    test('should enable composer input when agentConnected is true', async ({ page }) => {
       await openChatPanel(page);
       await setChatPanelProperty(page, 'agentConnected', true);
       await waitForUpdate(page);
 
-      await expect(page.locator('page-chat-panel textarea')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
     test('should show "Starting assistant..." banner when agentStarting is true', async ({ page }) => {

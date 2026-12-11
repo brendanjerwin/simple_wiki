@@ -44,7 +44,29 @@ interface LibraryActionSchema {
  * steps (lang-core drops unregistered action names instead of planning
  * them). The schema is stable, so cache it once at module scope.
  */
-const libraryActions: Record<string, LibraryActionSchema> = wikiLibrary.toJSONSchema().actions ?? {};
+const librarySchema = wikiLibrary.toJSONSchema();
+const libraryActions: Record<string, LibraryActionSchema> = librarySchema.actions ?? {};
+
+/**
+ * Library functions (`@Pluck`, …) wired into evaluation contexts alongside
+ * their JSON-schema parameter definitions from `wikiLibrary.toJSONSchema()`.
+ */
+const libraryFunctions: NonNullable<EvaluationContext['functions']> = Object.fromEntries(
+ Object.entries(wikiLibrary.functions ?? {}).flatMap(([name, def]) => {
+  const fnSchema = librarySchema.functions?.[name];
+  if (!fnSchema) return [];
+  return [
+   [
+    name,
+    {
+     params: fnSchema.params,
+     ...(fnSchema.returns ? { returns: fnSchema.returns } : {}),
+     fn: def.fn,
+    },
+   ],
+  ];
+ }),
+);
 
 /**
  * Host-side executor for page app action plans. The host subscribes to
@@ -129,89 +151,94 @@ export function generateWikiPageAppRenderer(
  let lastErrors: RenderedPageApp['errors'] = [];
  let lastDeclarations: Record<string, unknown> = {};
 
- // evaluate+render phase shared by render/repaint: no re-parse, no
- // re-fire of Query RPCs (evaluateQueries happens only in render()).
- const evaluateAndRender = (): RenderedPageApp => {
-  if (lastResult == null) {
-   return { template: nothing, errors: [], stateDeclarations: {} };
-  }
-  const evaluationContext: EvaluationContext = {
-   getState: (name) => store.get(name),
-   resolveRef: (name) => store.get(name),
-   actions: libraryActions,
-  };
-  const evalContext: EvalContext = {
-   ctx: { ...evaluationContext, extraScope: queryManager.getSnapshot() },
-   library: wikiLibrary,
-   store,
-  };
-  const evaluatedRoot = evaluateRoot(lastResult, evalContext);
-  return {
-   template: evaluatedRoot === null ? nothing : isTemplate(renderTree(evaluatedRoot, evaluationContext)),
-   errors: lastErrors,
-   stateDeclarations: lastDeclarations,
-  };
- };
-
- const render = (source: string, persistedState: Record<string, unknown>): RenderedPageApp => {
-  if (source === lastParsedSource && lastResult != null) {
-   // Same program: re-evaluate against current snapshots (no re-parse,
-   // no Query refires). Hydration state updates still apply.
-   store.initialize(lastDeclarations, persistedState ?? {});
-   return evaluateAndRender();
-  }
-
-  const result = parser.parse(source);
-  lastParsedSource = source;
-  lastResult = result;
-  store.initialize(result.stateDeclarations, persistedState ?? {});
-  lastDeclarations = result.stateDeclarations;
-
-  const evaluationContext: EvaluationContext = {
-   getState: (name) => store.get(name),
-   resolveRef: (name) => store.get(name),
-   actions: libraryActions,
-  };
-
-  hydrateQueriesAndMutations(result, { queryManager, evaluationContext });
-
-  lastErrors = [
-   ...result.meta.errors.map((err) => ({
-    code: err.code,
-    message: err.message,
-    component: err.component,
-    statementId: err.statementId ?? '',
-   })),
-   ...collectEmptyButtonLabelDiagnostics(result.root),
-  ];
-
-  return evaluateAndRender();
- };
-
- return {
-  render,
-  store,
-  queryManager,
-  /**
-   * Evaluate a raw AST node (e.g. a @Set step's valueAST — may be a
-   * BinOp like `$n + 1`) against the live store; the host's hand-rolled
-   * readStepValue can't do arithmetic.
-   */
-  evaluateStepValue: (ast: unknown, extraScope?: Record<string, unknown>): unknown => {
-   if (ast == null || typeof ast !== 'object') return undefined;
-   const evaluationContext: EvaluationContext = {
-    getState: (name) => store.get(name),
-    resolveRef: (name) => store.get(name),
+  // Build an EvaluationContext that resolves both reactive $state bindings
+  // (from store) and Query()/Mutation() statement bindings (from queryManager
+  // snapshot). Non-$ Query bindings compile to Ref/RuntimeRef nodes which call
+  // resolveRef(), whereas $state bindings compile to StateRef nodes which check
+  // extraScope then getState(). Checking the query snapshot in resolveRef ensures
+  // `fm = Query(...)` resolves identically to `$fm = Query(...)`.
+  const buildEvaluationContext = (extraScope?: Record<string, unknown>): EvaluationContext => {
+   const querySnapshot = queryManager.getSnapshot();
+   const mergedScope = extraScope ? { ...querySnapshot, ...extraScope } : querySnapshot;
+   return {
+    getState: (name) => (Object.prototype.hasOwnProperty.call(mergedScope, name) ? mergedScope[name] : store.get(name)),
+    resolveRef: (name) => (Object.prototype.hasOwnProperty.call(mergedScope, name) ? mergedScope[name] : store.get(name)),
     actions: libraryActions,
-    ...(extraScope !== undefined ? { extraScope } : {}),
+    functions: libraryFunctions,
+    extraScope: mergedScope,
    };
-   // Parsed AST nodes carry no runtime discriminator beyond object-ness;
-   // this value came from the parser, so the structural cast is the typed
-   // boundary. eslint@typescript-eslint/no-unsafe-type-assertion is disabled
-   // for this single parser-output trust point.
-   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- parser-produced AST node; no runtime discriminator exists
-   return evaluate(ast as ASTNode, evaluationContext);
-  },
+  };
+
+  // evaluate+render phase shared by render/repaint: no re-parse, no
+  // re-fire of Query RPCs (evaluateQueries happens only in render()).
+  const evaluateAndRender = (): RenderedPageApp => {
+   if (lastResult == null) {
+    return { template: nothing, errors: [], stateDeclarations: {} };
+   }
+   const evaluationContext = buildEvaluationContext();
+   const evalContext: EvalContext = {
+    ctx: evaluationContext,
+    library: wikiLibrary,
+    store,
+   };
+   const evaluatedRoot = evaluateRoot(lastResult, evalContext);
+   return {
+    template: evaluatedRoot === null ? nothing : isTemplate(renderTree(evaluatedRoot, evaluationContext)),
+    errors: lastErrors,
+    stateDeclarations: lastDeclarations,
+   };
+  };
+
+  const render = (source: string, persistedState: Record<string, unknown>): RenderedPageApp => {
+   if (source === lastParsedSource && lastResult != null) {
+    // Same program: re-evaluate against current snapshots (no re-parse,
+    // no Query refires). Hydration state updates still apply.
+    store.initialize(lastDeclarations, persistedState ?? {});
+    return evaluateAndRender();
+   }
+
+   const result = parser.parse(source);
+   lastParsedSource = source;
+   lastResult = result;
+   store.initialize(result.stateDeclarations, persistedState ?? {});
+   lastDeclarations = result.stateDeclarations;
+
+   const evaluationContext = buildEvaluationContext();
+
+   hydrateQueriesAndMutations(result, { queryManager, evaluationContext });
+
+   lastErrors = [
+    ...result.meta.errors.map((err) => ({
+     code: err.code,
+     message: err.message,
+     component: err.component,
+     statementId: err.statementId ?? '',
+    })),
+    ...collectEmptyButtonLabelDiagnostics(result.root),
+   ];
+
+   return evaluateAndRender();
+  };
+
+  return {
+   render,
+   store,
+   queryManager,
+   /**
+    * Evaluate a raw AST node (e.g. a @Set step's valueAST — may be a
+    * BinOp like `$n + 1`) against the live store; the host's hand-rolled
+    * readStepValue can't do arithmetic.
+    */
+   evaluateStepValue: (ast: unknown, extraScope?: Record<string, unknown>): unknown => {
+    if (ast == null || typeof ast !== 'object') return undefined;
+    const evaluationContext = buildEvaluationContext(extraScope);
+    // Parsed AST nodes carry no runtime discriminator beyond object-ness;
+    // this value came from the parser, so the structural cast is the typed
+    // boundary. eslint@typescript-eslint/no-unsafe-type-assertion is disabled
+    // for this single parser-output trust point.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- parser-produced AST node; no runtime discriminator exists
+    return evaluate(ast as ASTNode, evaluationContext);
+   },
   refetch: (statementIds?: string[]) => {
    queryManager.invalidate(statementIds);
    actionContext.rerun(statementIds);

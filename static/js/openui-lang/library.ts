@@ -9,12 +9,14 @@
  */
 import { css, html, LitElement, nothing, svg, type SVGTemplateResult, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
+import { live } from 'lit/directives/live.js';
 import { z } from 'zod';
 import {
  action,
  createLibrary,
  defineAction,
  defineComponent,
+ defineFunction,
  generateSystemPrompt,
  markReactive,
  type Library,
@@ -25,6 +27,7 @@ import { ensureAudioUnlocked } from './audio.js';
 import { PAGE_APP_ACTION_EVENT, type PageAppActionEventDetail } from './effects.js';
 import { renderSparkline, renderStreakCalendar } from './visualizations.js';
 import './timers.js';
+import './combobox.js';
 import type { IntervalPhase } from './timers.js';
 
 /** The id type of `window.setInterval` handles (`number` in the browser; node typings widen it). */
@@ -1205,9 +1208,16 @@ function buildLibrary(): Library {
  const Input = defineComponent({
   name: 'Input',
   props: InputSchema,
-  description: 'A text input bound to a $variable; `onChange` runs steps such as @Set($var, $value). Optional trailing `disabled` boolean.',
+  description: 'A text input bound to a $variable; `onChange` runs live on keystroke (with debounced server persistence) and flushes immediately on blur/Enter — use @Set($var, $value). Optional trailing `disabled` boolean.',
   component: (({ label, placeholder, value, onChange, disabled }) => {
-   const fire = (event: Event) => {
+   const fireInput = (event: Event) => {
+    dispatchArtifactAction(event, {
+     plan: asPlan(onChange),
+     value: event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : undefined,
+     debounceFlush: true,
+    });
+   };
+   const fireChange = (event: Event) => {
     dispatchArtifactAction(event, {
      plan: asPlan(onChange),
      value: event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : undefined,
@@ -1218,9 +1228,10 @@ function buildLibrary(): Library {
         <input
           class="wiki-page-app-input"
           placeholder="${typeof placeholder === 'string' ? placeholder : ''}"
-          .value="${typeof value === 'string' ? value : ''}"
+          .value="${live(typeof value === 'string' ? value : '')}"
           ?disabled=${disabled === true}
-          @change=${fire}
+          @input=${fireInput}
+          @change=${fireChange}
         />
       </label>`;
   }) as WikiRenderer,
@@ -1257,6 +1268,46 @@ function buildLibrary(): Library {
    )}
         </select>
       </label>`;
+  }) as WikiRenderer,
+ });
+
+ /**
+  * Combobox renders a type-to-filter autocomplete input bound to a $variable.
+  * Accepts reactive `options` (e.g. from `Query(...)` + `@Pluck(...)`), narrows
+  * suggestions as the user types, and allows custom entries when `allowCustom`
+  * is true (the default).
+  * Positional order: placeholder?, value, onChange, options, allowCustom?, label?, disabled?
+  */
+ const ComboboxSchema = z.object({
+  placeholder: z.string().optional(),
+  value: z.string().optional(),
+  onChange: action().optional(),
+  options: z.array(z.union([z.string(), z.number()])).optional(),
+  allowCustom: z.boolean().optional(),
+  label: z.string().optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(ComboboxSchema.shape.value);
+ markReactive(ComboboxSchema.shape.disabled);
+ const Combobox = defineComponent({
+  name: 'Combobox',
+  props: ComboboxSchema,
+  description:
+   'A type-to-filter autocomplete combobox bound to a $variable: Combobox(placeholder?, value, onChange, options, allowCustom?, label?, disabled?). Narrows `options` (reactive string array, e.g. from @Pluck) as the user types. `allowCustom` defaults to true so new values can still be entered freely.',
+  component: (({ placeholder, value, onChange, options, allowCustom, label, disabled }) => {
+   const opts = Array.isArray(options)
+    ? options.filter((o): o is string | number => typeof o === 'string' || typeof o === 'number').map(String)
+    : [];
+   const currentValue = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+   return html`<wiki-page-app-combobox
+    .placeholder=${typeof placeholder === 'string' ? placeholder : ''}
+    .value=${currentValue}
+    .onChangeAction=${onChange}
+    .options=${opts}
+    .allowCustom=${allowCustom !== false}
+    .label=${typeof label === 'string' ? label : ''}
+    .disabled=${disabled === true}
+   ></wiki-page-app-combobox>`;
   }) as WikiRenderer,
  });
 
@@ -2917,6 +2968,7 @@ function buildLibrary(): Library {
   Chart.ref,
   Input.ref,
   Select.ref,
+  Combobox.ref,
   Switch.ref,
   Checkbox.ref,
   Radio.ref,
@@ -3000,6 +3052,35 @@ function buildLibrary(): Library {
   }),
  });
 
+ const Pluck = defineFunction({
+  name: 'Pluck',
+  description: 'Extracts a named field from each object in an array (e.g. @Pluck(fm.frontmatter.pantry.items, "name")). Supports dot-separated field paths and omits missing/null values.',
+  params: z.object({
+   array: z.array(z.any()).optional(),
+   field: z.string(),
+  }),
+  returns: z.array(z.any()),
+  fn: ({ array, field }) => {
+   if (!Array.isArray(array) || typeof field !== 'string' || field === '') return [];
+   const segments = field.split('.');
+   const out: unknown[] = [];
+   for (const item of array) {
+    let cur: unknown = item;
+    for (const seg of segments) {
+     if (cur == null || typeof cur !== 'object') {
+      cur = undefined;
+      break;
+     }
+     cur = Reflect.get(cur, seg);
+    }
+    if (cur !== undefined && cur !== null) {
+     out.push(cur);
+    }
+   }
+   return out;
+  },
+ });
+
  return createLibrary({
   components: [
    Text,
@@ -3015,6 +3096,7 @@ function buildLibrary(): Library {
    Chart,
    Input,
    Select,
+   Combobox,
    Switch,
    Checkbox,
    Radio,
@@ -3056,6 +3138,7 @@ function buildLibrary(): Library {
    WikiLink,
    CopyButton,
   ],
+  functions: [Pluck],
   actions: [Beep, CopyAction, SpeakAction, NotifyAction],
   root: WIKI_ROOT_COMPONENT,
   id: WIKI_LIBRARY_VERSION,
@@ -3127,6 +3210,7 @@ function buildSignatureFromAction(name: string, def: LibraryActionDef): string {
 let cachedPrompt: string | undefined;
 
 export function generateWikiSystemPrompt(): string {
+ const wikiFunctions = wikiLibrary.toSpec().functions;
  cachedPrompt ??= generateSystemPrompt({
   library: {
    id: wikiLibrary.id ?? WIKI_LIBRARY_VERSION,
@@ -3143,6 +3227,7 @@ export function generateWikiSystemPrompt(): string {
      { signature: buildSignatureFromAction(name, def), description: def.description },
     ]),
    ),
+   ...(wikiFunctions ? { functions: wikiFunctions } : {}),
    schema: wikiLibrary.toJSONSchema(),
   },
   promptOptions: {

@@ -18,10 +18,13 @@ page and lets any participant switch to a different one.
 You can hand the agent screenshots, photos, PDFs, or any other file directly
 from the chat input:
 
-- **"+" button** — opens a small menu with three choices: *Upload file* (any
-  type), *Photo library* (images), and *Camera* (capture a photo on mobile).
-- **Paste** — paste an image or file directly from the clipboard (works on
-  desktop and on iOS/Android after copying a screenshot).
+- **"+" button** — opens a small menu with choices for *Upload file* (any
+  type), *Photo library* (images), *Camera* (capture a photo on mobile), and
+  *Paste from clipboard* (reads an image directly from the system clipboard
+  when supported by the browser).
+- **Paste** — paste an image or file directly from the clipboard via `Ctrl+V`/
+  `Cmd+V`, right-click Paste, or mobile keyboard image paste (Gboard/Android
+  and iOS/iPadOS) anywhere in the open chat panel.
 - **Drag-and-drop** — drag a file onto the chat input area from your file
   manager or another browser tab (desktop).
 

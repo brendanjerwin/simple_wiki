@@ -2,7 +2,10 @@
 package wikipage_test
 
 import (
+	"encoding/base64"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/brendanjerwin/simple_wiki/wikipage"
@@ -517,6 +520,45 @@ title: Integration Test
 				Expect(string(result.FrontmatterJSON)).To(ContainSubstring("identifier"))
 			})
 		})
+		When("template expansion produces inline openui fences", func() {
+			var decodedSources []string
+
+			BeforeEach(func() {
+				content = "---\ntitle: Pantry\n---\nignored by mock executor"
+				templateExecutor = &staticTemplateExecutor{
+					output: "### Olive oil\n\n```openui\nroot = Button(\"Restocked\", @ToAssistant(\"Olive oil\"))\n```\n\n### Tempeh\n\n```openui\nroot = MicButton(\"Speak\", \"Note: {{transcript}}\")\n```\n",
+				}
+				renderer = &passthroughRenderer{}
+			})
+
+			JustBeforeEach(func() {
+				decodedSources = nil
+				re := regexp.MustCompile(`data-source-b64="([^"]+)"`)
+				for _, match := range re.FindAllStringSubmatch(string(result.HTML), -1) {
+					raw, decErr := base64.StdEncoding.DecodeString(match[1])
+					Expect(decErr).NotTo(HaveOccurred())
+					decodedSources = append(decodedSources, string(raw))
+				}
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should inject an inline wiki-page-app-host for every template-expanded fence", func() {
+				Expect(decodedSources).To(Equal([]string{
+					`root = Button("Restocked", @ToAssistant("Olive oil"))`,
+					`root = MicButton("Speak", "Note: {{transcript}}")`,
+				}))
+			})
+
+			It("should strip internal inline placeholders from RenderedMarkdown", func() {
+				Expect(string(result.RenderedMarkdown)).NotTo(ContainSubstring("WIKIPAGEAPPINLINE"))
+				Expect(string(result.RenderedMarkdown)).To(ContainSubstring("### Olive oil"))
+				Expect(string(result.RenderedMarkdown)).To(ContainSubstring("### Tempeh"))
+			})
+		})
+
 		When("renderer is nil", func() {
 			BeforeEach(func() {
 				renderer = nil
@@ -979,6 +1021,29 @@ type mockTemplateExecutor struct{}
 
 func (*mockTemplateExecutor) ExecuteTemplate(templateString string, fm wikipage.FrontMatter, reader wikipage.PageReader, query wikipage.IQueryFrontmatterIndex) ([]byte, error) {
 	return []byte("# Expanded Content"), nil
+}
+
+type staticTemplateExecutor struct {
+	output string
+}
+
+func (s *staticTemplateExecutor) ExecuteTemplate(templateString string, fm wikipage.FrontMatter, reader wikipage.PageReader, query wikipage.IQueryFrontmatterIndex) ([]byte, error) {
+	return []byte(s.output), nil
+}
+
+type passthroughRenderer struct{}
+
+func (*passthroughRenderer) Render(input []byte) ([]byte, error) {
+	var out strings.Builder
+	for _, line := range strings.Split(string(input), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		out.WriteString("<p>")
+		out.WriteString(line)
+		out.WriteString("</p>\n")
+	}
+	return []byte(out.String()), nil
 }
 
 type frontmatterCapturingExecutor struct {

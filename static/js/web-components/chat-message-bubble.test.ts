@@ -1218,5 +1218,59 @@ describe('ChatMessageBubble', () => {
         expect(body!.textContent!.trim()).to.equal('Step-by-step analysis');
       });
     });
+
+    describe('when reasoning is streaming before any body text arrives', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-reason-only"
+            .sender=${Sender.ASSISTANT}
+            .content=${'<details><summary>Thinking...</summary>\n\nChecking pantry frontmatter\n\n</details>\n\n'}
+            .renderedHtml=${'<details><summary>Thinking...</summary><p>Checking pantry frontmatter</p></details>'}
+          ></chat-message-bubble>
+        `);
+      });
+
+      it('should open the reasoning channel live with a Thinking summary', () => {
+        const channel = el.shadowRoot!.querySelector<HTMLDetailsElement>('.reasoning-channel');
+        expect(channel).to.exist;
+        expect(channel!.open).to.be.true;
+        expect(channel!.querySelector('.reasoning-summary')?.textContent?.trim()).to.equal('💭 Thinking…');
+      });
+
+      it('should not leak raw <details> markup into .content', () => {
+        expect(el.shadowRoot!.querySelector('.content')).to.be.null;
+      });
+    });
+
+    describe('when message holds only a placeholder for pre-text tool calls', () => {
+      let el: ChatMessageBubble;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-tool-only"
+            .sender=${Sender.ASSISTANT}
+            content=${'\u200B'}
+            .toolCalls=${[{
+              toolCallId: 'tc-1',
+              title: 'GetFrontmatter',
+              status: 'in_progress',
+              kind: 'read',
+              detail: 'pantry_inventory',
+              startedAtMs: Date.now(),
+              completedAtMs: null,
+            }]}
+          ></chat-message-bubble>
+        `);
+      });
+
+      it('should render the live tool call without an empty .content container', () => {
+        expect(el.shadowRoot!.querySelector('.content')).to.be.null;
+        expect(el.shadowRoot!.querySelector('.tool-call-live-title')?.textContent?.trim()).to.equal('GetFrontmatter');
+      });
+    });
   });
 });

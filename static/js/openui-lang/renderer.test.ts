@@ -1638,4 +1638,71 @@ describe('Interactive control disabled state and Slider live preview', () => {
    expect(dispatchedCount).to.equal(0);
   });
  });
+
+ describe('when a non-$ Query binds frontmatter data with nested arrays', () => {
+  let el: HTMLElement;
+  let eachEl: HTMLElement;
+
+  beforeEach(async () => {
+   const frontmatterResponse = {
+    frontmatter: {
+     pantry: {
+      sections: ['Proteins', 'Sauces, canned goods, seasonings'],
+      items: [
+       { name: 'Olive oil', section: 'Sauces, canned goods, seasonings', status: 'out', staple: true, stock: 'OUT' },
+       { name: 'Ascent whey protein isolate', section: 'Proteins', status: 'low', staple: false, stock: 'Almost out' },
+       { name: 'Lightlife Original Tempeh', section: 'Proteins', status: 'in_stock', staple: false, stock: '1 full pack' },
+      ],
+     },
+    },
+   };
+   const testActions: PageAppActionContext = {
+    setState() { },
+    toAssistant() { },
+    openUrl() { },
+    rerun() { },
+   };
+   const queryRuntime = generateWikiPageAppRenderer(
+    { callTool: async () => frontmatterResponse },
+    testActions,
+   );
+   const source = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", { page: "pantry_inventory" })',
+    'fmData = fm.frontmatter',
+    'pantryData = fmData.pantry',
+    'allItems = pantryData.items',
+    'outItems = @Filter(allItems, "status", "==", "out")',
+    'lowItems = @Filter(allItems, "status", "==", "low")',
+    'root = Grid([Stat("Out of Stock", @Count(outItems)), Stat("Critically Low", @Count(lowItems))], 2, "md")',
+   ].join('\n');
+   queryRuntime.render(source, {});
+   await new Promise((resolve) => setTimeout(resolve, 20));
+   const rerendered = queryRuntime.render(source, {});
+   el = await fixture<HTMLElement>(rerendered.template as never);
+
+   const chainedRuntime = generateWikiPageAppRenderer(
+    { callTool: async () => frontmatterResponse },
+    testActions,
+   );
+   const eachSource = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", { page: "pantry_inventory" })',
+    'outItems = @Filter(fm.frontmatter.pantry.items, "status", "==", "out")',
+    'root = Stack(@Each(outItems, "item", Text(item.name)))',
+   ].join('\n');
+   chainedRuntime.render(eachSource, {});
+   await new Promise((resolve) => setTimeout(resolve, 20));
+   const eachRerendered = chainedRuntime.render(eachSource, {});
+   eachEl = await fixture<HTMLElement>(eachRerendered.template as never);
+  });
+
+  it('should evaluate @Count on step-by-step unwrapped frontmatter arrays', () => {
+   const values = Array.from(el.querySelectorAll('.wiki-page-app-stat-value')).map((n) => n.textContent?.trim());
+   expect(values).to.deep.equal(['1', '1']);
+  });
+
+  it('should iterate matching frontmatter items via chained dot access and @Each', () => {
+   expect(eachEl.textContent).to.include('Olive oil');
+   expect(eachEl.textContent).to.not.include('Lightlife Original Tempeh');
+  });
+ });
 });

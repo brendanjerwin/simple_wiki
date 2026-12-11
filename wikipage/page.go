@@ -234,31 +234,36 @@ func RenderPageWithTemplates(content, pageIdentifier string, reader PageReader, 
 		return result, fmt.Errorf("failed to marshal frontmatter to JSON: %w", err)
 	}
 
-	// Step 2: Extract inline embedded page app fences (`wiki-page-app inline`,
-	// `openui`, `openui-lang`) into safe placeholders so Go templates never
-	// parse program syntax while preserving their exact flow position in the page.
-	inlineFences, mdWithInlinePlaceholders := ExtractInlinePageAppFences(string(markdownBytes))
-
-	// Execute templates on markdown
-	expandedMarkdown, err := ExecuteTemplatesOnMarkdown([]byte(mdWithInlinePlaceholders), frontmatter, reader, templateExecutor, query)
+	// Step 2: Execute templates on markdown first so Go template loops and
+	// conditionals can both interpolate inside literal inline fences
+	// (`openui`, `openui-lang`, `wiki-page-app inline`) and emit inline fences
+	// dynamically. Protect OpenUI's literal `{{transcript}}` placeholder around
+	// template execution so MicButton programs never fail template parsing.
+	protectedMarkdown := ProtectOpenUITemplateTokens(string(markdownBytes))
+	expandedMarkdown, err := ExecuteTemplatesOnMarkdown([]byte(protectedMarkdown), frontmatter, reader, templateExecutor, query)
 	if err != nil {
 		return result, err
 	}
+	expandedStr := RestoreOpenUITemplateTokens(string(expandedMarkdown))
 
-	// The fence's presence stamps the composed-view flag regardless of
+	// Extract inline embedded page app fences AFTER template expansion so
+	// dynamically generated fences are converted into inline app hosts in place.
+	inlineFences, mdWithInlinePlaceholders := ExtractInlinePageAppFences(expandedStr)
+
+	// The top-level fence's presence stamps the composed-view flag regardless of
 	// prose state (app-above-prose, or app-alone when prose is empty).
 	_, _, result.HasPageApp = SplitPageAppFences(string(markdownBytes))
 
 	// Capture the template-expanded markdown before HTML conversion (without
 	// internal inline-fence placeholder tokens).
 	if len(inlineFences) > 0 {
-		result.RenderedMarkdown = []byte(StripInlinePageAppPlaceholders(string(expandedMarkdown), len(inlineFences)))
+		result.RenderedMarkdown = []byte(StripInlinePageAppPlaceholders(mdWithInlinePlaceholders, len(inlineFences)))
 	} else {
-		result.RenderedMarkdown = expandedMarkdown
+		result.RenderedMarkdown = []byte(expandedStr)
 	}
 
 	// Step 3: Render markdown to HTML and re-inject inline page app hosts in place.
-	result.HTML, err = RenderMarkdownToHTML(expandedMarkdown, renderer)
+	result.HTML, err = RenderMarkdownToHTML([]byte(mdWithInlinePlaceholders), renderer)
 	if err != nil {
 		return result, err
 	}

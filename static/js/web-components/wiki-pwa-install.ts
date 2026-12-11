@@ -6,12 +6,12 @@
  *   button → prompt()), and falls back to manual Add-to-Home-Screen
  *   instructions when no prompt event arrives (unsupported browser).
  *   Manifest-only installability: no service worker (docs/proj-pwa.md).
- * - wiki chrome: additionally renders an "Open App" link to /<page>/bare
- *   alongside the same install affordance.
+ * - wiki chrome: renders the same subtle install affordance without extra
+ *   navigation chrome.
  *
- * When display-mode is standalone (already installed) bare mode renders
- * nothing. After a successful install the component shows a brief
- * "Installed" confirmation, then hides itself.
+ * When display-mode is standalone (already installed) the component renders
+ * nothing. After a successful install it shows a brief "Installed" confirmation,
+ * then hides itself.
  */
 import { html, css, LitElement, nothing, type CSSResultGroup, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
@@ -45,41 +45,32 @@ export class WikiPwaInstall extends LitElement {
         gap: 6px;
         font-size: 12px;
       }
-      button,
-      a {
+      button {
         box-sizing: border-box;
         margin: 0;
         font-family: inherit;
         font-size: 11px;
         line-height: 1.3;
-        padding: 3px 8px;
-        border-radius: 6px;
+        padding: 2px 4px;
+        border-radius: 4px;
         cursor: pointer;
       }
-      .open-app-link {
-        color: var(--color-text-muted, #71717a);
-        text-decoration: none;
-        border: 1px solid var(--color-border-subtle, #d4d4d8);
-        background: transparent;
-      }
-      .open-app-link:hover {
-        text-decoration: underline;
-      }
       .install-button {
-        border: 1px solid var(--color-action-confirm, #3b82f6);
-        background: var(--color-action-confirm, #3b82f6);
-        color: #ffffff;
+        border: none;
+        background: transparent;
+        color: var(--color-action-confirm, #3b82f6);
       }
       .install-button:hover {
-        background: var(--color-action-confirm-hover, #2563eb);
+        text-decoration: underline;
       }
       .a2hs-button {
-        border: 1px solid var(--color-border-subtle, #d4d4d8);
-        background: var(--color-surface-sunken, #f8f9fa);
+        border: none;
+        background: transparent;
         color: var(--color-text-muted, #71717a);
       }
       .a2hs-button:hover {
         color: var(--color-text-primary, #18181b);
+        text-decoration: underline;
       }
       .installed-notice {
         color: var(--color-success, #16a34a);
@@ -237,21 +228,14 @@ export class WikiPwaInstall extends LitElement {
  }
 
  override render(): TemplateResult | typeof nothing {
-  // Already installed as a standalone app: bare mode has nothing to offer.
-  if (this.bare && this.isStandaloneDisplay()) return nothing;
-  // Post-install settle: bare mode hides entirely; wiki chrome keeps the
-  // Open App link but drops the now-moot install affordance.
-  if (this.installedSettled && this.bare) return nothing;
+  // Already installed as a standalone app: nothing left to offer.
+  if (this.isStandaloneDisplay()) return nothing;
+  // Post-install settle: hide cleanly.
+  if (this.installedSettled) return nothing;
   return html`
-      ${this.renderOpenAppLink()}
-      ${this.installedSettled ? nothing : this.renderAffordance()}
+      ${this.renderAffordance()}
       ${this.renderInstallError()}
     `;
- }
-
- private renderOpenAppLink(): TemplateResult | typeof nothing {
-  if (this.bare || this.page === '') return nothing;
-  return html`<a class="open-app-link" href="/${this.page}/bare">Open App</a>`;
  }
 
  private renderAffordance(): TemplateResult {

@@ -453,7 +453,7 @@ describe('WikiPageAppHost', () => {
 
   it('should show the remove-the-app affordance', async () => {
    await stubs.el.updateComplete;
-   expect(stubs.el.shadowRoot?.innerHTML ?? '').to.include('Remove the app');
+   expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-remove')).to.exist;
   });
  });
 
@@ -579,7 +579,7 @@ describe('WikiPageAppHost', () => {
   });
 
   it('should render an empty shell', () => {
-   expect(stubs.el.shadowRoot?.innerHTML ?? '').to.not.include('Remove the app');
+   expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-remove')).to.be.null;
   });
  });
 });
@@ -872,5 +872,66 @@ describe('WikiPageAppHost toolProvider state page pinning', () => {
   expect(stateClient['deletePageAppState']?.callCount).to.equal(1);
   expect((stateClient['deletePageAppState']?.firstCall.args[0] as { page: string } | undefined)?.page).to.equal('my-page');
   el.remove();
+ });
+});
+
+describe('WikiPageAppHost live Input keystroke reactivity (Issue #1607)', () => {
+ let stubs: StubbedHost;
+ let mergeCalls: Record<string, unknown>[];
+ let input: HTMLInputElement;
+ let button: HTMLButtonElement;
+
+ beforeEach(async () => {
+  stubs = await stubbedHost([
+   '$itemName = ""',
+   'itemInput = Input("Item name", $itemName, @Set($itemName, $value))',
+   'sendBtn = Button("Send", @ToAssistant("Update: " + $itemName), "primary", $itemName == "")',
+   'root = Card("Quick Update", [itemInput, sendBtn])',
+  ].join('\n'));
+  mergeCalls = [];
+  const clients = stubs.el as unknown as { stateClient: Record<string, unknown> };
+  clients.stateClient['mergePageAppState'] = stub().callsFake((req: { state: Record<string, unknown> }) => {
+   mergeCalls.push({ ...req.state });
+   return Promise.resolve(
+    create(MergePageAppStateResponseSchema, { state: {} as never, stateVersionHash: 'state-hash-live' }),
+   );
+  });
+  await stubs.el.updateComplete;
+  input = stubs.el.shadowRoot?.querySelector<HTMLInputElement>('input.wiki-page-app-input') as HTMLInputElement;
+  button = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button') as HTMLButtonElement;
+ });
+
+ it('starts with the submit button disabled when $itemName is empty', () => {
+  expect(button.disabled).to.be.true;
+ });
+
+ describe('when the user types a character without blurring', () => {
+  beforeEach(async () => {
+   input.value = 'Eggs';
+   input.dispatchEvent(new Event('input', { bubbles: true }));
+   await stubs.el.updateComplete;
+  });
+
+  it('enables the reactive submit button immediately on keystroke', () => {
+   const refreshedButton = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+   expect(refreshedButton?.disabled).to.be.false;
+  });
+
+  it('debounces the server-side MergePageAppState RPC instead of flushing on every keystroke', () => {
+   expect(mergeCalls).to.have.lengthOf(0);
+  });
+
+  describe('when the input later commits via change (blur/Enter)', () => {
+   beforeEach(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await stubs.el.updateComplete;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+   });
+
+   it('flushes the live $itemName state to PageAppStateService immediately', () => {
+    expect(mergeCalls).to.have.lengthOf(1);
+    expect(mergeCalls[0]?.['$itemName']).to.equal('Eggs');
+   });
+  });
  });
 });
