@@ -23,6 +23,7 @@ const (
 	Frontmatter_MergeFrontmatter_FullMethodName   = "/api.v1.Frontmatter/MergeFrontmatter"
 	Frontmatter_ReplaceFrontmatter_FullMethodName = "/api.v1.Frontmatter/ReplaceFrontmatter"
 	Frontmatter_RemoveKeyAtPath_FullMethodName    = "/api.v1.Frontmatter/RemoveKeyAtPath"
+	Frontmatter_PatchFrontmatter_FullMethodName   = "/api.v1.Frontmatter/PatchFrontmatter"
 )
 
 // FrontmatterClient is the client API for Frontmatter service.
@@ -39,6 +40,8 @@ type FrontmatterClient interface {
 	ReplaceFrontmatter(ctx context.Context, in *ReplaceFrontmatterRequest, opts ...grpc.CallOption) (*ReplaceFrontmatterResponse, error)
 	// RemoveKeyAtPath — see (api.v1.description).
 	RemoveKeyAtPath(ctx context.Context, in *RemoveKeyAtPathRequest, opts ...grpc.CallOption) (*RemoveKeyAtPathResponse, error)
+	// PatchFrontmatter — see (api.v1.description).
+	PatchFrontmatter(ctx context.Context, in *PatchFrontmatterRequest, opts ...grpc.CallOption) (*PatchFrontmatterResponse, error)
 }
 
 type frontmatterClient struct {
@@ -89,6 +92,16 @@ func (c *frontmatterClient) RemoveKeyAtPath(ctx context.Context, in *RemoveKeyAt
 	return out, nil
 }
 
+func (c *frontmatterClient) PatchFrontmatter(ctx context.Context, in *PatchFrontmatterRequest, opts ...grpc.CallOption) (*PatchFrontmatterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PatchFrontmatterResponse)
+	err := c.cc.Invoke(ctx, Frontmatter_PatchFrontmatter_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FrontmatterServer is the server API for Frontmatter service.
 // All implementations must embed UnimplementedFrontmatterServer
 // for forward compatibility
@@ -103,6 +116,8 @@ type FrontmatterServer interface {
 	ReplaceFrontmatter(context.Context, *ReplaceFrontmatterRequest) (*ReplaceFrontmatterResponse, error)
 	// RemoveKeyAtPath — see (api.v1.description).
 	RemoveKeyAtPath(context.Context, *RemoveKeyAtPathRequest) (*RemoveKeyAtPathResponse, error)
+	// PatchFrontmatter — see (api.v1.description).
+	PatchFrontmatter(context.Context, *PatchFrontmatterRequest) (*PatchFrontmatterResponse, error)
 	mustEmbedUnimplementedFrontmatterServer()
 }
 
@@ -121,6 +136,9 @@ func (UnimplementedFrontmatterServer) ReplaceFrontmatter(context.Context, *Repla
 }
 func (UnimplementedFrontmatterServer) RemoveKeyAtPath(context.Context, *RemoveKeyAtPathRequest) (*RemoveKeyAtPathResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RemoveKeyAtPath not implemented")
+}
+func (UnimplementedFrontmatterServer) PatchFrontmatter(context.Context, *PatchFrontmatterRequest) (*PatchFrontmatterResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PatchFrontmatter not implemented")
 }
 func (UnimplementedFrontmatterServer) mustEmbedUnimplementedFrontmatterServer() {}
 
@@ -207,6 +225,24 @@ func _Frontmatter_RemoveKeyAtPath_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Frontmatter_PatchFrontmatter_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PatchFrontmatterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FrontmatterServer).PatchFrontmatter(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Frontmatter_PatchFrontmatter_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FrontmatterServer).PatchFrontmatter(ctx, req.(*PatchFrontmatterRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Frontmatter_ServiceDesc is the grpc.ServiceDesc for Frontmatter service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -229,6 +265,10 @@ var Frontmatter_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveKeyAtPath",
 			Handler:    _Frontmatter_RemoveKeyAtPath_Handler,
+		},
+		{
+			MethodName: "PatchFrontmatter",
+			Handler:    _Frontmatter_PatchFrontmatter_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

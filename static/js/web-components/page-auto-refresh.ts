@@ -201,15 +201,16 @@ export class PageAutoRefresh extends LitElement {
       const newContent = doc.getElementById('rendered');
 
       if (oldContent && newContent) {
-        // Replace the content
-        oldContent.innerHTML = newContent.innerHTML;
+        const didUpdateDom = this.applyRenderedContentUpdate(oldContent, newContent);
 
-        // Restore scroll position
-        globalThis.scrollTo(scrollX, scrollY);
+        if (didUpdateDom) {
+          // Restore scroll position
+          globalThis.scrollTo(scrollX, scrollY);
 
-        // Re-run syntax highlighting if available
-        if (globalThis.hljs?.highlightAll) {
-          globalThis.hljs.highlightAll();
+          // Re-run syntax highlighting if available
+          if (globalThis.hljs?.highlightAll) {
+            globalThis.hljs.highlightAll();
+          }
         }
 
         // Dispatch updated status
@@ -219,6 +220,127 @@ export class PageAutoRefresh extends LitElement {
       this._dispatchWatchError(err);
       throw err; // Re-throw so caller knows the refresh failed
     }
+  }
+
+  /**
+   * Update `#rendered` while preserving any mounted top-level
+   * `<wiki-page-app-host>` (not `[inline]`) for the same page, and skipping
+   * DOM replacement when prose HTML is unchanged so live page-app and inline
+   * OpenUI widgets keep their DOM, state, and streams intact.
+   */
+  private applyRenderedContentUpdate(oldContent: HTMLElement, newContent: HTMLElement): boolean {
+    const oldTopHost = oldContent.querySelector(':scope > wiki-page-app-host:not([inline])');
+    const newTopHost = newContent.querySelector(':scope > wiki-page-app-host:not([inline])');
+
+    if (PageAutoRefresh.isSameTopHost(oldTopHost, newTopHost)) {
+      const oldProseHtml = PageAutoRefresh.normalizedHtml(oldContent, oldTopHost);
+      const newProseHtml = PageAutoRefresh.normalizedHtml(newContent, newTopHost);
+      if (oldProseHtml === newProseHtml) {
+        return false;
+      }
+      PageAutoRefresh.replaceSurroundingProse(oldContent, oldTopHost, newContent, newTopHost);
+      return true;
+    }
+
+    if (PageAutoRefresh.hasUnchangedInlineHostContent(oldContent, newContent, oldTopHost, newTopHost)) {
+      return false;
+    }
+
+    oldContent.innerHTML = newContent.innerHTML;
+    return true;
+  }
+
+  private static isSameTopHost(oldTopHost: Element | null, newTopHost: Element | null): oldTopHost is Element {
+    return oldTopHost !== null
+      && newTopHost !== null
+      && oldTopHost.getAttribute('page') === newTopHost.getAttribute('page');
+  }
+
+  private static hasUnchangedInlineHostContent(
+    oldContent: HTMLElement,
+    newContent: HTMLElement,
+    oldTopHost: Element | null,
+    newTopHost: Element | null,
+  ): boolean {
+    if (oldTopHost !== null || newTopHost !== null) {
+      return false;
+    }
+    if (oldContent.querySelector('wiki-page-app-host[inline]') === null) {
+      return false;
+    }
+    return PageAutoRefresh.normalizedHtml(oldContent) === PageAutoRefresh.normalizedHtml(newContent);
+  }
+
+  private static replaceSurroundingProse(
+    oldContent: HTMLElement,
+    oldTopHost: Element,
+    newContent: HTMLElement,
+    newTopHost: Element | null,
+  ): void {
+    const nodesBefore: Node[] = [];
+    const nodesAfter: Node[] = [];
+    let seenHost = false;
+    for (const child of Array.from(newContent.childNodes)) {
+      if (child === newTopHost) {
+        seenHost = true;
+        continue;
+      }
+      const imported = document.importNode(child, true);
+      if (seenHost) {
+        nodesAfter.push(imported);
+      } else {
+        nodesBefore.push(imported);
+      }
+    }
+
+    for (const child of Array.from(oldContent.childNodes)) {
+      if (child !== oldTopHost) {
+        child.remove();
+      }
+    }
+    for (const node of nodesBefore) {
+      oldContent.insertBefore(node, oldTopHost);
+    }
+    for (const node of nodesAfter) {
+      oldContent.appendChild(node);
+    }
+  }
+
+  /**
+   * Canonicalize boolean host attributes (`inline="true"` vs Lit's reflected
+   * `inline=""`) and clear live light-DOM mutations inside `<wiki-page-app-host>`
+   * clones so unchanged prose compares equal against server-fetched HTML.
+   */
+  private static normalizeHostElementForCompare(host: Element): void {
+    if (host.hasAttribute('inline')) {
+      host.setAttribute('inline', '');
+    }
+    if (host.hasAttribute('bare')) {
+      host.setAttribute('bare', '');
+    }
+    host.replaceChildren();
+  }
+
+  private static normalizedHtml(container: HTMLElement, excludeNode?: Element | null): string {
+    const parts: string[] = [];
+    for (const child of Array.from(container.childNodes)) {
+      if (child === excludeNode) continue;
+      if (child instanceof Element) {
+        const clone = child.cloneNode(true);
+        if (clone instanceof Element) {
+          if (clone.tagName.toLowerCase() === 'wiki-page-app-host') {
+            PageAutoRefresh.normalizeHostElementForCompare(clone);
+          }
+          for (const host of Array.from(clone.querySelectorAll('wiki-page-app-host'))) {
+            PageAutoRefresh.normalizeHostElementForCompare(host);
+          }
+          parts.push(clone.outerHTML);
+        }
+      } else if (child.nodeValue !== null) {
+        parts.push(child.nodeValue);
+      }
+    }
+    return parts.join('');
   }
 
   private dispatchPageStatusEvent(): void {

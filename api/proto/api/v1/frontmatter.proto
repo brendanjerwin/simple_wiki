@@ -45,6 +45,21 @@ service Frontmatter {
         "top-level 'agent' namespace are rejected; use AgentMetadataService for "
         "those mutations.";
   }
+
+  // PatchFrontmatter — see (api.v1.description).
+  rpc PatchFrontmatter(PatchFrontmatterRequest) returns (PatchFrontmatterResponse) {
+    option (api.v1.description) =
+        "Apply one or more targeted path-based updates to a page's frontmatter "
+        "atomically under the page lock. Supports dot-separated keys, numeric "
+        "array indices (e.g. pantry.items[0].status), inline match-by-field "
+        "array selectors (e.g. pantry.items[name=Olive Oil].status), and "
+        "structured path + match + merge/value updates. Writes targeting "
+        "'identifier' or any reserved top-level namespace (wiki.*, agent.*, "
+        "maps.*, surveys.*) are rejected.";
+    option (api.v1.example_request) =
+        "{\"page\": \"pantry_inventory\", \"path\": \"pantry.items\", "
+        "\"match\": {\"name\": \"Olive Oil\"}, \"merge\": {\"status\": \"out\"}}";
+  }
 }
 
 // The request message containing the page name.
@@ -108,5 +123,60 @@ message ReplaceFrontmatterRequest {
 // The response for replacing frontmatter.
 message ReplaceFrontmatterResponse {
   // The updated frontmatter.
+  google.protobuf.Struct frontmatter = 1;
+}
+
+// A single targeted frontmatter patch operation.
+message FrontmatterPatch {
+  // Dot-separated path into frontmatter, supporting numeric array indices ([0])
+  // and inline match-by-field selectors ([field=value] or [field="value"]).
+  // Examples: "pantry.last_checked", "pantry.items[0].status",
+  // "pantry.items[name=Olive Oil].status", or "pantry.items" paired with `match`.
+  string path = 1;
+
+  // Optional structured field filter applied when `path` resolves to an array
+  // of objects. Every key/value in `match` must equal the corresponding field
+  // on an element. Safer than inline [field=value] when values contain special
+  // characters like brackets, dots, or '='.
+  google.protobuf.Struct match = 2;
+
+  // Replacement value to set at the resolved target (or at `field` within a
+  // matched array element). Mutually exclusive with `merge`.
+  google.protobuf.Value value = 3;
+
+  // Partial map to deep-merge into the resolved map target (or into a matched
+  // array element when `match` is set). Mutually exclusive with `value`.
+  google.protobuf.Struct merge = 4;
+
+  // Optional relative dot-separated path within a matched array element
+  // (e.g. "status" or "stock.level"). Only valid when `match` is set.
+  string field = 5;
+
+  // When true and a selector (`match` or inline `[field=value]`) matches
+  // multiple elements in an array, apply the update to every matching element
+  // instead of only the first match.
+  bool match_all = 6;
+}
+
+// The request for patching frontmatter at one or more targeted paths.
+message PatchFrontmatterRequest {
+  string page = 1;
+
+  // Shorthand single-patch fields (equivalent to a 1-element `patches` list).
+  // Cannot be combined with `patches`.
+  string path = 2;
+  google.protobuf.Struct match = 3;
+  google.protobuf.Value value = 4;
+  google.protobuf.Struct merge = 5;
+  string field = 6;
+  bool match_all = 7;
+
+  // Multiple targeted patches applied atomically in order under one page lock.
+  repeated FrontmatterPatch patches = 8;
+}
+
+// The response for patching frontmatter.
+message PatchFrontmatterResponse {
+  // The updated frontmatter (with identifier and reserved keys filtered out).
   google.protobuf.Struct frontmatter = 1;
 }

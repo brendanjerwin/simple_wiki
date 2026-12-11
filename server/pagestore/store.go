@@ -41,6 +41,53 @@ type Store struct {
 
 	// pageLocks holds one *sync.Mutex per page, keyed by CanonicalLockKey(id).
 	pageLocks sync.Map
+
+	// changeListeners receive notifications after a page's persisted state
+	// changes (write, soft-delete, or restore). Listeners always run after
+	// the per-page lock is released so they may safely read the page.
+	changeListenersMu sync.RWMutex
+	changeListeners   map[uint64]func(wikipage.PageIdentifier)
+	nextListenerID    uint64
+}
+
+// SubscribePageChanges registers listener to be invoked after any page write,
+// soft-delete, or restore succeeds. Listeners run after the per-page lock is
+// released. Returns an unsubscribe function.
+func (s *Store) SubscribePageChanges(listener func(wikipage.PageIdentifier)) func() {
+	if listener == nil {
+		return func() {}
+	}
+	s.changeListenersMu.Lock()
+	if s.changeListeners == nil {
+		s.changeListeners = make(map[uint64]func(wikipage.PageIdentifier))
+	}
+	s.nextListenerID++
+	id := s.nextListenerID
+	s.changeListeners[id] = listener
+	s.changeListenersMu.Unlock()
+
+	return func() {
+		s.changeListenersMu.Lock()
+		delete(s.changeListeners, id)
+		s.changeListenersMu.Unlock()
+	}
+}
+
+func (s *Store) notifyPageChanged(id wikipage.PageIdentifier) {
+	s.changeListenersMu.RLock()
+	if len(s.changeListeners) == 0 {
+		s.changeListenersMu.RUnlock()
+		return
+	}
+	listeners := make([]func(wikipage.PageIdentifier), 0, len(s.changeListeners))
+	for _, fn := range s.changeListeners {
+		listeners = append(listeners, fn)
+	}
+	s.changeListenersMu.RUnlock()
+
+	for _, fn := range listeners {
+		fn(id)
+	}
 }
 
 // NewStore constructs a Store rooted at pathToData. The directory must
@@ -190,6 +237,15 @@ func (s *Store) writeRawTextLocked(identifier, text string) error {
 // — Store only owns disk I/O. The lock is released before this function
 // returns.
 func (s *Store) ModifyOrCreatePage(identifier string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
+	changed := false
+	// Registered BEFORE lockPage so LIFO defer order runs unlock() first and
+	// notifies listeners after the per-page lock is released.
+	defer func() {
+		if changed {
+			s.notifyPageChanged(wikipage.PageIdentifier(identifier))
+		}
+	}()
+
 	unlock := s.lockPage(identifier)
 	defer unlock()
 
@@ -198,13 +254,24 @@ func (s *Store) ModifyOrCreatePage(identifier string, identity wikipage.Identity
 		return fmt.Errorf("failed to read page %s for modification: %w", identifier, readErr)
 	}
 	// If readErr is os.ErrNotExist, currentText is "" — modifier creates from scratch.
-	return s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+	var err error
+	changed, err = s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+	return err
 }
 
 // ModifyExistingPage atomically reads, modifies, and writes an existing page's
 // full raw text under the page's lock. Returns os.ErrNotExist without invoking
 // modifier or creating a file when the page does not exist on disk.
 func (s *Store) ModifyExistingPage(identifier string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
+	changed := false
+	// Registered BEFORE lockPage so LIFO defer order runs unlock() first and
+	// notifies listeners after the per-page lock is released.
+	defer func() {
+		if changed {
+			s.notifyPageChanged(wikipage.PageIdentifier(identifier))
+		}
+	}()
+
 	unlock := s.lockPage(identifier)
 	defer unlock()
 
@@ -215,13 +282,15 @@ func (s *Store) ModifyExistingPage(identifier string, identity wikipage.Identity
 		}
 		return fmt.Errorf("failed to read page %s for modification: %w", identifier, readErr)
 	}
-	return s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+	var err error
+	changed, err = s.applyPageModificationLocked(identifier, currentText, identity, source, modifier)
+	return err
 }
 
-func (s *Store) applyPageModificationLocked(identifier, currentText string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) error {
+func (s *Store) applyPageModificationLocked(identifier, currentText string, identity wikipage.Identity, source string, modifier func(currentText string) (string, error)) (bool, error) {
 	newText, modErr := modifier(currentText)
 	if modErr != nil {
-		return modErr
+		return false, modErr
 	}
 	// Capture history: if the content changed and there was prior content,
 	// and the page hasn't opted out of history via frontmatter, save the
@@ -232,7 +301,10 @@ func (s *Store) applyPageModificationLocked(identifier, currentText string, iden
 		_ = s.captureVersionLockedWithSource(identifier, currentText, identity, source) //nolint:errcheck // nosemgrep: go.error-discarded-with-blank-identifier
 	}
 
-	return s.writeRawTextLocked(identifier, newText)
+	if err := s.writeRawTextLocked(identifier, newText); err != nil {
+		return false, err
+	}
+	return currentText != newText, nil
 }
 
 // --- Page-lock metrics. Lazy-initialized via sync.Once so the package can

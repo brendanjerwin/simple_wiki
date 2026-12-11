@@ -204,13 +204,17 @@ func (s *Server) modifyFrontmatter(ctx context.Context, page string, mutate func
 		return amErr
 	}
 
-	return atomicMod.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+	err := atomicMod.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
 		next, err := mutate(fm)
 		if err != nil {
 			return nil, "", err
 		}
 		return next, md, nil
 	}, tailscale.IdentityFromContext(ctx))
+	if err == nil {
+		s.notifyPageDataChanged(wikipage.PageIdentifier(page))
+	}
+	return err
 }
 
 // MergeFrontmatter implements the MergeFrontmatter RPC.

@@ -1942,3 +1942,83 @@ describe('Stack and Flex layout rendering', () => {
   });
  });
 });
+
+describe('renderer Mutation execution and active query inspection', () => {
+ const noopActions: PageAppActionContext = {
+  setState() { },
+  toAssistant() { },
+  openUrl() { },
+  rerun() { },
+ };
+
+ describe('when firing a declared Mutation() after updating $state', () => {
+  let toolCalls: Array<[string, Record<string, unknown>]>;
+  let succeeded: boolean;
+  let runtime: WikiPageAppRuntime;
+
+  beforeEach(async () => {
+   toolCalls = [];
+   runtime = generateWikiPageAppRenderer({
+    async callTool(toolName, args) {
+     toolCalls.push([toolName, args]);
+     return { ok: true };
+    },
+   }, noopActions);
+   runtime.render([
+    '$item = "Olive Oil"',
+    'markOut = Mutation("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: $item }, merge: { status: "out" } })',
+    'root = Card("Pantry", Button("Mark Out", @Run(markOut)))',
+   ].join('\n'), {});
+   runtime.store.set('$item', 'Chicken Breast');
+   succeeded = await runtime.fireMutation('markOut');
+  });
+
+  it('should return true on success', () => {
+   expect(succeeded).to.be.true;
+  });
+
+  it('should evaluate Mutation args against the live $state value', () => {
+   expect(toolCalls).to.deep.equal([[
+    'api_v1_Frontmatter_PatchFrontmatter',
+    {
+     path: 'pantry.items',
+     match: { name: 'Chicken Breast' },
+     merge: { status: 'out' },
+    },
+   ]]);
+  });
+ });
+
+ describe('when inspecting active Query() statements', () => {
+  let activeQueries: Array<{ statementId: string; toolName: string; args: Record<string, unknown> }>;
+
+  beforeEach(() => {
+   const runtime = generateWikiPageAppRenderer({
+    async callTool() {
+     return {};
+    },
+   }, noopActions);
+   runtime.render([
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", {})',
+    'other = Query("api_v1_ChecklistService_ListItems", { page: "groceries", listName: "weekly" })',
+    'root = Card("Dash", [Text(fm.title), Text(other.items)])',
+   ].join('\n'), {});
+   activeQueries = runtime.getActiveQueries();
+  });
+
+  it('should list each active Query statement with its tool name and evaluated args', () => {
+   expect(activeQueries).to.deep.equal([
+    {
+     statementId: 'fm',
+     toolName: 'api_v1_Frontmatter_GetFrontmatter',
+     args: {},
+    },
+    {
+     statementId: 'other',
+     toolName: 'api_v1_ChecklistService_ListItems',
+     args: { page: 'groceries', listName: 'weekly' },
+    },
+   ]);
+  });
+ });
+});

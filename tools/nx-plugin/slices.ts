@@ -32,6 +32,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     specs: [
       'page-app-bare-mode.spec.ts',
       'page-app-clear.spec.ts',
+      'page-app-frontmatter-live-sync.spec.ts',
       'page-app-inline-fences.spec.ts',
       'page-app-lang-toassistant.spec.ts',
       'page-app-placement-guard.spec.ts',
@@ -42,6 +43,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     frontendPatterns: [
       'static/js/openui-lang/**',
       'static/js/web-components/wiki-page-app-host.ts',
+      'static/js/web-components/page-data-watch-bus.ts',
       'static/js/web-components/wiki-pwa-install.ts',
       'static/js/web-components/pwa-*.ts',
       'static/js/web-components/page-chat-panel.ts',
@@ -50,6 +52,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     ],
     goPatterns: [
       'internal/grpc/api/v1/page_app.go',
+      'internal/grpc/api/v1/frontmatter_patch.go',
     ],
     e2eHelperPatterns: [
       'e2e/tests/page-app-helpers.ts',
@@ -74,6 +77,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     frontendPatterns: [
       'static/js/openui-lang/**',
       'static/js/web-components/wiki-page-app-host.ts',
+      'static/js/web-components/page-data-watch-bus.ts',
     ],
     goPatterns: [
       'internal/grpc/api/v1/page_app.go',
@@ -99,6 +103,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     frontendPatterns: [
       'static/js/openui-lang/**',
       'static/js/web-components/wiki-page-app-host.ts',
+      'static/js/web-components/page-data-watch-bus.ts',
     ],
     goPatterns: [
       'internal/grpc/api/v1/page_app.go',

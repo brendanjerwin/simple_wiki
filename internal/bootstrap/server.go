@@ -844,7 +844,8 @@ func setupConnectServer(
 		WithChecklistMutator(checklistMutator).
 		WithMapMutator(mapMutator).
 		WithSurveyMutator(surveyMutator).
-		WithChatAttachmentStore(site.ChatAttachmentStore)
+		WithChatAttachmentStore(site.ChatAttachmentStore).
+		WithPageChangeSubscriber(site)
 
 	if keepWiring != nil {
 		grpcAPIServer = grpcAPIServer.

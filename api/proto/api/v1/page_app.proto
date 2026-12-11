@@ -200,14 +200,22 @@ message WatchPageAppResponse {
     UPDATED = 2;
     // The page app was removed (ClearPageApp).
     CLEARED = 3;
+    // Underlying page data (frontmatter, checklists, maps, surveys, or
+    // markdown content) changed — clients should refresh active Query()
+    // bindings for this page.
+    DATA_CHANGED = 4;
   }
   Kind kind = 1;
-  // The program source after the change (empty for CLEARED).
+  // The program source after the change (empty for CLEARED and DATA_CHANGED).
   string source = 2;
   // The program's version after the change.
   int64 version = 3;
   // The program's hash after the change (the OCC handle).
   string version_hash = 4;
+  // Whole-page data version hash (excludes wiki.page_app_state). Populated on
+  // INITIAL, UPDATED, and DATA_CHANGED events so clients can detect and
+  // deduplicate underlying page data mutations.
+  string data_version_hash = 5;
 }
 
 // Request to read page app state.

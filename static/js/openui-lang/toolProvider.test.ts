@@ -13,10 +13,13 @@ import {
 describe('WIKI_TOOL_ALLOWLIST', () => {
  it('should pin the allowlist to the qualified state + read-only ids', () => {
   expect([...WIKI_TOOL_ALLOWLIST]).to.deep.equal([
-   // PageAppStateService — all unary methods
+   // PageAppStateService — all unary methods (host-page-pinned)
    'api_v1_PageAppStateService_GetPageAppState',
    'api_v1_PageAppStateService_MergePageAppState',
    'api_v1_PageAppStateService_DeletePageAppState',
+   // Frontmatter — safe self-page-pinned mutations
+   'api_v1_Frontmatter_MergeFrontmatter',
+   'api_v1_Frontmatter_PatchFrontmatter',
    // Read-only page app/page reads
    'api_v1_PageAppService_GetPageApp',
    'api_v1_PageHistoryService_ListPageVersions',
@@ -39,6 +42,8 @@ describe('qualifyToolName', () => {
  it('should map short names to qualified ids', () => {
   expect(qualifyToolName('ReadPageOutline')).to.equal('api_v1_PageManagementService_ReadPageOutline');
   expect(qualifyToolName('ListItems')).to.equal('api_v1_ChecklistService_ListItems');
+  expect(qualifyToolName('MergeFrontmatter')).to.equal('api_v1_Frontmatter_MergeFrontmatter');
+  expect(qualifyToolName('PatchFrontmatter')).to.equal('api_v1_Frontmatter_PatchFrontmatter');
  });
 
  it('should leave unknown names unchanged', () => {
@@ -61,6 +66,10 @@ describe('isToolAllowed', () => {
    'SetPageApp',
    'ClearPageApp',
    'UpdatePageContent',
+   'ReplaceFrontmatter',
+   'api_v1_Frontmatter_ReplaceFrontmatter',
+   'RemoveKeyAtPath',
+   'api_v1_Frontmatter_RemoveKeyAtPath',
    'DeleteItem',
    'SubmitResponse',
    'DeletePage',
