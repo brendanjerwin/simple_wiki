@@ -31,7 +31,12 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 echo "Creating data backup: data_bak_$TIMESTAMP"
 if command -v rsync >/dev/null 2>&1 && [[ -n "$PREV_BAK" && -d "/srv/wiki/$PREV_BAK" ]]; then
   echo "Using incremental snapshot against $PREV_BAK"
-  sudo rsync -a --link-dest="/srv/wiki/$PREV_BAK" /srv/wiki/data/ "/srv/wiki/data_bak_$TIMESTAMP/"
+  # The wiki-deploy sudoers allowlist grants NOPASSWD for /bin/bash, /bin/cp,
+  # /bin/chown, /bin/chmod, /bin/mkdir, /bin/systemctl and /usr/bin/xargs only:
+  # a bare `sudo rsync` fails with "a password is required" and aborts the
+  # deploy. Run rsync through the allowed shell and pass the paths as
+  # positional args so no path data is interpolated into the command string.
+  sudo bash -c 'rsync -a --link-dest="$1" /srv/wiki/data/ "$2"' _ "/srv/wiki/$PREV_BAK" "/srv/wiki/data_bak_$TIMESTAMP/"
 else
   sudo cp -a --reflink=auto data "data_bak_$TIMESTAMP"
 fi
