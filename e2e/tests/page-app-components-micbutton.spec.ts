@@ -94,6 +94,36 @@ test.describe.serial('MicButton component', () => {
    expect(micCircleExists).toBe(true);
   });
 
+  test('renders a visible microphone SVG with explicit non-zero dimensions', async ({ page }) => {
+   await page.goto(`/${TEST_PAGE}/view`);
+
+   const host = page.locator('wiki-page-app-host');
+   await expect(host).toHaveCount(1, { timeout: PAGE_LOAD_TIMEOUT_MS });
+   await expect(
+    host.locator('.wiki-page-app-card-title', { hasText: 'MicButton test' }),
+   ).toBeVisible({ timeout: PAGE_LOAD_TIMEOUT_MS });
+
+   const svgMetrics = await page.evaluate(() => {
+    const hostEl = document.querySelector('wiki-page-app-host');
+    const micEl = hostEl?.shadowRoot?.querySelector('wiki-page-app-mic-button');
+    const svgEl = micEl?.shadowRoot?.querySelector<SVGElement>('.mic-circle svg');
+    if (!svgEl) return null;
+    const rect = svgEl.getBoundingClientRect();
+    return {
+     widthAttr: Number(svgEl.getAttribute('width')),
+     heightAttr: Number(svgEl.getAttribute('height')),
+     rectWidth: rect.width,
+     rectHeight: rect.height,
+    };
+   });
+
+   expect(svgMetrics).not.toBeNull();
+   expect(svgMetrics!.widthAttr).toBeGreaterThan(0);
+   expect(svgMetrics!.heightAttr).toBeGreaterThan(0);
+   expect(svgMetrics!.rectWidth).toBeGreaterThan(0);
+   expect(svgMetrics!.rectHeight).toBeGreaterThan(0);
+  });
+
   test('renders the .mic-label caption alongside the button', async ({ page }) => {
    await page.goto(`/${TEST_PAGE}/view`);
 

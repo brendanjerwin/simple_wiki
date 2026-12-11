@@ -1082,3 +1082,122 @@ describe('WikiPageAppHost live Input keystroke reactivity (Issue #1607)', () => 
   });
  });
 });
+
+describe('WikiPageAppHost bare mode', () => {
+ let host: WikiPageAppHost;
+
+ async function mountBareHost(programSource = 'root = Card("Bare App", [t])\nt = Text("hello")'): Promise<WikiPageAppHost> {
+  const el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+  await customElements.whenDefined('wiki-page-app-host');
+  el.page = 'bare-page';
+  el.setAttribute('bare', '');
+  const clients = el as unknown as {
+   pageAppClient: Record<string, unknown>;
+   stateClient: Record<string, unknown>;
+  };
+  clients.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(programSource));
+  clients.pageAppClient['clearPageApp'] = stub().resolves({});
+  clients.pageAppClient['watchPageApp'] = stub().returns(openWatchStream({
+   kind: WatchPageAppResponse_Kind.INITIAL,
+   source: programSource,
+  }));
+  clients.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 'state-hash-1'));
+  clients.stateClient['mergePageAppState'] = stub().resolves(
+   create(MergePageAppStateResponseSchema, { state: {} as never, stateVersionHash: 'state-hash-2' }),
+  );
+  document.body.appendChild(el);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await el.updateComplete;
+  return el;
+ }
+
+ describe('when mounted with the bare attribute', () => {
+  beforeEach(async () => {
+   host = await mountBareHost();
+  });
+
+  afterEach(() => {
+   host?.remove();
+  });
+
+  it('should render the app content', () => {
+   expect(host.shadowRoot?.querySelector('.wiki-page-app-card-title')?.textContent).to.equal('Bare App');
+  });
+
+  it('should omit the Remove the app button', () => {
+   expect(host.shadowRoot?.querySelector('.wiki-page-app-remove')).to.be.null;
+  });
+
+  it('should omit the wiki-chrome wiki-pwa-install element', () => {
+   expect(host.shadowRoot?.querySelector('wiki-pwa-install')).to.be.null;
+  });
+
+  describe('when an iOS Safari gesturestart event fires', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    gestureEvent = new Event('gesturestart', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should prevent default to block pinch-to-zoom', () => {
+    expect(gestureEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when an iOS Safari gesturechange event fires', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    gestureEvent = new Event('gesturechange', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should prevent default to block pinch scaling', () => {
+    expect(gestureEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when a multi-touch touchmove event fires', () => {
+   let moveEvent: Event;
+
+   beforeEach(() => {
+    moveEvent = new Event('touchmove', { cancelable: true, bubbles: true });
+    Object.defineProperty(moveEvent, 'touches', { value: [{ identifier: 1 }, { identifier: 2 }] });
+    document.dispatchEvent(moveEvent);
+   });
+
+   it('should prevent default to block multi-finger pinch zoom', () => {
+    expect(moveEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when a single-touch touchmove event fires', () => {
+   let moveEvent: Event;
+
+   beforeEach(() => {
+    moveEvent = new Event('touchmove', { cancelable: true, bubbles: true });
+    Object.defineProperty(moveEvent, 'touches', { value: [{ identifier: 1 }] });
+    document.dispatchEvent(moveEvent);
+   });
+
+   it('should allow normal single-finger scrolling', () => {
+    expect(moveEvent.defaultPrevented).to.be.false;
+   });
+  });
+
+  describe('when disconnected from the DOM', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    host.remove();
+    gestureEvent = new Event('gesturestart', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should remove gesture listeners and not prevent default', () => {
+    expect(gestureEvent.defaultPrevented).to.be.false;
+   });
+  });
+ });
+});
