@@ -372,6 +372,20 @@ describe('planAffected', () => {
     });
   });
 
+  describe('when release build scripts change', () => {
+    it('should require a Go build when scripts/build.sh changes', () => {
+      const plan = planAffected(['scripts/build.sh'], REAL_CONTEXT);
+      expect(plan.goBuildNeeded).toBe(true);
+      expect(plan.wikiCliAffected).toBe(false);
+    });
+
+    it('should require Go and wiki-cli builds when cmd/wiki-cli/build-all.sh changes', () => {
+      const plan = planAffected(['cmd/wiki-cli/build-all.sh'], REAL_CONTEXT);
+      expect(plan.goBuildNeeded).toBe(true);
+      expect(plan.wikiCliAffected).toBe(true);
+    });
+  });
+
   describe('when a new helper TS module is classified via the frontend import graph', () => {
     it('should inherit only its classified consumers E2E slices without hitting fail-safe', () => {
       const syntheticCtx: PlannerContext = {

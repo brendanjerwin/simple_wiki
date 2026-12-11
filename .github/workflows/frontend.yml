@@ -64,9 +64,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Cache Nx cache (rolling)
+      - name: Restore Nx FE lint cache
+        id: nx-fe-lint-cache
         if: steps.plan.outputs.run_any == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .nx/cache
           key: ${{ runner.os }}-nx-fe-lint-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
@@ -104,6 +105,13 @@ jobs:
             fi
           done
           exit "$failed"
+
+      - name: Save Nx FE lint cache (main push only)
+        if: github.event_name == 'push' && steps.plan.outputs.run_any == 'true' && steps.nx-fe-lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-fe-lint-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
 
   test:
     runs-on: ubuntu-latest
@@ -167,9 +175,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Cache Nx cache (rolling)
+      - name: Restore Nx FE test cache
+        id: nx-fe-test-cache
         if: steps.plan.outputs.run_any == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .nx/cache
           key: ${{ runner.os }}-nx-fe-test-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
@@ -229,3 +238,10 @@ jobs:
               (cd extensions/online-order-recorder && bun run vitest run --coverage)
             fi
           fi
+
+      - name: Save Nx FE test cache (main push only)
+        if: github.event_name == 'push' && steps.plan.outputs.run_any == 'true' && steps.nx-fe-test-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-fe-test-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}

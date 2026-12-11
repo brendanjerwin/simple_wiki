@@ -21,14 +21,23 @@ if [[ ! -d "/srv/wiki" ]]; then
   exit 1
 fi
 
-# Clean up old data backups, keeping only the 2 most recent
+# Create new data backup with timestamp before pruning older backups.
+# Use rsync --link-dest against the previous backup snapshot (NOT live data/)
+# when available so unchanged uploaded blobs/pages are hard-linked in seconds
+# while live data/ remains completely isolated. Fall back to reflink-aware cp.
 cd /srv/wiki
-sudo bash -c 'ls -1td data_bak_* 2>/dev/null | tail -n +3 | xargs -r rm -rf || true'
-
-# Create new data backup with timestamp
+PREV_BAK="$(sudo bash -c 'ls -1td data_bak_* 2>/dev/null | head -n 1 || true')"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 echo "Creating data backup: data_bak_$TIMESTAMP"
-sudo cp -r data data_bak_$TIMESTAMP
+if command -v rsync >/dev/null 2>&1 && [[ -n "$PREV_BAK" && -d "/srv/wiki/$PREV_BAK" ]]; then
+  echo "Using incremental snapshot against $PREV_BAK"
+  sudo rsync -a --link-dest="/srv/wiki/$PREV_BAK" /srv/wiki/data/ "/srv/wiki/data_bak_$TIMESTAMP/"
+else
+  sudo cp -a --reflink=auto data "data_bak_$TIMESTAMP"
+fi
+
+# Clean up old data backups, keeping only the 2 most recent
+sudo bash -c 'ls -1td data_bak_* 2>/dev/null | tail -n +3 | xargs -r rm -rf || true'
 
 # Backup current binary
 echo "Backing up current binary"
