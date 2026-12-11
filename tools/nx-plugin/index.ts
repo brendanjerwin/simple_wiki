@@ -22,7 +22,7 @@ export const name = 'simple-wiki-nx-plugin';
 let cachedGoPackages: { root: string; packages: GoPackageInfo[] } | null = null;
 
 function getGoPackages(workspaceRoot: string): GoPackageInfo[] {
-  if (cachedGoPackages && cachedGoPackages.root === workspaceRoot) {
+  if (cachedGoPackages?.root === workspaceRoot) {
     return cachedGoPackages.packages;
   }
   const packages = discoverGoPackages(workspaceRoot);
@@ -34,8 +34,7 @@ function toWorkspaceInputs(patterns: readonly string[]): string[] {
   return patterns.map((p) => `{workspaceRoot}/${p}`);
 }
 
-function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
-  const pkgArg = pkg.relDir === '.' ? '.' : `./${pkg.relDir}`;
+function buildGoInputs(pkg: GoPackageInfo): string[] {
   const goInputs: string[] = [
     pkg.relDir === '.' ? '{workspaceRoot}/*.go' : '{projectRoot}/*.go',
     '{workspaceRoot}/go.mod',
@@ -48,6 +47,12 @@ function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
   if (pkg.relDir === 'internal/syspage') {
     goInputs.push('{projectRoot}/embedded/**/*');
   }
+  if (pkg.relDir === 'internal/design') {
+    goInputs.push('{workspaceRoot}/static/css/default.css');
+  }
+  if (pkg.relDir === 'internal/grpc/api/v1') {
+    goInputs.push('{workspaceRoot}/static/js/openui-lang/library.ts');
+  }
   if (pkg.relDir === 'static') {
     goInputs.push(
       '{projectRoot}/css/**/*',
@@ -59,7 +64,28 @@ function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
       '{projectRoot}/js/dist/**/*',
     );
   }
+  return goInputs;
+}
 
+function classifyGoScopeTag(relDir: string): string {
+  if (relDir === 'cmd/wiki-cli') {
+    return 'scope:cli';
+  }
+  if (relDir === 'eval' || relDir.startsWith('eval/')) {
+    return 'scope:eval';
+  }
+  if (relDir.startsWith('internal/connectors')) {
+    return 'scope:connectors';
+  }
+  if (relDir.startsWith('internal/caldav')) {
+    return 'scope:caldav';
+  }
+  return 'scope:server';
+}
+
+export function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
+  const pkgArg = pkg.relDir === '.' ? '.' : `./${pkg.relDir}`;
+  const goInputs = buildGoInputs(pkg);
   const targets: Record<string, TargetConfiguration> = {};
 
   if (pkg.hasTests) {
@@ -69,6 +95,17 @@ function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
       inputs: goInputs,
       options: {
         command: `go test ${pkgArg}`,
+        cwd: '{workspaceRoot}',
+      },
+    };
+
+    targets['coverage-go'] = {
+      executor: 'nx:run-commands',
+      cache: true,
+      inputs: [...goInputs, '{workspaceRoot}/scripts/run_go_coverage_pkg.sh'],
+      outputs: [`{workspaceRoot}/coverage/go/${pkg.nxProjectName}.cover`],
+      options: {
+        command: `./scripts/run_go_coverage_pkg.sh ${pkgArg} coverage/go/${pkg.nxProjectName}.cover`,
         cwd: '{workspaceRoot}',
       },
     };
@@ -150,45 +187,18 @@ function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
         cwd: '{workspaceRoot}',
       },
     };
-
-    targets['test-nx-plugin'] = {
-      executor: 'nx:run-commands',
-      cache: true,
-      inputs: [
-        '{workspaceRoot}/tools/nx-plugin/**/*',
-        '{workspaceRoot}/e2e/tests/*.spec.ts',
-        '{workspaceRoot}/nx.json',
-      ],
-      options: {
-        command: 'bun test tools/nx-plugin/',
-        cwd: '{workspaceRoot}',
-      },
-    };
-  }
-
-  const tags = ['lang:go'];
-  if (pkg.relDir === 'cmd/wiki-cli') {
-    tags.push('scope:cli');
-  } else if (pkg.relDir === 'eval' || pkg.relDir.startsWith('eval/')) {
-    tags.push('scope:eval');
-  } else if (pkg.relDir.startsWith('internal/connectors')) {
-    tags.push('scope:connectors');
-  } else if (pkg.relDir.startsWith('internal/caldav')) {
-    tags.push('scope:caldav');
-  } else {
-    tags.push('scope:server');
   }
 
   return {
     name: pkg.nxProjectName,
     root: pkg.relDir,
     projectType: pkg.isMain ? 'application' : 'library',
-    tags,
+    tags: ['lang:go', classifyGoScopeTag(pkg.relDir)],
     targets,
   };
 }
 
-function buildE2ETargets(): Record<string, TargetConfiguration> {
+export function buildE2ETargets(): Record<string, TargetConfiguration> {
   const targets: Record<string, TargetConfiguration> = {
     'test-unit': {
       executor: 'nx:run-commands',
@@ -218,7 +228,6 @@ function buildE2ETargets(): Record<string, TargetConfiguration> {
       ...toWorkspaceInputs(slice.goPatterns),
       ...toWorkspaceInputs(slice.e2eHelperPatterns),
       ...slice.specs.map((s) => `{projectRoot}/tests/${s}`),
-      // Exclude test/story files matched by broad directory globs
       '!{workspaceRoot}/**/*_test.go',
       '!{workspaceRoot}/static/js/**/*.test.ts',
       '!{workspaceRoot}/static/js/**/*.stories.ts',
@@ -244,19 +253,9 @@ function buildE2ETargets(): Record<string, TargetConfiguration> {
   return targets;
 }
 
-export const createNodesV2: CreateNodesV2 = [
-  'go.mod',
-  async (_configFiles, _options, context) => {
-    const workspaceRoot = context.workspaceRoot;
-    const goPackages = getGoPackages(workspaceRoot);
-    const projects: Record<string, ProjectConfiguration> = {};
-
-    for (const pkg of goPackages) {
-      projects[pkg.relDir] = buildGoProjectConfig(pkg);
-    }
-
-    // Protobuf codegen project
-    projects['api/proto'] = {
+function buildStaticProjects(hasGo: boolean): Record<string, ProjectConfiguration> {
+  const projects: Record<string, ProjectConfiguration> = {
+    'api/proto': {
       name: 'proto',
       root: 'api/proto',
       projectType: 'library',
@@ -278,10 +277,57 @@ export const createNodesV2: CreateNodesV2 = [
           },
         },
       },
-    };
+    },
 
-    // Frontend workspace project
-    projects['static/js'] = {
+    'tools/nx-plugin': {
+      name: 'nx-plugin',
+      root: 'tools/nx-plugin',
+      projectType: 'library',
+      tags: ['lang:ts', 'scope:tooling'],
+      targets: {
+        typecheck: {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: ['{projectRoot}/**/*.ts', '{projectRoot}/tsconfig.json', '{workspaceRoot}/bun.lock'],
+          options: {
+            command: './node_modules/.bin/tsc -p tools/nx-plugin/tsconfig.json',
+            cwd: '{workspaceRoot}',
+          },
+        },
+        test: {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/**/*.ts',
+            '{workspaceRoot}/e2e/tests/*.spec.ts',
+            '{workspaceRoot}/nx.json',
+            '{workspaceRoot}/bun.lock',
+          ],
+          options: {
+            command: 'bun test tools/nx-plugin/',
+            cwd: '{workspaceRoot}',
+          },
+        },
+        'coverage-nx-plugin': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/**/*.ts',
+            '{workspaceRoot}/e2e/tests/*.spec.ts',
+            '{workspaceRoot}/nx.json',
+            '{workspaceRoot}/bun.lock',
+          ],
+          outputs: ['{projectRoot}/coverage/lcov.info'],
+          options: {
+            command:
+              'mkdir -p tools/nx-plugin/coverage && bun test --coverage --coverage-reporter=lcov --coverage-dir=tools/nx-plugin/coverage tools/nx-plugin/',
+            cwd: '{workspaceRoot}',
+          },
+        },
+      },
+    },
+
+    'static/js': {
       name: '@simple-wiki/frontend',
       root: 'static/js',
       projectType: 'application',
@@ -356,12 +402,43 @@ export const createNodesV2: CreateNodesV2 = [
             cwd: '{workspaceRoot}',
           },
         },
+        'coverage-js': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/**/*.ts',
+            '!{projectRoot}/**/*.stories.ts',
+            '{projectRoot}/web-test-runner.config.mjs',
+            '{projectRoot}/setup.js',
+            '{projectRoot}/tsconfig.json',
+            '{projectRoot}/package.json',
+            '{workspaceRoot}/bun.lock',
+            '{workspaceRoot}/scripts/run_fe_wtr_coverage.sh',
+            '{workspaceRoot}/scripts/resolve_chromium.sh',
+          ],
+          outputs: ['{projectRoot}/coverage/lcov.info'],
+          options: {
+            command: './scripts/run_fe_wtr_coverage.sh',
+            cwd: '{workspaceRoot}',
+          },
+        },
         'test-eslint-rules': {
           executor: 'nx:run-commands',
           cache: true,
           inputs: ['{projectRoot}/eslint-rules/**/*'],
           options: {
             command: 'node eslint-rules/no-string-error-on-litelement.test.js',
+            cwd: '{projectRoot}',
+          },
+        },
+        'coverage-eslint-rules': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: ['{projectRoot}/eslint-rules/**/*', '{projectRoot}/package.json', '{workspaceRoot}/bun.lock'],
+          outputs: ['{projectRoot}/coverage/eslint-rules/lcov.info'],
+          options: {
+            command:
+              'mkdir -p coverage/eslint-rules && bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage/eslint-rules eslint-rules/no-string-error-on-litelement.test.js',
             cwd: '{projectRoot}',
           },
         },
@@ -381,10 +458,9 @@ export const createNodesV2: CreateNodesV2 = [
           },
         },
       },
-    };
+    },
 
-    // Browser extension project
-    projects['extensions/online-order-recorder'] = {
+    'extensions/online-order-recorder': {
       name: 'online-order-recorder',
       root: 'extensions/online-order-recorder',
       projectType: 'application',
@@ -422,6 +498,24 @@ export const createNodesV2: CreateNodesV2 = [
             cwd: '{projectRoot}',
           },
         },
+        'coverage-js': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/src/**/*.ts',
+            '{projectRoot}/test-fixtures/**/*',
+            '{projectRoot}/vitest.config.ts',
+            '{projectRoot}/tsconfig.json',
+            '{projectRoot}/package.json',
+            '{workspaceRoot}/static/js/gen/**/*',
+            '{workspaceRoot}/bun.lock',
+          ],
+          outputs: ['{projectRoot}/coverage/lcov.info'],
+          options: {
+            command: 'bun run vitest run --coverage',
+            cwd: '{projectRoot}',
+          },
+        },
         build: {
           executor: 'nx:run-commands',
           cache: true,
@@ -450,60 +544,107 @@ export const createNodesV2: CreateNodesV2 = [
           },
         },
       },
-    };
+    },
 
-    // Atomized E2E project
-    projects['e2e'] = {
+    e2e: {
       name: 'simple-wiki-e2e-tests',
       root: 'e2e',
       projectType: 'application',
       tags: ['lang:ts', 'scope:e2e'],
       targets: buildE2ETargets(),
-    };
+    },
+  };
 
-    return [['go.mod', { projects }]];
+  if (hasGo) {
+    projects['tools'] = {
+      name: 'go-tools',
+      root: 'tools',
+      projectType: 'application',
+      tags: ['lang:go', 'scope:tooling'],
+      targets: {
+        test: {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: ['{projectRoot}/*.go', '{projectRoot}/go.mod'],
+          options: {
+            command: 'go test .',
+            cwd: '{projectRoot}',
+          },
+        },
+        'coverage-go': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/*.go',
+            '{projectRoot}/go.mod',
+            '{workspaceRoot}/scripts/run_go_coverage_pkg.sh',
+          ],
+          outputs: ['{workspaceRoot}/coverage/go/go-tools.cover'],
+          options: {
+            command: './scripts/run_go_coverage_pkg.sh . coverage/go/go-tools.cover tools',
+            cwd: '{workspaceRoot}',
+          },
+        },
+      },
+    };
+  }
+
+  return projects;
+}
+
+export function buildAllProjects(goPackages: readonly GoPackageInfo[]): Record<string, ProjectConfiguration> {
+  const projects: Record<string, ProjectConfiguration> = {};
+  for (const pkg of goPackages) {
+    projects[pkg.relDir] = buildGoProjectConfig(pkg);
+  }
+  return { ...projects, ...buildStaticProjects(goPackages.length > 0) };
+}
+
+export const createNodesV2: CreateNodesV2 = [
+  'go.mod',
+  (_configFiles, _options, context) => {
+    const goPackages = getGoPackages(context.workspaceRoot);
+    return [['go.mod', { projects: buildAllProjects(goPackages) }]];
   },
 ];
+
+function createImplicitDep(source: string, target: string): ImplicitDependency {
+  return {
+    source,
+    target,
+    type: 'implicit' as ImplicitDependency['type'],
+  };
+}
+
+export function buildDependencyList(
+  goPackages: readonly GoPackageInfo[],
+  projectNames: ReadonlySet<string>,
+): RawProjectGraphDependency[] {
+  const deps: RawProjectGraphDependency[] = [];
+  const addIfPresent = (source: string, target: string): void => {
+    if (projectNames.has(source) && projectNames.has(target)) {
+      deps.push(createImplicitDep(source, target));
+    }
+  };
+
+  for (const pkg of goPackages) {
+    for (const depRelDir of pkg.internalDeps) {
+      addIfPresent(pkg.nxProjectName, goRelDirToProjectName(depRelDir));
+    }
+    if (pkg.importsGen) {
+      addIfPresent(pkg.nxProjectName, 'proto');
+    }
+  }
+
+  addIfPresent('@simple-wiki/frontend', 'proto');
+  addIfPresent('online-order-recorder', 'proto');
+  addIfPresent('go-static', '@simple-wiki/frontend');
+
+  return deps;
+}
 
 export const createDependencies: CreateDependencies = (_options, context) => {
   const goPackages = getGoPackages(context.workspaceRoot);
   const projectNames = new Set(Object.keys(context.projects));
-  const deps: RawProjectGraphDependency[] = [];
-  const addImplicitDep = (source: string, target: string): void => {
-    const dep: ImplicitDependency = {
-      source,
-      target,
-      type: 'implicit' as ImplicitDependency['type'],
-    };
-    deps.push(dep);
-  };
-
-  for (const pkg of goPackages) {
-    if (!projectNames.has(pkg.nxProjectName)) {
-      continue;
-    }
-    for (const depRelDir of pkg.internalDeps) {
-      const targetName = goRelDirToProjectName(depRelDir);
-      if (projectNames.has(targetName)) {
-        addImplicitDep(pkg.nxProjectName, targetName);
-      }
-    }
-    if (pkg.importsGen && projectNames.has('proto')) {
-      addImplicitDep(pkg.nxProjectName, 'proto');
-    }
-  }
-
-  // Frontend and extension depend on proto codegen
-  if (projectNames.has('@simple-wiki/frontend') && projectNames.has('proto')) {
-    addImplicitDep('@simple-wiki/frontend', 'proto');
-  }
-  if (projectNames.has('online-order-recorder') && projectNames.has('proto')) {
-    addImplicitDep('online-order-recorder', 'proto');
-  }
-  // go-static embeds @simple-wiki/frontend bundle
-  if (projectNames.has('go-static') && projectNames.has('@simple-wiki/frontend')) {
-    addImplicitDep('go-static', '@simple-wiki/frontend');
-  }
-
-  return deps;
+  return buildDependencyList(goPackages, projectNames);
 };

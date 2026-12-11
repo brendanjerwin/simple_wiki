@@ -28,6 +28,7 @@ export default {
       },
       launchOptions: {
         executablePath: chromiumPath,
+        timeout: 120000,
         args: [
           '--no-sandbox',
           '--disable-dev-shm-usage',

@@ -24,8 +24,10 @@ if [ -n "$chrome" ] && [ -x "$chrome" ]; then
   exit 0
 fi
 
-# Last resort for CI runners (Ubuntu-provided chromium / google-chrome).
-if bin="$(command -v chromium || command -v chromium-browser || command -v google-chrome)"; then
+# Prefer native google-chrome (.deb on Ubuntu CI runners; <1s cold start) over
+# Ubuntu's /usr/bin/chromium snap wrapper (25-35s cold start that can trip
+# Puppeteer's launch timeout).
+if bin="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"; then
   echo "$bin"
   exit 0
 fi

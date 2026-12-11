@@ -3,6 +3,7 @@ import { matchesAnyGlob, normalizeRepoPath } from './glob.ts';
 import {
   computeAffectedGoPackages,
   computeTransitiveFrontendDependents,
+  sortAlphabetically,
   type FrontendImportGraph,
   type GoPackageInfo,
 } from './graph-analyzer.ts';
@@ -52,6 +53,7 @@ const GO_LINT_GLOBAL_PATTERNS = [
   'scripts/run_go_lint.sh',
   'scripts/ensure_staticcheck.sh',
   'scripts/ensure_golangci_lint.sh',
+  'scripts/ensure_revive.sh',
 ];
 const FE_GLOBAL_PATTERNS = [
   'static/js/package.json',
@@ -69,6 +71,83 @@ const FE_LINT_GLOBAL_PATTERNS = [
   'static/js/package.json',
   'bun.lock',
 ];
+const STATIC_ASSET_PREFIXES = [
+  'static/templates/',
+  'static/css/',
+  'static/img/',
+  'static/vendor/',
+];
+const E2E_UNIT_TRIGGER_FILES = new Set([
+  'e2e/build-runner.ts',
+  'e2e/test-env.ts',
+  'e2e/global-teardown.ts',
+  'e2e/tests/helpers/frontmatter.ts',
+  'e2e/package.json',
+]);
+
+interface MutablePlanState {
+  goAll: boolean;
+  goLintAll: boolean;
+  directlyChangedGoDirs: Set<string>;
+  goBuildNeeded: boolean;
+  feTestAll: boolean;
+  directlyChangedFeFiles: string[];
+  feEslintRuleTests: boolean;
+  feLintNeeded: boolean;
+  feTypecheckNeeded: boolean;
+  feBuildNeeded: boolean;
+  extensionAffected: boolean;
+  e2eAll: boolean;
+  e2eSliceSet: Set<string>;
+  e2eUnitTestsNeeded: boolean;
+  opengrepNeeded: boolean;
+  markdownFiles: string[];
+  reasons: Record<string, Set<string>>;
+}
+
+function createEmptyState(): MutablePlanState {
+  return {
+    goAll: false,
+    goLintAll: false,
+    directlyChangedGoDirs: new Set<string>(),
+    goBuildNeeded: false,
+    feTestAll: false,
+    directlyChangedFeFiles: [],
+    feEslintRuleTests: false,
+    feLintNeeded: false,
+    feTypecheckNeeded: false,
+    feBuildNeeded: false,
+    extensionAffected: false,
+    e2eAll: false,
+    e2eSliceSet: new Set<string>(),
+    e2eUnitTestsNeeded: false,
+    opengrepNeeded: false,
+    markdownFiles: [],
+    reasons: {},
+  };
+}
+
+function emptyPlan(): AffectedPlan {
+  return {
+    changedFiles: [],
+    goPackages: [],
+    goLintPackages: [],
+    goBuildNeeded: false,
+    goAffected: false,
+    feTestFiles: [],
+    feEslintRuleTests: false,
+    feLintNeeded: false,
+    feTypecheckNeeded: false,
+    feBuildNeeded: false,
+    extensionAffected: false,
+    wikiCliAffected: false,
+    e2eSlices: [],
+    e2eUnitTestsNeeded: false,
+    opengrepNeeded: false,
+    markdownFiles: [],
+    reasons: {},
+  };
+}
 
 function addReason(reasons: Record<string, Set<string>>, key: string, reason: string): void {
   let set = reasons[key];
@@ -83,17 +162,233 @@ function resolveGoPackageForFile(
   relFile: string,
   goPkgByDir: ReadonlyMap<string, GoPackageInfo>,
 ): string | undefined {
-  if (!relFile.endsWith('.go') && !relFile.startsWith('internal/syspage/embedded/')) {
-    return undefined;
-  }
   if (relFile.startsWith('internal/syspage/embedded/')) {
     return 'internal/syspage';
   }
-  const dir = path.posix.dirname(relFile);
-  if (goPkgByDir.has(dir)) {
-    return dir;
+  if (!relFile.endsWith('.go')) {
+    return undefined;
   }
-  return undefined;
+  const dir = path.posix.dirname(relFile);
+  return goPkgByDir.has(dir) ? dir : undefined;
+}
+
+function isOpengrepTrigger(file: string): boolean {
+  if (file.startsWith('.semgrep/') || file === 'scripts/run_opengrep_lint.sh' || file.endsWith('.go')) {
+    return true;
+  }
+  const isJsOrTs = file.endsWith('.ts') || file.endsWith('.js');
+  return isJsOrTs && (file.startsWith('static/js/') || file.startsWith('extensions/'));
+}
+
+function isEmbeddedStaticAsset(file: string): boolean {
+  return (
+    file === 'static/manifest.json' ||
+    file === 'static/embed.go' ||
+    STATIC_ASSET_PREFIXES.some((prefix) => file.startsWith(prefix))
+  );
+}
+
+function classifyGoAndStatic(
+  file: string,
+  goPkgByDir: ReadonlyMap<string, GoPackageInfo>,
+  state: MutablePlanState,
+): void {
+  if (matchesAnyGlob(file, GO_GLOBAL_PATTERNS)) {
+    state.goAll = true;
+    state.goLintAll = true;
+    state.goBuildNeeded = true;
+    addReason(state.reasons, 'go', `global: ${file}`);
+  }
+  if (matchesAnyGlob(file, GO_LINT_GLOBAL_PATTERNS)) {
+    state.goLintAll = true;
+    addReason(state.reasons, 'go-lint', `config: ${file}`);
+  }
+
+  const goDir = resolveGoPackageForFile(file, goPkgByDir);
+  if (goDir !== undefined) {
+    state.directlyChangedGoDirs.add(goDir);
+    addReason(state.reasons, 'go', file);
+    const isProdGo = !file.endsWith('_test.go');
+    const isNonAppCmd = file.startsWith('eval/') || (file.startsWith('cmd/') && !file.startsWith('cmd/wiki-cli/'));
+    if (isProdGo && !isNonAppCmd) {
+      state.goBuildNeeded = true;
+    }
+  }
+
+  if (isEmbeddedStaticAsset(file)) {
+    state.goBuildNeeded = true;
+    state.directlyChangedGoDirs.add('static');
+    addReason(state.reasons, 'go-build', file);
+  }
+}
+
+function isFrontendSourceFile(file: string): boolean {
+  return (
+    file.startsWith('static/js/') &&
+    file.endsWith('.ts') &&
+    !file.startsWith('static/js/eslint-rules/') &&
+    !file.startsWith('static/js/.storybook/') &&
+    !file.startsWith('static/js/dist/')
+  );
+}
+
+function classifyFrontendAndExtension(file: string, state: MutablePlanState): void {
+  if (matchesAnyGlob(file, FE_GLOBAL_PATTERNS)) {
+    state.feTestAll = true;
+    state.feLintNeeded = true;
+    state.feTypecheckNeeded = true;
+    state.feBuildNeeded = true;
+    state.goBuildNeeded = true;
+    addReason(state.reasons, 'fe', `global: ${file}`);
+  }
+  if (matchesAnyGlob(file, FE_LINT_GLOBAL_PATTERNS)) {
+    state.feLintNeeded = true;
+    addReason(state.reasons, 'fe-lint', `config: ${file}`);
+  }
+  if (file.startsWith('static/js/eslint-rules/')) {
+    state.feEslintRuleTests = true;
+    state.feLintNeeded = true;
+    addReason(state.reasons, 'fe-eslint-rules', file);
+  }
+  if (isFrontendSourceFile(file)) {
+    state.directlyChangedFeFiles.push(file);
+    state.feLintNeeded = true;
+    state.feTypecheckNeeded = true;
+    if (!file.endsWith('.test.ts') && !file.endsWith('.stories.ts')) {
+      state.feBuildNeeded = true;
+      state.goBuildNeeded = true;
+    }
+    addReason(state.reasons, 'fe', file);
+  }
+
+  if (
+    file.startsWith('extensions/online-order-recorder/') ||
+    file.startsWith('static/js/gen/') ||
+    file === 'bun.lock'
+  ) {
+    state.extensionAffected = true;
+    if (!file.endsWith('.test.ts')) {
+      state.goBuildNeeded = true;
+    }
+    addReason(state.reasons, 'extension', file);
+  }
+}
+
+function classifyE2EFile(file: string, state: MutablePlanState): void {
+  if (file.startsWith('e2e/') && (file.endsWith('.test.ts') || E2E_UNIT_TRIGGER_FILES.has(file))) {
+    state.e2eUnitTestsNeeded = true;
+    addReason(state.reasons, 'e2e-unit', file);
+  }
+
+  if (matchesAnyGlob(file, GLOBAL_E2E_PATTERNS)) {
+    state.e2eAll = true;
+    addReason(state.reasons, 'e2e', `global: ${file}`);
+    return;
+  }
+
+  if (matchesAnyGlob(file, NON_E2E_PATTERNS)) {
+    return;
+  }
+
+  if (file.startsWith('e2e/tests/') && file.endsWith('.spec.ts')) {
+    const specName = path.posix.basename(file);
+    const owner = E2E_SLICES.find((s) => s.specs.includes(specName));
+    const sliceName = owner?.name ?? 'e2e-core-a';
+    state.e2eSliceSet.add(sliceName);
+    addReason(state.reasons, sliceName, owner ? file : `unmapped spec: ${file}`);
+    return;
+  }
+
+  let matchedAnySlice = false;
+  for (const slice of E2E_SLICES) {
+    if (
+      matchesAnyGlob(file, slice.frontendPatterns) ||
+      matchesAnyGlob(file, slice.goPatterns) ||
+      matchesAnyGlob(file, slice.e2eHelperPatterns)
+    ) {
+      state.e2eSliceSet.add(slice.name);
+      addReason(state.reasons, slice.name, file);
+      matchedAnySlice = true;
+    }
+  }
+
+  if (!matchedAnySlice) {
+    state.e2eAll = true;
+    addReason(state.reasons, 'e2e', `fail-safe (unclassified): ${file}`);
+  }
+}
+
+function expandFrontendDependents(
+  ctx: PlannerContext,
+  state: MutablePlanState,
+): readonly string[] | 'all' {
+  if (state.feTestAll) {
+    return 'all';
+  }
+  if (state.directlyChangedFeFiles.length === 0) {
+    return [];
+  }
+
+  const transitiveFe = computeTransitiveFrontendDependents(ctx.feGraph, state.directlyChangedFeFiles);
+  const affectedTests = new Set<string>();
+  const allTestSet = new Set(ctx.feGraph.allTestFiles);
+
+  for (const f of transitiveFe) {
+    if (f.endsWith('.test.ts')) {
+      affectedTests.add(f);
+      continue;
+    }
+    const siblingTest = f.replace(/\.ts$/, '.test.ts');
+    if (allTestSet.has(siblingTest)) {
+      affectedTests.add(siblingTest);
+    }
+    propagateTransitiveFeToE2E(f, state);
+  }
+  return sortAlphabetically(affectedTests);
+}
+
+function propagateTransitiveFeToE2E(file: string, state: MutablePlanState): void {
+  if (file.endsWith('.stories.ts') || file === 'static/js/index.ts') {
+    return;
+  }
+  if (matchesAnyGlob(file, GLOBAL_E2E_PATTERNS)) {
+    state.e2eAll = true;
+    addReason(state.reasons, 'e2e', `transitive fe global: ${file}`);
+    return;
+  }
+  for (const slice of E2E_SLICES) {
+    if (matchesAnyGlob(file, slice.frontendPatterns)) {
+      state.e2eSliceSet.add(slice.name);
+      addReason(state.reasons, slice.name, `transitive fe: ${file}`);
+    }
+  }
+}
+
+function expandGoPackages(
+  ctx: PlannerContext,
+  state: MutablePlanState,
+): {
+  goPackages: readonly string[] | 'all';
+  goLintPackages: readonly string[] | 'all';
+  wikiCliAffected: boolean;
+} {
+  if (state.goAll) {
+    return { goPackages: 'all', goLintPackages: 'all', wikiCliAffected: true };
+  }
+  if (state.directlyChangedGoDirs.size === 0) {
+    return {
+      goPackages: [],
+      goLintPackages: state.goLintAll ? 'all' : [],
+      wikiCliAffected: false,
+    };
+  }
+  const affectedGo = computeAffectedGoPackages(ctx.goPackages, state.directlyChangedGoDirs);
+  const sortedGo = sortAlphabetically(affectedGo);
+  return {
+    goPackages: sortedGo,
+    goLintPackages: state.goLintAll ? 'all' : sortedGo,
+    wikiCliAffected: affectedGo.has('cmd/wiki-cli'),
+  };
 }
 
 /**
@@ -104,277 +399,31 @@ export function planAffected(
   rawChangedFiles: readonly string[],
   ctx: PlannerContext,
 ): AffectedPlan {
-  const changedFiles = [...new Set(rawChangedFiles.map(normalizeRepoPath).filter(Boolean))].sort();
-  const reasons: Record<string, Set<string>> = {};
-
+  const changedFiles = sortAlphabetically(
+    new Set(rawChangedFiles.map(normalizeRepoPath).filter(Boolean)),
+  );
   if (changedFiles.length === 0) {
-    return {
-      changedFiles: [],
-      goPackages: [],
-      goLintPackages: [],
-      goBuildNeeded: false,
-      goAffected: false,
-      feTestFiles: [],
-      feEslintRuleTests: false,
-      feLintNeeded: false,
-      feTypecheckNeeded: false,
-      feBuildNeeded: false,
-      extensionAffected: false,
-      wikiCliAffected: false,
-      e2eSlices: [],
-      e2eUnitTestsNeeded: false,
-      opengrepNeeded: false,
-      markdownFiles: [],
-      reasons: {},
-    };
+    return emptyPlan();
   }
 
+  const state = createEmptyState();
   const goPkgByDir = new Map(ctx.goPackages.map((p) => [p.relDir, p]));
 
-  let goAll = false;
-  let goLintAll = false;
-  const directlyChangedGoDirs = new Set<string>();
-  let goBuildNeeded = false;
-
-  let feTestAll = false;
-  const directlyChangedFeFiles: string[] = [];
-  let feEslintRuleTests = false;
-  let feLintNeeded = false;
-  let feTypecheckNeeded = false;
-  let feBuildNeeded = false;
-
-  let extensionAffected = false;
-  let e2eAll = false;
-  const e2eSliceSet = new Set<string>();
-  let e2eUnitTestsNeeded = false;
-  let opengrepNeeded = false;
-  const markdownFiles: string[] = [];
-
   for (const file of changedFiles) {
-    // Markdown tracking (skip e2e/test-data and vendor)
     if (file.endsWith('.md') && !file.startsWith('vendor/') && !file.startsWith('e2e/test-data')) {
-      markdownFiles.push(file);
+      state.markdownFiles.push(file);
     }
-
-    // Opengrep tracking
-    if (
-      file.startsWith('.semgrep/') ||
-      file === 'scripts/run_opengrep_lint.sh' ||
-      file.endsWith('.go') ||
-      (file.startsWith('static/js/') && (file.endsWith('.ts') || file.endsWith('.js'))) ||
-      (file.startsWith('extensions/') && (file.endsWith('.ts') || file.endsWith('.js')))
-    ) {
-      opengrepNeeded = true;
-      addReason(reasons, 'opengrep', file);
+    if (isOpengrepTrigger(file)) {
+      state.opengrepNeeded = true;
+      addReason(state.reasons, 'opengrep', file);
     }
-
-    // Go global & package tracking
-    if (matchesAnyGlob(file, GO_GLOBAL_PATTERNS)) {
-      goAll = true;
-      goLintAll = true;
-      goBuildNeeded = true;
-      addReason(reasons, 'go', `global: ${file}`);
-    }
-    if (matchesAnyGlob(file, GO_LINT_GLOBAL_PATTERNS)) {
-      goLintAll = true;
-      addReason(reasons, 'go-lint', `config: ${file}`);
-    }
-
-    const goDir = resolveGoPackageForFile(file, goPkgByDir);
-    if (goDir !== undefined) {
-      directlyChangedGoDirs.add(goDir);
-      addReason(reasons, 'go', file);
-      if (!file.endsWith('_test.go') && !file.startsWith('eval/') && !file.startsWith('cmd/')) {
-        goBuildNeeded = true;
-      }
-      if (file.startsWith('cmd/wiki-cli/') && !file.endsWith('_test.go')) {
-        goBuildNeeded = true;
-      }
-    }
-
-    // Embedded static assets trigger Go build
-    if (
-      file.startsWith('static/templates/') ||
-      file.startsWith('static/css/') ||
-      file.startsWith('static/img/') ||
-      file.startsWith('static/vendor/') ||
-      file === 'static/manifest.json' ||
-      file === 'static/embed.go'
-    ) {
-      goBuildNeeded = true;
-      directlyChangedGoDirs.add('static');
-      addReason(reasons, 'go-build', file);
-    }
-
-    // Frontend tracking
-    if (matchesAnyGlob(file, FE_GLOBAL_PATTERNS)) {
-      feTestAll = true;
-      feLintNeeded = true;
-      feTypecheckNeeded = true;
-      feBuildNeeded = true;
-      goBuildNeeded = true;
-      addReason(reasons, 'fe', `global: ${file}`);
-    }
-    if (matchesAnyGlob(file, FE_LINT_GLOBAL_PATTERNS)) {
-      feLintNeeded = true;
-      addReason(reasons, 'fe-lint', `config: ${file}`);
-    }
-    if (file.startsWith('static/js/eslint-rules/')) {
-      feEslintRuleTests = true;
-      feLintNeeded = true;
-      addReason(reasons, 'fe-eslint-rules', file);
-    }
-    if (
-      file.startsWith('static/js/') &&
-      !file.startsWith('static/js/eslint-rules/') &&
-      !file.startsWith('static/js/.storybook/') &&
-      !file.startsWith('static/js/dist/') &&
-      file.endsWith('.ts')
-    ) {
-      directlyChangedFeFiles.push(file);
-      feLintNeeded = true;
-      feTypecheckNeeded = true;
-      if (!file.endsWith('.test.ts') && !file.endsWith('.stories.ts')) {
-        feBuildNeeded = true;
-        goBuildNeeded = true;
-      }
-      addReason(reasons, 'fe', file);
-    }
-
-    // Extension tracking
-    if (
-      file.startsWith('extensions/online-order-recorder/') ||
-      file.startsWith('static/js/gen/') ||
-      file === 'bun.lock'
-    ) {
-      extensionAffected = true;
-      if (!file.endsWith('.test.ts')) {
-        goBuildNeeded = true;
-      }
-      addReason(reasons, 'extension', file);
-    }
-
-    // E2E unit tests tracking
-    if (
-      file.startsWith('e2e/') &&
-      (file.endsWith('.test.ts') ||
-        file === 'e2e/build-runner.ts' ||
-        file === 'e2e/test-env.ts' ||
-        file === 'e2e/global-teardown.ts' ||
-        file === 'e2e/tests/helpers/frontmatter.ts' ||
-        file === 'e2e/package.json')
-    ) {
-      e2eUnitTestsNeeded = true;
-      addReason(reasons, 'e2e-unit', file);
-    }
-
-    // E2E slice tracking
-    if (matchesAnyGlob(file, GLOBAL_E2E_PATTERNS)) {
-      e2eAll = true;
-      addReason(reasons, 'e2e', `global: ${file}`);
-      continue;
-    }
-
-    if (matchesAnyGlob(file, NON_E2E_PATTERNS)) {
-      continue;
-    }
-
-    // Direct E2E spec edit -> ONLY that slice
-    if (file.startsWith('e2e/tests/') && file.endsWith('.spec.ts')) {
-      const specName = path.posix.basename(file);
-      const owner = E2E_SLICES.find((s) => s.specs.includes(specName));
-      if (owner) {
-        e2eSliceSet.add(owner.name);
-        addReason(reasons, owner.name, file);
-      } else {
-        // Unknown spec -> fail-safe run core-a
-        e2eSliceSet.add('e2e-core-a');
-        addReason(reasons, 'e2e-core-a', `unmapped spec: ${file}`);
-      }
-      continue;
-    }
-
-    // Check explicit slice patterns (Go, frontend, e2e helpers)
-    let matchedAnySlice = false;
-    for (const slice of E2E_SLICES) {
-      if (
-        matchesAnyGlob(file, slice.frontendPatterns) ||
-        matchesAnyGlob(file, slice.goPatterns) ||
-        matchesAnyGlob(file, slice.e2eHelperPatterns)
-      ) {
-        e2eSliceSet.add(slice.name);
-        addReason(reasons, slice.name, file);
-        matchedAnySlice = true;
-      }
-    }
-
-    // Fail-safe: any unrecognized non-test runtime file triggers ALL E2E suites
-    if (!matchedAnySlice) {
-      e2eAll = true;
-      addReason(reasons, 'e2e', `fail-safe (unclassified): ${file}`);
-    }
+    classifyGoAndStatic(file, goPkgByDir, state);
+    classifyFrontendAndExtension(file, state);
+    classifyE2EFile(file, state);
   }
 
-  // Transitive frontend import graph expansion:
-  // If `static/js/web-components/foo.ts` changed, find every TS file that
-  // transitively imports it -> include their `.test.ts` files AND check if any
-  // importing file belongs to additional E2E slices or GLOBAL_E2E_PATTERNS!
-  let feTestFiles: readonly string[] | 'all';
-  if (feTestAll) {
-    feTestFiles = 'all';
-  } else if (directlyChangedFeFiles.length === 0) {
-    feTestFiles = [];
-  } else {
-    const transitiveFe = computeTransitiveFrontendDependents(ctx.feGraph, directlyChangedFeFiles);
-    const affectedTests = new Set<string>();
-    const allTestSet = new Set(ctx.feGraph.allTestFiles);
-
-    for (const f of transitiveFe) {
-      if (f.endsWith('.test.ts')) {
-        affectedTests.add(f);
-        continue;
-      }
-      // Sibling test file convention (`foo.ts` -> `foo.test.ts`, plus `foo-*.test.ts` if imported)
-      const siblingTest = f.replace(/\.ts$/, '.test.ts');
-      if (allTestSet.has(siblingTest)) {
-        affectedTests.add(siblingTest);
-      }
-      // Transitive importers may belong to another E2E slice (except index.ts which imports all)
-      if (!f.endsWith('.stories.ts') && f !== 'static/js/index.ts') {
-        if (matchesAnyGlob(f, GLOBAL_E2E_PATTERNS)) {
-          e2eAll = true;
-          addReason(reasons, 'e2e', `transitive fe global: ${f}`);
-        } else {
-          for (const slice of E2E_SLICES) {
-            if (matchesAnyGlob(f, slice.frontendPatterns)) {
-              e2eSliceSet.add(slice.name);
-              addReason(reasons, slice.name, `transitive fe: ${f}`);
-            }
-          }
-        }
-      }
-    }
-    feTestFiles = [...affectedTests].sort();
-  }
-
-  // Transitive Go package graph expansion
-  let goPackages: readonly string[] | 'all';
-  let goLintPackages: readonly string[] | 'all';
-  let wikiCliAffected = false;
-
-  if (goAll) {
-    goPackages = 'all';
-    goLintPackages = 'all';
-    wikiCliAffected = true;
-  } else if (directlyChangedGoDirs.size === 0) {
-    goPackages = [];
-    goLintPackages = goLintAll ? 'all' : [];
-  } else {
-    const affectedGo = computeAffectedGoPackages(ctx.goPackages, directlyChangedGoDirs);
-    goPackages = [...affectedGo].sort();
-    goLintPackages = goLintAll ? 'all' : [...affectedGo].sort();
-    wikiCliAffected = affectedGo.has('cmd/wiki-cli');
-  }
+  const feTestFiles = expandFrontendDependents(ctx, state);
+  const { goPackages, goLintPackages, wikiCliAffected } = expandGoPackages(ctx, state);
 
   const goAffected =
     goPackages === 'all' ||
@@ -382,32 +431,32 @@ export function planAffected(
     goLintPackages === 'all' ||
     goLintPackages.length > 0;
 
-  const finalE2ESlices = e2eAll
+  const finalE2ESlices = state.e2eAll
     ? E2E_SLICES.map((s) => s.name)
-    : E2E_SLICES.map((s) => s.name).filter((name) => e2eSliceSet.has(name));
+    : E2E_SLICES.map((s) => s.name).filter((name) => state.e2eSliceSet.has(name));
 
   const serializedReasons: Record<string, readonly string[]> = {};
-  for (const [key, set] of Object.entries(reasons)) {
-    serializedReasons[key] = [...set].sort();
+  for (const [key, set] of Object.entries(state.reasons)) {
+    serializedReasons[key] = sortAlphabetically(set);
   }
 
   return {
     changedFiles,
     goPackages,
     goLintPackages,
-    goBuildNeeded,
+    goBuildNeeded: state.goBuildNeeded,
     goAffected,
     feTestFiles,
-    feEslintRuleTests,
-    feLintNeeded,
-    feTypecheckNeeded,
-    feBuildNeeded,
-    extensionAffected,
+    feEslintRuleTests: state.feEslintRuleTests,
+    feLintNeeded: state.feLintNeeded,
+    feTypecheckNeeded: state.feTypecheckNeeded,
+    feBuildNeeded: state.feBuildNeeded,
+    extensionAffected: state.extensionAffected,
     wikiCliAffected,
     e2eSlices: finalE2ESlices,
-    e2eUnitTestsNeeded,
-    opengrepNeeded,
-    markdownFiles,
+    e2eUnitTestsNeeded: state.e2eUnitTestsNeeded,
+    opengrepNeeded: state.opengrepNeeded,
+    markdownFiles: state.markdownFiles,
     reasons: serializedReasons,
   };
 }
@@ -436,7 +485,7 @@ export function buildBalancedE2EShards(
       }
       return slice;
     })
-    .sort((a, b) => b.specs.length - a.specs.length || a.name.localeCompare(b.name));
+    .toSorted((a, b) => b.specs.length - a.specs.length || a.name.localeCompare(b.name));
 
   const shardCount = Math.min(maxShards, items.length);
   const buckets: { slices: string[]; specCount: number }[] = Array.from(
@@ -456,12 +505,15 @@ export function buildBalancedE2EShards(
 
   return buckets
     .filter((b) => b.slices.length > 0)
-    .map((b, idx) => ({
-      name:
-        b.slices.length === 1
-          ? (b.slices[0] ?? `shard-${idx + 1}`)
-          : `shard-${idx + 1} (${b.slices.join(', ')})`,
-      slices: b.slices.sort(),
-      specCount: b.specCount,
-    }));
+    .map((b, idx) => {
+      const sortedSlices = sortAlphabetically(b.slices);
+      return {
+        name:
+          sortedSlices.length === 1
+            ? (sortedSlices[0] ?? `shard-${idx + 1}`)
+            : `shard-${idx + 1} (${sortedSlices.join(', ')})`,
+        slices: sortedSlices,
+        specCount: b.specCount,
+      };
+    });
 }

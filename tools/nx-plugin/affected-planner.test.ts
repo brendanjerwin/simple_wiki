@@ -126,7 +126,7 @@ describe('planAffected', () => {
     });
 
     it('should trigger all E2E slices', () => {
-      expect(plan.e2eSlices.length).toBe(E2E_SLICES.length);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
     });
   });
 
@@ -246,7 +246,7 @@ describe('planAffected', () => {
     });
 
     it('should conservatively trigger all E2E slices', () => {
-      expect(plan.e2eSlices.length).toBe(E2E_SLICES.length);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
     });
   });
 
@@ -260,7 +260,7 @@ describe('planAffected', () => {
         E2E_SLICES.map((s) => s.name),
         6,
       );
-      expect(shards.length).toBe(6);
+      expect(shards).toHaveLength(6);
       const totalSpecs = shards.reduce((sum, s) => sum + s.specCount, 0);
       expect(totalSpecs).toBe(76);
       const maxSpecs = Math.max(...shards.map((s) => s.specCount));
@@ -270,7 +270,7 @@ describe('planAffected', () => {
 
     it('should not create empty shards when fewer slices than maxShards', () => {
       const shards = buildBalancedE2EShards(['e2e-table', 'e2e-chat'], 6);
-      expect(shards.length).toBe(2);
+      expect(shards).toHaveLength(2);
     });
   });
 });

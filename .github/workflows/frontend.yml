@@ -83,7 +83,7 @@ jobs:
           RUN_EXT: ${{ steps.plan.outputs.extension }}
         run: |
           set -euo pipefail
-          bun install --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
           pids=()
           if [ "$RUN_FE_LINT" = "true" ]; then
             ./node_modules/.bin/nx run @simple-wiki/frontend:lint &
@@ -194,12 +194,10 @@ jobs:
           RUN_EXTENSION: ${{ steps.plan.outputs.extension }}
         run: |
           set -euo pipefail
-          bun install --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
 
-          if [ "$FE_TESTS_JSON" != "[]" ]; then
-            if ! ./scripts/resolve_chromium.sh >/dev/null 2>&1; then
-              bunx playwright install chromium
-            fi
+          if [ "$FE_TESTS_JSON" != "[]" ] && ! ./scripts/resolve_chromium.sh >/dev/null 2>&1; then
+            ./node_modules/.bin/playwright install chromium
           fi
 
           if [ "$RUN_NX_PLUGIN" = "true" ]; then

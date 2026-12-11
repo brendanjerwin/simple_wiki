@@ -15,7 +15,7 @@ STATICCHECK_PIN="v0.8.2"
 set -e
 
 # Use .devbox/gobin as the cache directory for Go binaries built from source
-GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin"
+GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin"
 STATICCHECK_BIN="$GOBIN_DIR/staticcheck"
 STATICCHECK_VERSION_FILE="$GOBIN_DIR/.staticcheck_version"
 

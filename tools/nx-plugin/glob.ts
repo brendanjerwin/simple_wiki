@@ -4,9 +4,30 @@
  */
 
 const REGEX_CACHE = new Map<string, RegExp>();
+const SPECIAL_REGEX_CHAR_RE = /[.+^${}()|[\]\\]/;
 
 export function normalizeRepoPath(filePath: string): string {
-  return filePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  return filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+}
+
+function consumeGlobToken(pattern: string, index: number): { token: string; advance: number } {
+  const char = pattern[index];
+  if (char === '*') {
+    if (pattern[index + 1] !== '*') {
+      return { token: '[^/]*', advance: 1 };
+    }
+    if (pattern[index + 2] === '/') {
+      return { token: '(?:.*/)?', advance: 3 };
+    }
+    return { token: '.*', advance: 2 };
+  }
+  if (char === '?') {
+    return { token: '[^/]', advance: 1 };
+  }
+  if (char !== undefined && SPECIAL_REGEX_CHAR_RE.test(char)) {
+    return { token: `\\${char}`, advance: 1 };
+  }
+  return { token: char ?? '', advance: 1 };
 }
 
 export function globToRegExp(pattern: string): RegExp {
@@ -19,30 +40,9 @@ export function globToRegExp(pattern: string): RegExp {
   let regexStr = '^';
   let i = 0;
   while (i < normalized.length) {
-    const char = normalized[i];
-    if (char === '*') {
-      if (normalized[i + 1] === '*') {
-        if (normalized[i + 2] === '/') {
-          regexStr += '(?:.*/)?';
-          i += 3;
-        } else {
-          regexStr += '.*';
-          i += 2;
-        }
-      } else {
-        regexStr += '[^/]*';
-        i += 1;
-      }
-    } else if (char === '?') {
-      regexStr += '[^/]';
-      i += 1;
-    } else if (char !== undefined && /[.+^${}()|[\]\\]/.test(char)) {
-      regexStr += `\\${char}`;
-      i += 1;
-    } else {
-      regexStr += char ?? '';
-      i += 1;
-    }
+    const { token, advance } = consumeGlobToken(normalized, i);
+    regexStr += token;
+    i += advance;
   }
   regexStr += '$';
 

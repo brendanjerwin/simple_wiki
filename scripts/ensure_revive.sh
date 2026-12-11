@@ -11,7 +11,7 @@ if command -v revive >/dev/null 2>&1; then
     return 0 2>/dev/null || exit 0
 fi
 
-GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin"
+GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin"
 REVIVE_BIN="$GOBIN_DIR/revive"
 REVIVE_VERSION_FILE="$GOBIN_DIR/.revive_version"
 GO_VERSION=$(go version | awk '{print $3}')
