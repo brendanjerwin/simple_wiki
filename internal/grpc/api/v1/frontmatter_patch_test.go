@@ -338,7 +338,7 @@ var _ = Describe("PatchFrontmatter", func() {
 
 	When("targeting a reserved top-level namespace", func() {
 		DescribeTable("rejecting reserved namespaces",
-			func(path string, expectedSubstr string) {
+			func(path, expectedSubstr string) {
 				_, err := server.PatchFrontmatter(ctx, &apiv1.PatchFrontmatterRequest{
 					Page:  "pantry_inventory",
 					Path:  path,

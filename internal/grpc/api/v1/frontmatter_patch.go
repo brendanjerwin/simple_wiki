@@ -327,26 +327,10 @@ func parseBracketSegment(raw string, start int) (patchPathSegment, int, error) {
 }
 
 func findClosingBracket(raw string, openPos int) (int, error) {
-	var quote byte
-	escaped := false
 	for i := openPos + 1; i < len(raw); i++ {
 		ch := raw[i]
-		if quote != 0 {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if ch == '\\' {
-				escaped = true
-				continue
-			}
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
 		if ch == '"' || ch == '\'' {
-			quote = ch
+			i = skipQuotedLiteral(raw, i)
 			continue
 		}
 		if ch == ']' {
@@ -356,37 +340,53 @@ func findClosingBracket(raw string, openPos int) (int, error) {
 	return 0, status.Errorf(codes.InvalidArgument, "unclosed '[' at position %d in path %q", openPos, raw)
 }
 
-func unquoteSelectorValue(rawVal string) (string, bool, error) {
-	if rawVal[0] == '"' || rawVal[0] == '\'' {
-		quote := rawVal[0]
-		if len(rawVal) < 2 || rawVal[len(rawVal)-1] != quote {
-			return "", false, status.Error(codes.InvalidArgument, "mismatched or unterminated quote in selector value")
+func skipQuotedLiteral(raw string, quotePos int) int {
+	quote := raw[quotePos]
+	for i := quotePos + 1; i < len(raw); i++ {
+		if raw[i] == '\\' {
+			i++
+			continue
 		}
-		inner := rawVal[1 : len(rawVal)-1]
-		var out strings.Builder
-		escaped := false
-		for i := range len(inner) {
-			ch := inner[i]
-			if escaped {
-				out.WriteByte(ch)
-				escaped = false
-				continue
-			}
-			if ch == '\\' {
-				escaped = true
-				continue
-			}
-			if ch == quote {
-				return "", false, status.Error(codes.InvalidArgument, "unescaped quote inside selector value")
-			}
-			out.WriteByte(ch)
+		if raw[i] == quote {
+			return i
 		}
-		if escaped {
-			return "", false, status.Error(codes.InvalidArgument, "trailing escape inside quoted selector value")
-		}
-		return out.String(), true, nil
 	}
-	return rawVal, false, nil
+	return len(raw) - 1
+}
+
+func unquoteSelectorValue(rawVal string) (string, bool, error) {
+	if rawVal[0] != '"' && rawVal[0] != '\'' {
+		return rawVal, false, nil
+	}
+	quote := rawVal[0]
+	if len(rawVal) < 2 || rawVal[len(rawVal)-1] != quote {
+		return "", false, status.Error(codes.InvalidArgument, "mismatched or unterminated quote in selector value")
+	}
+	unescaped, err := unescapeQuotedSelector(rawVal[1:len(rawVal)-1], quote)
+	if err != nil {
+		return "", false, err
+	}
+	return unescaped, true, nil
+}
+
+func unescapeQuotedSelector(inner string, quote byte) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		if ch == '\\' {
+			if i+1 >= len(inner) {
+				return "", status.Error(codes.InvalidArgument, "trailing escape inside quoted selector value")
+			}
+			i++
+			out.WriteByte(inner[i])
+			continue
+		}
+		if ch == quote {
+			return "", status.Error(codes.InvalidArgument, "unescaped quote inside selector value")
+		}
+		out.WriteByte(ch)
+	}
+	return out.String(), nil
 }
 
 func applyCompiledPatch(root map[string]any, patch compiledFrontmatterPatch) error {

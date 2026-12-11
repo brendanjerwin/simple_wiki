@@ -23,6 +23,38 @@ export type PageWatchStreamFactory = (
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function trimChar(input: string, ch: string): string {
+ let start = 0;
+ let end = input.length;
+ while (start < end && input[start] === ch) start += 1;
+ while (end > start && input[end - 1] === ch) end -= 1;
+ return input.slice(start, end);
+}
+
+function isUpperAscii(ch: string): boolean {
+ return ch >= 'A' && ch <= 'Z';
+}
+
+function isLowerOrDigitAscii(ch: string): boolean {
+ return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+}
+
+function camelToSnake(input: string): string {
+ let out = '';
+ for (let i = 0; i < input.length; i += 1) {
+  const ch = input[i] ?? '';
+  const prev = i > 0 ? (input[i - 1] ?? '') : '';
+  const next = i + 1 < input.length ? (input[i + 1] ?? '') : '';
+  const boundaryAfterLower = isUpperAscii(ch) && isLowerOrDigitAscii(prev);
+  const boundaryBeforeLower = isUpperAscii(ch) && isUpperAscii(prev) && next >= 'a' && next <= 'z';
+  if (boundaryAfterLower || boundaryBeforeLower) {
+   out += '_';
+  }
+  out += ch === '-' ? '_' : ch.toLowerCase();
+ }
+ return out;
+}
+
 /**
  * Normalize page identifiers consistently with Go's `wikiidentifiers.MungeIdentifier`
  * (trim leading/trailing slashes and whitespace, preserve UUIDs, snake_case
@@ -30,7 +62,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * single explicit leading underscore).
  */
 export function canonicalizeWatchPageKey(page: string): string {
- const trimmed = page.trim().replace(/^\/+|\/+$/g, '');
+ const trimmed = trimChar(page.trim(), '/');
  if (trimmed === '') return '';
 
  const hasSingleLeadingUnderscore = trimmed.length >= 2
@@ -42,13 +74,8 @@ export function canonicalizeWatchPageKey(page: string): string {
   return cleaned.toLowerCase();
  }
 
- const snaked = cleaned
-  .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-  .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-  .replace(/-/g, '_')
-  .toLowerCase();
-
- const collapsed = snaked.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+ const snaked = camelToSnake(cleaned);
+ const collapsed = trimChar(snaked.replace(/_+/g, '_'), '_');
  if (collapsed === '') return '';
  return hasSingleLeadingUnderscore ? `_${collapsed}` : collapsed;
 }
@@ -162,7 +189,7 @@ export class PageDataWatchBus {
   if (dataVersionHash !== '') {
    channel.lastDataVersionHash = dataVersionHash;
   }
-  for (const listener of [...channel.listeners]) {
+  for (const listener of new Set(channel.listeners)) {
    listener(dataVersionHash);
   }
  }

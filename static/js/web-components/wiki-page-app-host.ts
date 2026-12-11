@@ -132,7 +132,7 @@ function toOptionalJsonObject(raw: unknown): JsonObject | undefined {
 }
 
 function requireOptionalPlainRecord(raw: Record<string, unknown>, fieldName: string): JsonObject | undefined {
- if (!Object.prototype.hasOwnProperty.call(raw, fieldName) || raw[fieldName] === undefined) {
+ if (!Object.hasOwn(raw, fieldName) || raw[fieldName] === undefined) {
   return undefined;
  }
  if (!isPlainRecord(raw[fieldName])) {
@@ -143,13 +143,13 @@ function requireOptionalPlainRecord(raw: Record<string, unknown>, fieldName: str
 
 function hasShorthandPatchFields(args: Record<string, unknown>): boolean {
  const shorthandKeys = ['path', 'match', 'value', 'merge', 'field', 'matchAll', 'match_all'];
- return shorthandKeys.some((key) => Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined);
+ return shorthandKeys.some((key) => Object.hasOwn(args, key) && args[key] !== undefined);
 }
 
 function extractPatchFields(raw: Record<string, unknown>) {
  const match = requireOptionalPlainRecord(raw, 'match');
  const merge = requireOptionalPlainRecord(raw, 'merge');
- const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value') && raw['value'] !== undefined;
+ const hasValue = Object.hasOwn(raw, 'value') && raw['value'] !== undefined;
  return {
   path: argString(raw, 'path'),
   ...(match !== undefined ? { match } : {}),
@@ -170,7 +170,7 @@ function buildFrontmatterPatch(raw: Record<string, unknown>): FrontmatterPatch {
  * `merge`, or `patches` entries instead of coercing/dropping them.
  */
 function buildPatchFrontmatterRequest(hostPage: string, args: Record<string, unknown>): PatchFrontmatterRequest {
- const hasPatches = Object.prototype.hasOwnProperty.call(args, 'patches') && args['patches'] !== undefined;
+ const hasPatches = Object.hasOwn(args, 'patches') && args['patches'] !== undefined;
  if (hasPatches) {
   const rawPatches = args['patches'];
   if (!Array.isArray(rawPatches) || rawPatches.length === 0) {
@@ -432,7 +432,7 @@ export class WikiPageAppHost extends LitElement {
  private stopWatch: (() => void) | null = null;
  private unregisterHostStream: (() => void) | null = null;
  private readonly hostStreamId = Symbol('wiki-page-app-host-stream');
- private dataWatchBus: PageDataWatchBus = sharedPageDataWatchBus;
+ private readonly dataWatchBus: PageDataWatchBus = sharedPageDataWatchBus;
  private readonly queryPageUnsubs = new Map<string, () => void>();
  private readonly pendingRefreshQueryIds = new Set<string>();
  private queryRefreshDebounceTimer: number | null = null;

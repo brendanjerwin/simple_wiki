@@ -299,7 +299,7 @@ export class PageAutoRefresh extends LitElement {
       }
     }
     for (const node of nodesBefore) {
-      oldContent.insertBefore(node, oldTopHost);
+      oldTopHost.before(node);
     }
     for (const node of nodesAfter) {
       oldContent.appendChild(node);
@@ -321,23 +321,28 @@ export class PageAutoRefresh extends LitElement {
     host.replaceChildren();
   }
 
+  private static serializeNormalizedNode(child: Node): string | null {
+    if (child instanceof Element) {
+      const clone = child.cloneNode(true);
+      if (!(clone instanceof Element)) return null;
+      if (clone.tagName.toLowerCase() === 'wiki-page-app-host') {
+        PageAutoRefresh.normalizeHostElementForCompare(clone);
+      }
+      for (const host of Array.from(clone.querySelectorAll('wiki-page-app-host'))) {
+        PageAutoRefresh.normalizeHostElementForCompare(host);
+      }
+      return clone.outerHTML;
+    }
+    return child.nodeValue;
+  }
+
   private static normalizedHtml(container: HTMLElement, excludeNode?: Element | null): string {
     const parts: string[] = [];
     for (const child of Array.from(container.childNodes)) {
       if (child === excludeNode) continue;
-      if (child instanceof Element) {
-        const clone = child.cloneNode(true);
-        if (clone instanceof Element) {
-          if (clone.tagName.toLowerCase() === 'wiki-page-app-host') {
-            PageAutoRefresh.normalizeHostElementForCompare(clone);
-          }
-          for (const host of Array.from(clone.querySelectorAll('wiki-page-app-host'))) {
-            PageAutoRefresh.normalizeHostElementForCompare(host);
-          }
-          parts.push(clone.outerHTML);
-        }
-      } else if (child.nodeValue !== null) {
-        parts.push(child.nodeValue);
+      const serialized = PageAutoRefresh.serializeNormalizedNode(child);
+      if (serialized !== null) {
+        parts.push(serialized);
       }
     }
     return parts.join('');

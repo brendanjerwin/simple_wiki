@@ -55,7 +55,9 @@ type Store struct {
 // released. Returns an unsubscribe function.
 func (s *Store) SubscribePageChanges(listener func(wikipage.PageIdentifier)) func() {
 	if listener == nil {
-		return func() {}
+		return func() {
+			// Nil listener was never registered; nothing to remove.
+		}
 	}
 	s.changeListenersMu.Lock()
 	if s.changeListeners == nil {
