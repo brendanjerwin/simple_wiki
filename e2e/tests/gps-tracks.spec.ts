@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { getTestDataDirPath } from '../test-env';
 import {
   clearMapPage,
   createMockGpxFile,
@@ -17,9 +18,10 @@ test.describe('GPS Track & Leaflet Tag Control E2E Tests', () => {
   test.describe.configure({ mode: 'serial' });
   test.setTimeout(60000);
 
-  const testGpxPath = path.join(__dirname, '..', 'test-data', 'test_route.gpx');
-  const testGeoJsonPath = path.join(__dirname, '..', 'test-data', 'test_route.geojson');
-  const largeGpxPath = path.join(__dirname, '..', 'test-data', 'large_route.gpx');
+  const testDataDir = getTestDataDirPath(path.join(__dirname, '..'));
+  const testGpxPath = path.join(testDataDir, 'test_route.gpx');
+  const testGeoJsonPath = path.join(testDataDir, 'test_route.geojson');
+  const largeGpxPath = path.join(testDataDir, 'large_route.gpx');
 
   test.beforeAll(async () => {
     // Write temporary test GPX/GeoJSON files
@@ -93,7 +95,7 @@ test.describe('GPS Track & Leaflet Tag Control E2E Tests', () => {
       await map.locator('.leaflet-container').click();
 
       // Create a dummy image text file
-      const dummyImgPath = path.join(__dirname, '..', 'test-data', 'dummy.png');
+      const dummyImgPath = path.join(testDataDir, 'dummy.png');
       fs.writeFileSync(dummyImgPath, 'not-an-image');
 
       const fileChooserPromise = page.waitForEvent('filechooser');

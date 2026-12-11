@@ -6,46 +6,203 @@ on:
   pull_request:
     branches: [main]
 
-jobs:
-  sonarcloud:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Nx trunk-cached full coverage pipeline:
+#   - On pushes to `main` (trunk), Nx caches each Go package's `.cover` profile
+#     and each JS/TS workspace's `lcov.info` inside `.nx/cache`.
+#   - On pull requests, GitHub Actions restores trunk's `.nx/cache`: untouched
+#     Go packages and untouched JS/TS workspaces replay their exact trunk
+#     coverage profiles in milliseconds without re-executing, while affected
+#     modules re-run fresh and merge into complete repo-wide coverage reports.
+#   - SonarCloud always receives 100% full repository coverage (zero partial
+#     coverage drops) while cutting PR coverage wall time dramatically.
+#   - Dependabot PRs skip both coverage jobs and the scan (issue #1189) while
+#     the required `sonarcloud` check still succeeds cleanly.
+jobs:
+  sonar-go-coverage:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
-      - name: Run Go tests with coverage
-        run: |
-          go test -coverprofile=coverage.txt -covermode=atomic $(go list ./... | grep -v '/gen/')
-
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          enable-cache: "true"
+          node-version: 22
 
-      - name: Run frontend tests with coverage
-        run: devbox run fe:test
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Cache Go modules and Bun store (static)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-sonar-go-deps-${{ hashFiles('go.sum', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-sonar-go-deps-
+
+      - name: Cache Go build and Nx trunk coverage cache (rolling)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            .nx/cache
+          key: ${{ runner.os }}-nx-cov-go-${{ hashFiles('nx.json', 'go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nx-cov-go-${{ hashFiles('nx.json', 'go.mod', 'go.sum') }}-
+            ${{ runner.os }}-nx-cov-go-
+
+      - name: Run Nx-cached per-package Go coverage and merge
         env:
+          NX_DAEMON: "false"
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile --ignore-scripts
+          ./node_modules/.bin/nx run-many -t coverage-go --parallel=4
+          ./scripts/merge_go_coverage.sh coverage/go coverage.txt
+
+      - name: Upload Go coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-go-coverage
+          path: coverage.txt
+          retention-days: 1
+
+  sonar-fe-coverage:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Cache Bun store (static)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Cache Nx trunk FE coverage cache (rolling)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-cov-fe-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nx-cov-fe-${{ hashFiles('nx.json', 'bun.lock') }}-
+            ${{ runner.os }}-nx-cov-fe-
+
+      - name: Run Nx-cached JS/TS coverage suites
+        env:
+          CI: "true"
           CI_COVERAGE: "true"
+          WTR_CONCURRENCY: "4"
+          NX_DAEMON: "false"
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile --ignore-scripts
+          if ! ./scripts/resolve_chromium.sh >/dev/null 2>&1; then
+            ./node_modules/.bin/playwright install chromium
+          fi
+          ./node_modules/.bin/nx run-many -t coverage-js,coverage-eslint-rules,coverage-nx-plugin --parallel=4
+
+      - name: Upload frontend and tooling LCOV coverage reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-fe-coverage
+          path: |
+            static/js/coverage/lcov.info
+            static/js/coverage/eslint-rules/lcov.info
+            extensions/online-order-recorder/coverage/lcov.info
+            tools/nx-plugin/coverage/lcov.info
+          retention-days: 1
+
+  # Stable required-check name matching the main branch ruleset ("sonarcloud")
+  # and dependabot-automerge.yml.
+  sonarcloud:
+    runs-on: ubuntu-latest
+    needs: [sonar-go-coverage, sonar-fe-coverage]
+    if: always()
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Skip SonarCloud on Dependabot PRs
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        run: echo "Dependabot PR — skipping SonarCloud scan cleanly (issue #1189)."
+
+      - name: Verify coverage jobs succeeded
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          GO_COV_RESULT: ${{ needs.sonar-go-coverage.result }}
+          FE_COV_RESULT: ${{ needs.sonar-fe-coverage.result }}
+        run: |
+          set -euo pipefail
+          if [ "$GO_COV_RESULT" != "success" ] || [ "$FE_COV_RESULT" != "success" ]; then
+            echo "Coverage collection failed: sonar-go-coverage=$GO_COV_RESULT, sonar-fe-coverage=$FE_COV_RESULT" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        with:
+          fetch-depth: 0
+
+      - name: Download Go coverage report
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-go-coverage
+          path: .
+
+      - name: Download frontend LCOV coverage reports
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-fe-coverage
+          path: .
+
+      - name: Verify all coverage reports are present
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        run: |
+          set -euo pipefail
+          for f in coverage.txt static/js/coverage/lcov.info static/js/coverage/eslint-rules/lcov.info extensions/online-order-recorder/coverage/lcov.info tools/nx-plugin/coverage/lcov.info; do
+            test -s "$f" || { echo "Missing or empty coverage report: $f" >&2; exit 1; }
+          done
+
+      - name: Cache SonarCloud scanner
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar-cache
+          restore-keys: |
+            ${{ runner.os }}-sonar-cache
 
       - name: SonarCloud Scan
-        # Dependabot-PR runs never see the Actions SONAR_TOKEN (Dependabot
-        # secret store is empty), so the analysis would fail with "Set the
-        # SONAR_TOKEN env variable". Skip the analysis but still report the
-        # check so the required status goes green and dependabot PRs can
-        # merge (issue #1189). NOTE: the secrets context is unavailable in
-        # `if`, so we guard on the PR author rather than token presence.
-        # Push events have no pull_request payload, so main pushes keep
-        # full analysis.
         if: github.event.pull_request.user.login != 'dependabot[bot]'
         uses: SonarSource/sonarcloud-github-action@ffc3010689be73b8e5ae0c57ce35968afd7909e8 # v5.0.0
         env:

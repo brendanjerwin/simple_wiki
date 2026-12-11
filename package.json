@@ -3,9 +3,29 @@
   "version": "1.0.0",
   "description": "A simple wiki",
   "private": true,
+  "workspaces": [
+    "e2e",
+    "extensions/online-order-recorder",
+    "static/js"
+  ],
+  "scripts": {
+    "nx": "nx",
+    "graph": "nx graph",
+    "affected": "bun run tools/nx-plugin/cli.ts affected",
+    "affected:plan": "bun run tools/nx-plugin/cli.ts plan",
+    "affected:test": "bun run tools/nx-plugin/cli.ts affected --target=test",
+    "affected:lint": "bun run tools/nx-plugin/cli.ts affected --target=lint",
+    "affected:typecheck": "bun run tools/nx-plugin/cli.ts affected --target=typecheck",
+    "affected:e2e": "bun run tools/nx-plugin/cli.ts affected --target=e2e",
+    "affected:build": "bun run tools/nx-plugin/cli.ts affected --target=build"
+  },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
+    "nx": "^24.1.1",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "zod": "^4.6.7"
   }
 }

@@ -2,6 +2,7 @@ import { FullConfig } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runBuild } from './build-runner';
+import { getTestDataDirPath } from './test-env';
 
 async function globalSetup(config: FullConfig) {
   console.log('[E2E Setup] Preparing test environment...');
@@ -18,22 +19,17 @@ async function globalSetup(config: FullConfig) {
   
   console.log(`[E2E Setup] Binary confirmed at: ${binaryPath}`);
   
-  // Clean up any existing test data directories to prevent cross-contamination
-  const testDataDir = path.join(__dirname, 'test-data');
-  const rootTestDataDir = path.join(__dirname, '..', 'e2e-test-data');
-  
-  console.log(`[E2E Setup] Cleaning up test data directories to prevent cross-contamination...`);
-  
+  // Clean up this slice's test data directory to prevent cross-contamination
+  // without interfering with other parallel E2E slices.
+  const testDataDir = getTestDataDirPath(__dirname);
+
+  console.log(`[E2E Setup] Cleaning up test data directory to prevent cross-contamination...`);
+
   if (fs.existsSync(testDataDir)) {
     console.log(`[E2E Setup] Removing existing test data: ${testDataDir}`);
     fs.rmSync(testDataDir, { recursive: true, force: true });
   }
-  
-  if (fs.existsSync(rootTestDataDir)) {
-    console.log(`[E2E Setup] Removing existing root test data: ${rootTestDataDir}`);
-    fs.rmSync(rootTestDataDir, { recursive: true, force: true });
-  }
-  
+
   console.log(`[E2E Setup] Setting up clean test data directory: ${testDataDir}`);
   fs.mkdirSync(testDataDir, { recursive: true });
   

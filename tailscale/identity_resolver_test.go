@@ -16,9 +16,11 @@ import (
 type mockWhoIsQuerier struct {
 	response *apitype.WhoIsResponse
 	err      error
+	called   bool
 }
 
 func (m *mockWhoIsQuerier) WhoIs(_ context.Context, _ string) (*apitype.WhoIsResponse, error) {
+	m.called = true
 	return m.response, m.err
 }
 
@@ -331,6 +333,62 @@ var _ = Describe("LocalIdentityResolver", func() {
 
 			It("should classify as agent on the first matching tag", func() {
 				Expect(identity.IsAgent()).To(BeTrue())
+			})
+		})
+
+		When("remoteAddr is an IPv4 loopback address", func() {
+			var (
+				client   *mockWhoIsQuerier
+				identity tailscale.IdentityValue
+				err      error
+			)
+
+			BeforeEach(func() {
+				client = &mockWhoIsQuerier{
+					err: errors.New("should not be called"),
+				}
+				resolver := tailscale.NewIdentityResolverWithClient(client, nil)
+				identity, err = resolver.WhoIs(context.Background(), "127.0.0.1:12345")
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should return Anonymous identity", func() {
+				Expect(identity.IsAnonymous()).To(BeTrue())
+			})
+
+			It("should not call the underlying Tailscale client", func() {
+				Expect(client.called).To(BeFalse())
+			})
+		})
+
+		When("remoteAddr is an IPv6 loopback address", func() {
+			var (
+				client   *mockWhoIsQuerier
+				identity tailscale.IdentityValue
+				err      error
+			)
+
+			BeforeEach(func() {
+				client = &mockWhoIsQuerier{
+					err: errors.New("should not be called"),
+				}
+				resolver := tailscale.NewIdentityResolverWithClient(client, nil)
+				identity, err = resolver.WhoIs(context.Background(), "[::1]:54321")
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should return Anonymous identity", func() {
+				Expect(identity.IsAnonymous()).To(BeTrue())
+			})
+
+			It("should not call the underlying Tailscale client", func() {
+				Expect(client.called).To(BeFalse())
 			})
 		})
 	})

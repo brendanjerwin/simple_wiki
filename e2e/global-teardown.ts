@@ -1,6 +1,6 @@
 import { FullConfig } from '@playwright/test';
 import fs from 'node:fs';
-import path from 'node:path';
+import { getTestDataDirPath } from './test-env';
 
 const REMOVE_MAX_RETRIES = 5;
 const REMOVE_RETRY_DELAY_MS = 100;
@@ -39,18 +39,12 @@ export function removeDirectoryTolerantly(
 async function globalTeardown(_config: FullConfig) {
   console.log('[E2E Teardown] Cleaning up test environment...');
 
-  // Clean up all test data directories
-  const testDataDir = path.join(__dirname, 'test-data');
-  const rootTestDataDir = path.join(__dirname, '..', 'e2e-test-data');
+  // Clean up only this slice's test data directory so parallel slices stay isolated
+  const testDataDir = getTestDataDirPath(__dirname);
 
   if (fs.existsSync(testDataDir)) {
     console.log(`[E2E Teardown] Removing test data directory: ${testDataDir}`);
     removeDirectoryTolerantly(testDataDir);
-  }
-
-  if (fs.existsSync(rootTestDataDir)) {
-    console.log(`[E2E Teardown] Removing root test data directory: ${rootTestDataDir}`);
-    removeDirectoryTolerantly(rootTestDataDir);
   }
 
   console.log('[E2E Teardown] Cleanup complete!');

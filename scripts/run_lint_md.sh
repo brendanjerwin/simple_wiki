@@ -12,7 +12,11 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 echo "Logging to: $LOG_FILE"
 
 {
-  markdownlint --fix '**/*.md' --ignore vendor
+  if [[ $# -gt 0 ]]; then
+    markdownlint --fix "$@"
+  else
+    markdownlint --fix '**/*.md' --ignore vendor --ignore node_modules --ignore .nx --ignore 'e2e/test-data*'
+  fi
 } 2>&1 | tee "$LOG_FILE"
 
 exit_code=${PIPESTATUS[0]}

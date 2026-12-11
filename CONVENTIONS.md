@@ -409,9 +409,31 @@ The wiki will be running at <http://localhost:8050>, and you can access the Stru
 Tests for both frontend (JavaScript) and Go MUST be run using `devbox` scripts, ensuring a consistent environment.
 Do not run them directly with `npx`, `npm`, `bun`, `bunx`, `go test`, etc. Use the provided scripts to ensure the setup is correct and that there are no environment issues causing false failures.
 
+- **Nx Affected Workflow (Recommended for Day-to-Day Changes)**:
+
+  This repository uses **Nx** (`nx.json`) with a local polyglot plugin (`tools/nx-plugin/`) and unified Bun workspaces (`package.json` + root `bun.lock`) so you only run the linters, unit tests, and E2E suites affected by your diff — with local computation caching in `.nx/cache`:
+
+  ```bash
+  # Inspect what your current diff affects (Go packages, FE tests, E2E slices):
+  devbox run affected:plan
+
+  # Run only affected lint, typecheck, unit tests, and E2E slices (cached & parallel):
+  devbox run affected
+
+  # Or run individual affected phases:
+  devbox run affected:lint
+  devbox run affected:typecheck
+  devbox run affected:test
+  devbox run affected:e2e
+
+  # Run any Nx command directly (e.g. visualize project graph or run a single E2E slice):
+  devbox run nx -- graph
+  devbox run nx -- run simple-wiki-e2e-tests:e2e-table
+  ```
+
 - **Frontend Tests (JavaScript)**:
 
-  To run all frontend tests:
+  To run all frontend tests (runs concurrently in isolated Chrome BrowserContexts):
 
   ```bash
   devbox run fe:test
@@ -437,52 +459,43 @@ Do not run them directly with `npx`, `npm`, `bun`, `bunx`, `go test`, etc. Use t
 
 - **Go Tests**:
 
-  To run all Go tests:
+  To run all Go tests (or pass specific packages):
 
   ```bash
   devbox run go:test
+  devbox run go:test -- ./server/...
   ```
 
 - **End-to-End (Playwright) Tests**:
 
-  The full e2e suite takes ~8 minutes on CI. It is also the CI job most likely
-  to fail on a push that would otherwise pass, so run it before pushing —
-  scoped to the specs your change can affect:
+  E2E specs live in `e2e/tests/*.spec.ts` (76 files) and are organized into **16 isolated, parallelizable feature slices** in `tools/nx-plugin/slices.ts` (each with its own port and `SW_E2E_DATA_DIR`). Whenever you add a new `.spec.ts` file, register it in `tools/nx-plugin/slices.ts` (enforced by `bun test tools/nx-plugin/`).
 
   ```bash
-  # Tests whose UI behavior your change touches (required before push):
+  # Run only the E2E slices affected by your diff (cached & parallel):
+  devbox run affected:e2e
+  # Run a single feature slice via Nx:
+  devbox run nx -- run simple-wiki-e2e-tests:e2e-chat
+  # Run specific spec files directly (fast E2E-only binary build, no double build):
   devbox run e2e:test -- tests/page-chat-panel.spec.ts
-  # Grep for specs touching a component:
-  grep -rl 'wiki-checklist' e2e/tests/*.spec.ts
-  # Full suite (rarely; CI runs it anyway):
+  # Full suite (runs all 16 slices in parallel via Nx with per-slice caching):
   devbox run e2e:test
   ```
 
-  **Pre-push gate.** Before every `git push`, all of the following must be
-  green locally in this order:
-
-  1. `devbox run go:test` (when Go files changed)
-  2. `devbox run fe:test -- <touched .test.ts files>` (when frontend changed)
-  3. `devbox run fe:lint` + `devbox run fe:typecheck` (when frontend changed)
-  4. `devbox run e2e:test -- <touched spec files>` (when component/interaction
-     code changed — anything under `static/js/web-components/` or
-     `static/templates/`)
-  5. `devbox run lint:everything` (last full check before push)
-
-  Or run the automated scoped checker, which picks exactly these steps from
-  the diff:
+  **Pre-push gate.** Before every `git push`, run the automated Nx-powered scoped checker (which verifies affected lint, typecheck, unit tests, and E2E slices with caching):
 
   ```bash
   ./scripts/verify_before_push.sh [base_ref]
   ```
 
+  Set `WVP_FULL_E2E=1` to force all 16 E2E slices or `WVP_FULL=1` for a full workspace run.
+
   If a spec you did not touch fails, rerun it alone before assuming your
   change is to blame. Never push with a failing touched spec — fix it or mark
   the skip with a tracking issue number in the commit message.
 
-  E2E specs live in `e2e/tests/*.spec.ts` (55 files). Component behavior rules
-  (serial beforeAll, seeding, focus restore) are documented in the specs
-  themselves; read the spec before changing a component it tests.
+  Component behavior rules (serial beforeAll, seeding, focus restore) are
+  documented in the specs themselves; read the spec before changing a component
+  it tests.
 
 ### Robust Asynchronous Testing in JavaScript
 

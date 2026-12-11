@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-
-# This script runs all linters, tests, and builds with logging.
-
-set -e
+# Runs all linters, typechecks, unit tests, and builds across the repository
+# with Nx caching & parallelism.
+set -euo pipefail
 
 LOG_DIR="/tmp/simple_wiki_logs"
 mkdir -p "$LOG_DIR"
@@ -11,10 +10,13 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
 
-# Ensure staticcheck is built from source and available
+# Ensure staticcheck and golangci-lint are available
 . ./scripts/ensure_staticcheck.sh
+. ./scripts/ensure_golangci_lint.sh
 
 {
+  ./scripts/ensure_bun_install.sh
+
   # Only run buf generate if there are changes in api/proto
   if git status --porcelain api/proto | grep -q '.'; then
     ./scripts/run_buf_generate.sh
@@ -26,27 +28,31 @@ echo "Logging to: $LOG_FILE"
   . ./scripts/ensure_opengrep.sh
   ./scripts/run_opengrep_lint.sh
 
+  # Nx plugin & affected-planner integrity tests (ensures 100% E2E slice coverage)
+  bun test tools/nx-plugin/
+
   go mod tidy
   go vet $(go list ./... | grep -v /gen/)
   staticcheck $(go list ./... | grep -v /gen/)
   revive -config revive.toml -set_exit_status ./...
+  golangci-lint run
   go test ./...
   go run golang.org/x/tools/cmd/deadcode@latest . || true
-  markdownlint --fix '**/*.md' --ignore vendor --ignore 'e2e/test-data/**'
+  markdownlint --fix '**/*.md' --ignore vendor --ignore 'e2e/test-data*' --ignore node_modules --ignore .nx
 
   # Prefer caller-provided binary; default to a working one (#1282).
   if [[ -z "${CHROMIUM_BIN:-}" ]]; then
-    export CHROMIUM_BIN="$(./scripts/resolve_chromium.sh)"
+    CHROMIUM_BIN="$(./scripts/resolve_chromium.sh)"
+    export CHROMIUM_BIN
   fi
-  cd static/js
-  bun install
-  bun run build
-  bun run typecheck
-  timeout 300 bun run test
-  bun run lint
+
+  NX_DAEMON="${NX_DAEMON:-false}" ./node_modules/.bin/nx run-many \
+    -t build,typecheck,lint,test,test-eslint-rules,test-unit \
+    --projects=@simple-wiki/frontend,online-order-recorder,simple-wiki-e2e-tests \
+    --parallel="${NX_PARALLEL:-4}"
 } 2>&1 | tee "$LOG_FILE"
 
 exit_code=${PIPESTATUS[0]}
 echo ""
 echo "Log saved to: $LOG_FILE"
-exit $exit_code
+exit "$exit_code"

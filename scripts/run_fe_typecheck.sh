@@ -12,8 +12,8 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 echo "Logging to: $LOG_FILE"
 
 {
+  ./scripts/ensure_bun_install.sh
   cd static/js || exit 1
-  bun install || exit 1
   bun run typecheck
 } 2>&1 | tee "$LOG_FILE"
 

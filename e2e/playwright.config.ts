@@ -1,4 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
+import path from 'node:path';
+import {
+  getTestDataDirName,
+  getWebServerPort,
+  getWebServerTlsPort,
+} from './test-env';
 
 /**
  * Get Chromium executable path, preferring environment variable like web-test-runner
@@ -23,14 +29,17 @@ const getChromiumPath = (): string | undefined => {
  * port + 10002 and can be claimed independently via SW_E2E_TLS_PORT when
  * the derived default collides with unrelated listeners.
  */
-const WEB_SERVER_PORT = Number(process.env.SW_E2E_PORT ?? 8090);
-const WEB_SERVER_TLS_PORT = Number(process.env.SW_E2E_TLS_PORT ?? WEB_SERVER_PORT + 10002);
+const WEB_SERVER_PORT = getWebServerPort();
+const WEB_SERVER_TLS_PORT = getWebServerTlsPort();
+const TEST_DATA_DIR_NAME = getTestDataDirName();
 
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
  testDir: './tests',
+ /* Isolate test-results per slice so parallel E2E slices never collide */
+ outputDir: path.join(__dirname, 'test-results', TEST_DATA_DIR_NAME),
  /* Run tests in files in parallel */
  fullyParallel: true,
  /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -62,7 +71,7 @@ export default defineConfig({
  /* Configure web server - this replaces the complex shell script.
  * HTTP port defaults to 8090 and TLS to HTTP + 10002; both are overridable (see below). */
  webServer: {
-  command: `cd .. && ./simple_wiki-linux-amd64 --port ${WEB_SERVER_PORT} --tls-port ${WEB_SERVER_TLS_PORT} --data e2e/test-data --debug --chat-persona "" --trust-test-identity-headers`,
+  command: `cd .. && ./simple_wiki-linux-amd64 --port ${WEB_SERVER_PORT} --tls-port ${WEB_SERVER_TLS_PORT} --data e2e/${TEST_DATA_DIR_NAME} --debug --chat-persona "" --trust-test-identity-headers`,
   url: `http://localhost:${WEB_SERVER_PORT}`,
   // Dev convenience: reuse an already-listening server (dev + manual
   // e2e-wiki-server sessions). In CI, never reuse — a stale/wrong

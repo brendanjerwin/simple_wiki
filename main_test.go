@@ -324,6 +324,7 @@ var _ = Describe("setupServer", func() {
 		flagSet.Int("tls-port", tlsPort, "")
 		flagSet.Bool("tailscale-serve", tailscaleServe, "")
 		flagSet.Bool("force-redirect-tailnet-https", false, "")
+		flagSet.Bool("trust-test-identity-headers", false, "")
 		flagSet.Var(&cli.StringSlice{}, "agent-tag", "")
 		return cli.NewContext(nil, flagSet, nil)
 	}
@@ -392,6 +393,35 @@ var _ = Describe("setupServer", func() {
 
 		It("returns a non-nil MainListener", func() {
 			Expect(result.MainListener).NotTo(BeNil())
+		})
+	})
+
+	When("trust-test-identity-headers=true even when Tailscale is available", func() {
+		var result *bootstrap.ServerResult
+		var telemetryCleanup func()
+		var detectCalled bool
+
+		BeforeEach(func() {
+			detectCalled = false
+			detectTailscaleFn = func(_ context.Context) *tailscale.Status {
+				detectCalled = true
+				return &tailscale.Status{Available: true, DNSName: "wiki.fake.ts.net"}
+			}
+			ctx := newSetupServerContext(false, 44445)
+			Expect(ctx.GlobalSet("trust-test-identity-headers", "true")).To(Succeed())
+			var err error
+			result, telemetryCleanup, err = setupServer(ctx)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		AfterEach(func() { closeTailscaleResult(result, telemetryCleanup) })
+
+		It("should not probe Tailscale", func() {
+			Expect(detectCalled).To(BeFalse())
+		})
+
+		It("should run in plain HTTP mode without a redirect server", func() {
+			Expect(result.RedirectServer).To(BeNil())
 		})
 	})
 })

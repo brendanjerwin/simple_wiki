@@ -1,5 +1,4 @@
-import { expect } from '@open-wc/testing';
-import { fixture, html } from '@open-wc/testing-helpers';
+import { expect, fixture, html } from '@open-wc/testing';
 import { useFakeTimers, type SinonFakeTimers } from 'sinon';
 import { SystemInfoPage, type PageStatus } from './system-info-page.js';
 import './system-info-page.js';

@@ -69,6 +69,13 @@ func tagSet(tags []string) map[string]struct{} {
 // When the responding node carries any tag in the configured agent-tag set,
 // the returned identity reports IsAgent() == true.
 func (r *LocalIdentityResolver) WhoIs(ctx context.Context, remoteAddr string) (IdentityValue, error) {
+	// Loopback addresses are never Tailscale tailnet peers (Tailscale Serve
+	// local requests arrive via headers in Method 1, not WhoIs). Short-circuit
+	// here to avoid slow IPC calls to tailscaled on every localhost request.
+	if isFromLocalhost(remoteAddr) {
+		return Anonymous, nil
+	}
+
 	response, err := r.client.WhoIs(ctx, remoteAddr)
 	if err != nil {
 		return Anonymous, ErrTailscaleUnavailable

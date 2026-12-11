@@ -8,42 +8,149 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # RERUN SAFETY: this workflow must be safe to `gh run rerun --failed` at any
 # point. Invariants each job relies on:
-#   package-extension: builds the Chrome MV3 zip (`simple-wiki-companion-chrome.zip`)
-#     and unsigned Firefox MV3 XPI (`simple-wiki-companion.xpi`) from source and
-#     uploads them with `gh release upload --clobber` (idempotent). Firefox XPIs
-#     are intentionally unsigned; AMO signing was retired (#1542).
-#   build: asset uploads use `gh release upload --clobber`, so repeating an
-#     upload overwrites the same-named asset. Each binary also embeds both
-#     extension packages via `go generate ./extensions/...`.
-#   deploy: runs only when every build leg succeeded (and is
-#     skipped for non-owning releases by the ownership guard, so a re-run is safe).
+#   prepare-assets: on push/release builds shared embedded assets (frontend JS,
+#     browser extensions, and 4x wiki-cli binaries) ONCE in parallel without
+#     Devbox overhead. On pull_request, computes whether Go/static changed so
+#     unaffected PRs skip binary compilation cleanly.
+#   package-extension: uploads Chrome MV3 zip and unsigned Firefox MV3 XPI from
+#     `embedded-release-assets` with `gh release upload --clobber` (idempotent).
+#     Firefox XPIs are intentionally unsigned; AMO signing was retired (#1542).
+#   build: downloads shared embedded assets (on push/release) and compiles each
+#     OS/arch Go binary using Go build cache (no Devbox install per leg). Asset
+#     uploads use `gh release upload --clobber`, so re-runs are idempotent.
+#   deploy: runs only when every build leg succeeded (and is skipped for
+#     non-owning releases by the ownership guard, so a re-run is safe).
 
 jobs:
-  package-extension:
-    name: Package Extension
+  prepare-assets:
+    name: Prepare Embedded Assets
     runs-on: ubuntu-latest
-    # Only upload extension release assets on release events (not on every push/PR)
-    if: github.event_name == 'release'
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      has_assets: ${{ steps.plan.outputs.has_assets }}
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
-      - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
 
-      - name: Build Chrome and Firefox extension packages
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Plan whether Go release binaries need building
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            PLAN=$(bun run tools/nx-plugin/cli.ts plan --base="origin/${BASE_BRANCH}" --json)
+            NEED_BUILD=$(echo "$PLAN" | jq -r '.goBuildNeeded')
+            echo "should_build=$NEED_BUILD" >> "$GITHUB_OUTPUT"
+            echo "has_assets=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "has_assets=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js (for extension manifest packaging)
+        if: steps.plan.outputs.has_assets == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Cache Go modules and Bun store (static)
+        if: steps.plan.outputs.has_assets == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-release-deps-${{ hashFiles('go.sum', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-deps-
+
+      - name: Cache Go build cache (rolling)
+        if: steps.plan.outputs.has_assets == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-assets-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-assets-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-
+
+      - name: Generate extensions, frontend bundle, and wiki-cli binaries in parallel
+        if: steps.plan.outputs.has_assets == 'true'
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          EXT_VER="${RELEASE_TAG#v}"
-          EXT_VER="${EXT_VER%%-*}"
-          if [[ "$EXT_VER" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
-            export EXTENSION_VERSION="$EXT_VER"
-            echo "Extension version from release tag: $EXTENSION_VERSION"
+          if [ -n "$RELEASE_TAG" ]; then
+            EXT_VER="${RELEASE_TAG#v}"
+            EXT_VER="${EXT_VER%%-*}"
+            if [[ "$EXT_VER" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+              export EXTENSION_VERSION="$EXT_VER"
+              echo "Extension version from release tag: $EXTENSION_VERSION"
+            fi
           fi
-          devbox run -- go generate ./extensions/...
+
+          ./scripts/ensure_bun_install.sh
+
+          pids=()
+          (go generate ./extensions/...) &
+          pids+=($!)
+          (cd static/js && bun run typecheck && bun run build) &
+          pids+=($!)
+          (go generate ./cmd/wiki-cli/...) &
+          pids+=($!)
+
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Upload shared embedded assets
+        if: steps.plan.outputs.has_assets == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: embedded-release-assets
+          path: |
+            static/js/dist/
+            static/extensions/
+            static/cli/
+          retention-days: 1
+
+  package-extension:
+    name: Package Extension
+    runs-on: ubuntu-latest
+    needs: [prepare-assets]
+    # Only upload extension release assets on release events (not on every push/PR)
+    if: github.event_name == 'release'
+    steps:
+      - name: Download built extension packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-release-assets
+          path: static
 
       - name: Upload extension release assets
         env:
@@ -58,6 +165,7 @@ jobs:
   build:
     name: Build and Release Go Binary
     runs-on: ubuntu-latest
+    needs: [prepare-assets]
     strategy:
       fail-fast: false
       matrix:
@@ -71,27 +179,62 @@ jobs:
           - goos: darwin
             goarch: arm64
     steps:
+      - name: Skip Go binary build on unaffected PR
+        if: github.event_name == 'pull_request' && needs.prepare-assets.outputs.should_build != 'true'
+        run: echo "No Go or embedded static files changed — skipping binary compilation cleanly."
+
       - name: Check out code
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Go for pull request build
-        if: github.event_name == 'pull_request'
+      - name: Set up Go
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
-      - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
-        if: github.event_name != 'pull_request'
+      - name: Cache Go modules (static)
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
+
+      - name: Cache Go build cache (rolling)
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-rel-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-rel-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-rel-${{ matrix.goos }}-${{ matrix.goarch }}-
+
+      - name: Download shared embedded assets
+        if: needs.prepare-assets.outputs.has_assets == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embedded-release-assets
+          path: static
+
+      - name: Verify embedded release assets
+        if: needs.prepare-assets.outputs.has_assets == 'true'
+        run: |
+          set -euo pipefail
+          for f in static/js/dist/web-components.js static/extensions/simple-wiki-companion-chrome.zip static/extensions/simple-wiki-companion.xpi; do
+            test -s "$f" || { echo "Missing embedded release asset: $f" >&2; exit 1; }
+          done
+          test -n "$(find static/cli -maxdepth 1 -type f ! -name '.gitkeep')" || { echo "Missing wiki-cli binaries in static/cli/" >&2; exit 1; }
 
       - name: Build Go Binary
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./scripts/build.sh ${{ matrix.goos }} ${{ matrix.goarch }} true
-          else
-            devbox run build ${{ matrix.goos }} ${{ matrix.goarch }}
-          fi
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
+        run: ./scripts/build.sh ${{ matrix.goos }} ${{ matrix.goarch }} true
 
       - name: Upload Action Artifact
+        if: github.event_name != 'pull_request' || needs.prepare-assets.outputs.should_build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simple_wiki-${{ matrix.goos }}-${{ matrix.goarch }}
