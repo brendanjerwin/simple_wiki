@@ -4,12 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildAffectedCommands,
+  buildAffectedExecutionPlan,
   buildAllPlan,
+  defaultCpuParallel,
+  defaultE2EParallel,
   formatHumanPlan,
   formatPlanOutput,
   parseArgs,
+  runConcurrent,
+  runSequential,
   runSlicesInParallel,
 } from './cli.ts';
+import {
+  computeScopedFeCacheKey,
+  getScopedFeCacheMarkerPath,
+  hasScopedFeCacheHit,
+  recordScopedFeCacheHit,
+} from './fe-scoped-cache.ts';
 import { globToRegExp, matchesAnyGlob, matchesGlob, normalizeRepoPath } from './glob.ts';
 import {
   buildFrontendImportGraph,
@@ -422,11 +433,13 @@ describe('cli helpers', () => {
       '--slices=e2e-table,e2e-chat',
       '--target=test',
       '--parallel=8',
+      '--e2e-parallel=4',
       '--max-shards=8',
       '--format=json',
       '--dry-run',
       '--all',
       '--no-go',
+      '--skip-e2e',
     ]);
     expect(opts.command).toBe('affected');
     expect(opts.base).toBe('origin/main');
@@ -434,11 +447,15 @@ describe('cli helpers', () => {
     expect(opts.slices).toEqual(['e2e-table', 'e2e-chat']);
     expect(opts.target).toBe('test');
     expect(opts.parallel).toBe(8);
+    expect(opts.e2eParallel).toBe(4);
     expect(opts.maxShards).toBe(8);
     expect(opts.format).toBe('json');
     expect(opts.dryRun).toBe(true);
     expect(opts.all).toBe(true);
     expect(opts.noGo).toBe(true);
+    expect(opts.skipE2E).toBe(true);
+    expect(defaultCpuParallel()).toBeGreaterThanOrEqual(4);
+    expect(defaultE2EParallel()).toBeGreaterThanOrEqual(2);
 
     expect(parseArgs(['unknown', '--json', '--ignored']).command).toBe('plan');
     expect(() => parseArgs(['plan', '--target=bogus'])).toThrow('Invalid --target value');
@@ -479,7 +496,7 @@ describe('cli helpers', () => {
     expect(formatPlanOutput(empty, goPackages, { format: 'fe-tests', maxShards: 4 })).toBe('');
   });
 
-  it('should build affected commands for lint, typecheck, test, build, and e2e targets', () => {
+  it('should build affected commands for lint, typecheck, test, build, and e2e targets', async () => {
     const goPackages: GoPackageInfo[] = [
       {
         importPath: 'github.com/brendanjerwin/simple_wiki/server',
@@ -502,9 +519,31 @@ describe('cli helpers', () => {
       parallel: 4,
     });
     expect(allCmds.some((c) => c.args.includes('wiki-main:lint-opengrep'))).toBe(true);
-    expect(allCmds.some((c) => c.args.includes('nx-plugin:test'))).toBe(true);
-    expect(allCmds.some((c) => c.args.includes('@simple-wiki/frontend:typecheck'))).toBe(true);
+    expect(allCmds.some((c) => c.args.includes('--projects=nx-plugin'))).toBe(true);
+    expect(allCmds.some((c) => c.args.includes('--projects=@simple-wiki/frontend'))).toBe(true);
     expect(allCmds.some((c) => c.args.includes('--projects=simple-wiki-e2e-tests'))).toBe(true);
+    expect(allCmds.some((c) => c.args.includes('lint,test'))).toBe(true);
+
+    const skippedE2E = buildAffectedExecutionPlan(WORKSPACE_ROOT, allPlan, goPackages, {
+      target: 'all',
+      parallel: 4,
+      skipE2E: true,
+    });
+    expect(skippedE2E.e2e).toEqual([]);
+
+    const scopedFePlan = {
+      ...allPlan,
+      goPackages: [] as readonly string[],
+      goLintPackages: ['server'] as readonly string[],
+      feTestFiles: ['static/js/web-components/wiki-table.test.ts'] as readonly string[],
+    };
+    const scopedExec = buildAffectedExecutionPlan(WORKSPACE_ROOT, scopedFePlan, goPackages, {
+      target: 'all',
+      parallel: 4,
+    });
+    expect(scopedExec.fastChecks.some((c) => c.scopedFeTestFiles?.length === 1)).toBe(true);
+    expect(await runConcurrent(WORKSPACE_ROOT, scopedExec.fastChecks, true)).toBe(0);
+    expect(await runSequential(WORKSPACE_ROOT, scopedExec.e2e, true)).toBe(0);
 
     const buildCmds = buildAffectedCommands(WORKSPACE_ROOT, allPlan, goPackages, {
       target: 'build',
@@ -516,6 +555,40 @@ describe('cli helpers', () => {
       'wiki-cli:build',
       'wiki-main:build-e2e',
     ]);
+  });
+
+  it('should compute and persist scoped frontend test cache markers', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nx-fe-scoped-cache-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'static', 'js', 'utils'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'bun.lock'), 'lock-v1');
+      fs.writeFileSync(path.join(tmp, 'static', 'js', 'utils', 'foo.ts'), 'export const a = 1;\n');
+      fs.writeFileSync(path.join(tmp, 'static', 'js', 'utils', 'foo.test.ts'), 'export const t = 1;\n');
+
+      const testFiles = ['static/js/utils/foo.test.ts'];
+      const key1 = computeScopedFeCacheKey(tmp, testFiles);
+      expect(hasScopedFeCacheHit(tmp, key1)).toBe(false);
+
+      recordScopedFeCacheHit(tmp, key1);
+      expect(fs.existsSync(getScopedFeCacheMarkerPath(tmp, key1))).toBe(true);
+      expect(hasScopedFeCacheHit(tmp, key1)).toBe(true);
+
+      // Re-running with cached marker succeeds immediately without spawning
+      const code = await runSequential(
+        tmp,
+        [{ cmd: './scripts/run_fe_tests.sh', args: testFiles, scopedFeTestFiles: testFiles }],
+        false,
+      );
+      expect(code).toBe(0);
+
+      // Modifying source file invalidates cache key
+      fs.writeFileSync(path.join(tmp, 'static', 'js', 'utils', 'foo.ts'), 'export const a = 2;\n');
+      const key2 = computeScopedFeCacheKey(tmp, testFiles);
+      expect(key2).not.toBe(key1);
+      expect(hasScopedFeCacheHit(tmp, key2)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it('should dry-run E2E slices in parallel cleanly', async () => {

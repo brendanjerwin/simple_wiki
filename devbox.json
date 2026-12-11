@@ -26,7 +26,7 @@
   "shell": {
     "init_hook": [
       ". ./scripts/ensure_go_toolchain.sh",
-      "export PATH=\"${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin:$PATH\""
+      "export PATH=\"${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin:$PATH\""
     ],
     "scripts": {
       "nx": [
@@ -60,7 +60,7 @@
         "./scripts/run_fe_lint.sh"
       ],
       "fe:lint:fix": [
-        "./scripts/run_fe_lint_fix.sh"
+        "./scripts/run_fe_lint_fix.sh $@"
       ],
       "fe:typecheck": [
         "./scripts/run_fe_typecheck.sh"
@@ -111,7 +111,7 @@
         "./scripts/build.sh $@"
       ],
       "storybook": [
-        "cd static/js && bun install && bun run storybook"
+        "./scripts/ensure_bun_install.sh && (cd static/js && bun run storybook)"
       ],
       "storybook:build": [
         "./scripts/run_storybook_build.sh"

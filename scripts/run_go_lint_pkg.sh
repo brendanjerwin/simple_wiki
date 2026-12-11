@@ -28,7 +28,9 @@ if [[ -n "$go_files" ]]; then
 fi
 
 # 2. go vet, staticcheck, revive, golangci-lint scoped to this package
+# --allow-parallel-runners lets Nx lint multiple Go packages concurrently
+# without colliding on golangci-lint's global lockfile.
 go vet "$PKG"
 staticcheck "$PKG"
 revive -config revive.toml -set_exit_status "$PKG"
-golangci-lint run "$PKG"
+golangci-lint run --allow-parallel-runners "$PKG"

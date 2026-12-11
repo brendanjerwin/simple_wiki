@@ -20,7 +20,15 @@ done
 PROJECT_ROOT="$(pwd)"
 
 if [[ ${#processed_paths[@]} -eq 0 ]]; then
-  "$PROJECT_ROOT/scripts/print_fast_hint.sh" "Running full frontend + extension test suite. For faster scoped runs on your diff, use 'devbox run affected:test' or 'devbox run fe:test -- <path_to_test.ts>'."
+  "$PROJECT_ROOT/scripts/print_fast_hint.sh" "Running full frontend + extension test suite (Nx-cached per suite). For only affected tests on your diff, use 'devbox run affected:test' or 'devbox run fe:test -- <path_to_test.ts>'."
+  if [[ -z "${CI:-}" && -z "${CI_COVERAGE:-}" && -z "${NX_TASK_TARGET_PROJECT:-}" && -z "${SW_NO_NX_CACHE:-}" ]]; then
+    "$PROJECT_ROOT/scripts/ensure_bun_install.sh"
+    NX_DAEMON="${NX_DAEMON:-false}" "$PROJECT_ROOT/node_modules/.bin/nx" run-many \
+      -t test,test-eslint-rules \
+      --projects=@simple-wiki/frontend,online-order-recorder \
+      --parallel=3
+    exit $?
+  fi
 fi
 
 # Respect a caller-provided browser binary. Default to a working one — the
@@ -55,9 +63,10 @@ else
   echo "Tests completed successfully" | tee -a "$LOG_FILE"
 fi
 
-# When running all tests (no specific paths), also run ESLint rule tests
-# and extension tests. This ensures coverage data is generated for SonarCloud.
-if [[ ${#processed_paths[@]} -eq 0 ]]; then
+# When running all tests directly (not via Nx `@simple-wiki/frontend:test`,
+# where ESLint rule tests and extension tests have their own cached Nx targets),
+# also run ESLint rule tests and extension tests.
+if [[ ${#processed_paths[@]} -eq 0 && -z "${NX_TASK_TARGET_PROJECT:-}" ]]; then
   echo "" | tee -a "$LOG_FILE"
   echo "Running ESLint rule tests..." | tee -a "$LOG_FILE"
   echo "" | tee -a "$LOG_FILE"
