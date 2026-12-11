@@ -13,7 +13,6 @@ import {
 } from './renderer.js';
 import {
  wikiLibrary,
- WIKI_LIBRARY_VERSION,
  WIKI_ROOT_COMPONENT,
  type PageAppActionEventDetail,
 } from './library.js';
@@ -485,11 +484,5 @@ describe('wiki-core@7 interactive controls and wiki-native components', () => {
     expect(dispatched[0]?.plan?.steps).to.have.lengthOf(1);
    });
   });
- });
-});
-
-describe('WIKI_LIBRARY_VERSION', () => {
- it('should equal wiki-core@7', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@7');
  });
 });

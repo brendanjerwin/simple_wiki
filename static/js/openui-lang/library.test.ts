@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@7 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@7');
+ it('should export the wiki-core@8 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@8');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
@@ -44,7 +44,7 @@ describe('wikiLibrary', () => {
 
  it('should expose the built-in and wiki-native components', () => {
   const names = Object.keys(wikiLibrary.components);
-  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
+  for (const name of ['Card', 'Stack', 'Flex', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
    expect(names, name).to.include(name);
   }
  });
@@ -52,7 +52,7 @@ describe('wikiLibrary', () => {
  it('should produce a JSON schema whose properties name every composable component', () => {
   const schema: LibraryJSONSchema = wikiLibrary.toJSONSchema();
   const props = schema.properties ?? {};
-  for (const name of ['Card', 'Stack', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
+  for (const name of ['Card', 'Stack', 'Flex', 'Text', 'Table', 'Chart', 'Input', 'Select', 'Button', 'Checklist', 'Map', 'Survey', 'Countdown', 'Progress', 'Steps', 'Tooltip', 'MicButton', 'ActionBar']) {
    expect(Object.keys(props), name).to.include(name);
   }
  });
@@ -2037,6 +2037,166 @@ describe('wiki-core@6 polish', () => {
 
   it('should parse all ten controls with trailing disabled binding without errors', () => {
    expect(result.meta.errors).to.deep.equal([]);
+  });
+ });
+});
+
+describe('wiki-core@8 flexbox layout (Stack alignment/justify/wrap and Flex)', () => {
+ let parser: Parser;
+
+ beforeEach(() => {
+  parser = createParser(wikiLibrary.toJSONSchema(), WIKI_ROOT_COMPONENT);
+ });
+
+ describe('when parsing Stack with align, justify, and wrap', () => {
+  let result: ReturnType<Parser['parse']>;
+  let stack: ElementNode;
+
+  beforeEach(() => {
+   result = parser.parse([
+    'voiceBtn = MicButton("Dictate")',
+    's = Stack([voiceBtn], "horizontal", "sm", "center", "center", true)',
+    'root = Card("Pantry", [s])',
+   ].join('\n'));
+   stack = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+  });
+
+  it('should parse with zero errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+
+  it('should bind align to center', () => {
+   expect(stack.props['align']).to.equal('center');
+  });
+
+  it('should bind justify to center', () => {
+   expect(stack.props['justify']).to.equal('center');
+  });
+
+  it('should bind wrap to true', () => {
+   expect(stack.props['wrap']).to.be.true;
+  });
+ });
+
+ describe('when parsing Stack with every valid align and justify value', () => {
+  let alignResults: ReturnType<Parser['parse']>[];
+  let justifyResults: ReturnType<Parser['parse']>[];
+
+  beforeEach(() => {
+   alignResults = ['start', 'center', 'end', 'stretch'].map((align) =>
+    parser.parse(`root = Card("t", [s])\ns = Stack([Text("a")], "vertical", "sm", "${align}")`),
+   );
+   justifyResults = ['start', 'center', 'end', 'between', 'around'].map((justify) =>
+    parser.parse(`root = Card("t", [s])\ns = Stack([Text("a")], "horizontal", "sm", "center", "${justify}")`),
+   );
+  });
+
+  it('should accept every valid align value', () => {
+   for (const res of alignResults) {
+    expect(res.meta.errors).to.deep.equal([]);
+   }
+  });
+
+  it('should accept every valid justify value', () => {
+   for (const res of justifyResults) {
+    expect(res.meta.errors).to.deep.equal([]);
+   }
+  });
+ });
+
+ describe('when parsing Stack with an invalid align value', () => {
+  let errorCodes: string[];
+
+  beforeEach(() => {
+   const result = parser.parse('root = Card("t", [s])\ns = Stack([Text("a")], "horizontal", "sm", "middle")');
+   errorCodes = result.meta.errors.map((e) => e.code);
+  });
+
+  it('should report a type-mismatch error', () => {
+   expect(errorCodes).to.include('type-mismatch');
+  });
+ });
+
+ describe('when parsing Stack with an invalid justify value', () => {
+  let errorCodes: string[];
+
+  beforeEach(() => {
+   const result = parser.parse('root = Card("t", [s])\ns = Stack([Text("a")], "horizontal", "sm", "center", "evenly")');
+   errorCodes = result.meta.errors.map((e) => e.code);
+  });
+
+  it('should report a type-mismatch error', () => {
+   expect(errorCodes).to.include('type-mismatch');
+  });
+ });
+
+ describe('when parsing Flex with gap, align, justify, wrap, and direction', () => {
+  let result: ReturnType<Parser['parse']>;
+  let flex: ElementNode;
+
+  beforeEach(() => {
+   result = parser.parse([
+    'row = Flex([Text("Chicken"), Badge("Proteins")], "sm", "center", "between", true, "row")',
+    'root = Card("Pantry", [row])',
+   ].join('\n'));
+   flex = (result.root?.props['children'] as ElementNode[])[0] as ElementNode;
+  });
+
+  it('should parse with zero errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+
+  it('should set typeName to Flex', () => {
+   expect(flex.typeName).to.equal('Flex');
+  });
+
+  it('should bind gap to sm', () => {
+   expect(flex.props['gap']).to.equal('sm');
+  });
+
+  it('should bind align to center', () => {
+   expect(flex.props['align']).to.equal('center');
+  });
+
+  it('should bind justify to between', () => {
+   expect(flex.props['justify']).to.equal('between');
+  });
+
+  it('should bind wrap to true', () => {
+   expect(flex.props['wrap']).to.be.true;
+  });
+
+  it('should bind direction to row', () => {
+   expect(flex.props['direction']).to.equal('row');
+  });
+ });
+
+ describe('when parsing nested Flex inside Stack and Flex', () => {
+  let result: ReturnType<Parser['parse']>;
+
+  beforeEach(() => {
+   result = parser.parse([
+    'header = Flex([Text("Oats"), Badge("Grains")], "sm", "center", "between")',
+    'actions = Flex([Button("Shop"), Button("Restocked")], "sm")',
+    'root = Card("Item", Stack([header, actions], "vertical", "sm"))',
+   ].join('\n'));
+  });
+
+  it('should parse with zero errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+ });
+
+ describe('when parsing Flex with an invalid direction', () => {
+  let errorCodes: string[];
+
+  beforeEach(() => {
+   const result = parser.parse('root = Card("t", [f])\nf = Flex([Text("a")], "sm", "center", "start", true, "diagonal")');
+   errorCodes = result.meta.errors.map((e) => e.code);
+  });
+
+  it('should report a type-mismatch error', () => {
+   expect(errorCodes).to.include('type-mismatch');
   });
  });
 });

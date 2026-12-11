@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@7`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@8`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -36,7 +36,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@7';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@8';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -1616,6 +1616,32 @@ function buildLibrary(): Library {
   * A free-form CSS gap string is still accepted for off-rhythm exceptions.
   */
  const GAP_TOKEN_PX: Record<string, string> = { sm: '4px', md: '8px', lg: '16px', xl: '24px' };
+ const ALIGN_VALUES = ['start', 'center', 'end', 'stretch'] as const;
+ const JUSTIFY_VALUES = ['start', 'center', 'end', 'between', 'around'] as const;
+ const ALIGN_SET: ReadonlySet<string> = new Set(ALIGN_VALUES);
+ const JUSTIFY_SET: ReadonlySet<string> = new Set(JUSTIFY_VALUES);
+
+ function resolveGapPx(gap: unknown): string | undefined {
+  return typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+ }
+
+ function resolveAlignAttr(align: unknown): string | typeof nothing {
+  return typeof align === 'string' && ALIGN_SET.has(align) ? align : nothing;
+ }
+
+ function resolveJustifyAttr(justify: unknown): string | typeof nothing {
+  return typeof justify === 'string' && JUSTIFY_SET.has(justify) ? justify : nothing;
+ }
+
+ function resolveWrapAttr(wrap: unknown): 'wrap' | 'nowrap' | undefined {
+  if (wrap === true) {
+   return 'wrap';
+  }
+  if (wrap === false) {
+   return 'nowrap';
+  }
+  return undefined;
+ }
 
  const Stack = defineComponent({
   name: 'Stack',
@@ -1623,20 +1649,62 @@ function buildLibrary(): Library {
    children: childrenSlot(),
    direction: z.enum(['vertical', 'horizontal']).optional(),
    gap: z.union([z.string(), z.enum(['sm', 'md', 'lg', 'xl'])]).optional(),
+   align: z.enum(ALIGN_VALUES).optional(),
+   justify: z.enum(JUSTIFY_VALUES).optional(),
+   wrap: z.boolean().optional(),
   }),
   description:
-   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value.',
-  component: (({ direction, gap, children }) => {
-   const gapPx = typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value. Optional `align` (cross-axis: "start" | "center" | "end" | "stretch"), `justify` (main-axis: "start" | "center" | "end" | "between" | "around"), and `wrap` (boolean: true wraps on overflow without collapsing to a column below 520px; false disables wrapping). When `wrap` and `justify` are omitted, horizontal Stacks collapse to a column below 520px; prefer `Flex` for compact horizontal rows that should stay side-by-side on mobile.',
+  component: (({ direction, gap, align, justify, wrap, children }) => {
+   const gapPx = resolveGapPx(gap);
    return html`<div
        class="wiki-page-app-stack"
        data-direction=${direction === 'horizontal' ? 'horizontal' : 'vertical'}
+       data-align=${resolveAlignAttr(align)}
+       data-justify=${resolveJustifyAttr(justify)}
+       data-wrap=${resolveWrapAttr(wrap) ?? nothing}
        style=${gapPx != null
      ? `gap:${gapPx}`
      : nothing
     }
      >
-       ${Array.isArray(children) ? children : []}
+       ${children ?? nothing}
+     </div>`;
+  }) as WikiRenderer,
+ });
+
+ /**
+  * Flex is a horizontal-first CSS flexbox container that stays horizontal on
+  * mobile and wraps cleanly only when children actually overflow the container
+  * width — unlike a plain horizontal Stack, it never unconditionally collapses
+  * to a column below 520px.
+  */
+ const Flex = defineComponent({
+  name: 'Flex',
+  props: z.object({
+   children: childrenSlot(),
+   gap: z.union([z.string(), z.enum(['sm', 'md', 'lg', 'xl'])]).optional(),
+   align: z.enum(ALIGN_VALUES).optional(),
+   justify: z.enum(JUSTIFY_VALUES).optional(),
+   wrap: z.boolean().optional(),
+   direction: z.enum(['row', 'column']).optional(),
+  }),
+  description:
+   'A horizontal-first CSS flexbox container that stays horizontal on mobile and wraps cleanly only when children overflow the container width (never unconditionally collapsing to a column below 520px). Use `Flex` for compact inline rows like `[Text(name), Badge("Tag")]`, button pairs `[Button("Shop"), Button("Restocked")]`, wrapping chip/badge rows, or centering standalone controls like `Flex([MicButton("Dictate")], "sm", "center", "center")`. Positional args: children, `gap?` ("sm"=4, "md"=8, "lg"=16, "xl"=24, or CSS gap; default 8px), `align?` ("start" | "center" | "end" | "stretch"; default "center" in row, "stretch" in column), `justify?` ("start" | "center" | "end" | "between" | "around"), `wrap?` (boolean; default true), `direction?` ("row" | "column"; default "row").',
+  component: (({ gap, align, justify, wrap, direction, children }) => {
+   const gapPx = resolveGapPx(gap);
+   return html`<div
+       class="wiki-page-app-flex"
+       data-direction=${direction === 'column' ? 'column' : 'row'}
+       data-align=${resolveAlignAttr(align)}
+       data-justify=${resolveJustifyAttr(justify)}
+       data-wrap=${resolveWrapAttr(wrap) ?? 'wrap'}
+       style=${gapPx != null
+     ? `gap:${gapPx}`
+     : nothing
+    }
+     >
+       ${children ?? nothing}
      </div>`;
   }) as WikiRenderer,
  });
@@ -1697,7 +1765,7 @@ function buildLibrary(): Library {
   description:
    'A grid container with 2 or 3 columns (children span one column each) or the "sidebar" preset (240px main column + flexible rest). Children FIRST, then cols (2, 3, or "sidebar"), then optional gap ("sm"=4, "md"=8, "lg"=16, "xl"=24 on the 4pt grid). Wrap children in Span(n, [...]) to span n columns. Collapses to one column on small screens.',
   component: (({ cols, gap, children }) => {
-   const gapPx = typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+   const gapPx = resolveGapPx(gap);
    const colsAttr = cols === 2 || cols === 3 || cols === 'sidebar' ? cols : nothing;
    return html`<div
       class="wiki-page-app-grid"
@@ -2994,6 +3062,7 @@ function buildLibrary(): Library {
   Text.ref,
   Button.ref,
   Stack.ref,
+  Flex.ref,
   Card.ref,
   Grid.ref,
   Span.ref,
@@ -3122,6 +3191,7 @@ function buildLibrary(): Library {
    Text,
    Button,
    Stack,
+   Flex,
    Card,
    Grid,
    Span,
