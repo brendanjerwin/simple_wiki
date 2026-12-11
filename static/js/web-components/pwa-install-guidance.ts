@@ -78,214 +78,173 @@ export function isStandaloneDisplayMode(signals: StandaloneSignals): boolean {
   return signals.matchMediaStandalone || signals.navigatorStandalone;
 }
 
+function isIOSDevice(signals: PlatformSignals): boolean {
+  return (
+    /iPhone|iPad|iPod/i.test(signals.userAgent) ||
+    (/Macintosh/i.test(signals.userAgent) && signals.maxTouchPoints > 1)
+  );
+}
+
+function detectIOSPlatform(ua: string): InstallPlatform {
+  if (/CriOS/i.test(ua)) return 'ios-chrome';
+  if (IOS_NON_SAFARI_UA.test(ua)) return 'ios-other';
+  if (/Safari/i.test(ua) && /AppleWebKit/i.test(ua)) return 'ios-safari';
+  return 'ios-other';
+}
+
+function isMacOSSafari(ua: string): boolean {
+  return /Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
+}
+
 /** Classify the browser/OS into the install guidance flow the platform expects. */
 export function detectInstallPlatform(signals: PlatformSignals): InstallPlatform {
   const ua = signals.userAgent;
 
-  const isIOSDevice =
-    /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && signals.maxTouchPoints > 1);
-  if (isIOSDevice) {
-    if (/CriOS/i.test(ua)) {
-      return 'ios-chrome';
-    }
-    if (IOS_NON_SAFARI_UA.test(ua)) {
-      return 'ios-other';
-    }
-    if (/Safari/i.test(ua) && /AppleWebKit/i.test(ua)) {
-      return 'ios-safari';
-    }
-    return 'ios-other';
+  if (isIOSDevice(signals)) {
+    return detectIOSPlatform(ua);
   }
-
   if (/Android/i.test(ua)) {
     return /Firefox/i.test(ua) ? 'android-firefox' : 'android-chromium';
   }
-
-  if (/Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua)) {
+  if (isMacOSSafari(ua)) {
     return 'macos-safari';
   }
-
   if (/Chrome|Chromium|Edg\//i.test(ua) && !/Firefox/i.test(ua)) {
     return 'desktop-chromium';
   }
-
   return 'generic';
 }
 
-const GUIDANCE_BY_PLATFORM: Record<InstallPlatform, InstallGuidance> = {
+type StepSpec = string | readonly [text: string, icon: GuidanceIcon];
+
+interface GuidanceDefinition {
+  platformLabel: string;
+  actionLabel?: string;
+  supportsNativePrompt?: boolean;
+  heading: string;
+  summary: string;
+  steps: readonly StepSpec[];
+  note?: string;
+  offerCopyLink?: boolean;
+}
+
+function toInstallGuidance(
+  platform: InstallPlatform,
+  def: GuidanceDefinition,
+): InstallGuidance {
+  const steps: InstallGuidanceStep[] = def.steps.map(spec =>
+    typeof spec === 'string' ? { text: spec } : { text: spec[0], icon: spec[1] },
+  );
+  const entry: InstallGuidance = {
+    platform,
+    platformLabel: def.platformLabel,
+    actionLabel: def.actionLabel ?? def.heading,
+    supportsNativePrompt: def.supportsNativePrompt ?? false,
+    heading: def.heading,
+    summary: def.summary,
+    steps,
+  };
+  if (def.note !== undefined) {
+    entry.note = def.note;
+  }
+  if (def.offerCopyLink === true) {
+    entry.offerCopyLink = true;
+  }
+  return entry;
+}
+
+const GUIDANCE_DEFINITIONS: Record<InstallPlatform, GuidanceDefinition> = {
   'ios-safari': {
-    platform: 'ios-safari',
     platformLabel: 'iPhone & iPad (Safari)',
-    actionLabel: 'Add to Home Screen',
-    supportsNativePrompt: false,
     heading: 'Add to Home Screen',
     summary: 'You are in app-only view. Follow these steps in Safari to install it:',
     steps: [
-      {
-        text: 'Tap the Share button in Safari’s toolbar (or tap •••, then Share).',
-        icon: 'ios-share',
-      },
-      {
-        text: 'Scroll down and tap “Add to Home Screen”.',
-        icon: 'plus-square',
-      },
-      {
-        text: 'Tap “Add” in the top-right corner.',
-      },
+      ['Tap the Share button in Safari’s toolbar (or tap •••, then Share).', 'ios-share'],
+      ['Scroll down and tap “Add to Home Screen”.', 'plus-square'],
+      'Tap “Add” in the top-right corner.',
     ],
     note: 'The Home Screen icon opens directly in full-screen app mode.',
   },
-  'ios-chrome': {
-    platform: 'ios-chrome',
-    platformLabel: 'iPhone & iPad (Chrome)',
-    actionLabel: 'Add to Home Screen',
-    supportsNativePrompt: false,
-    heading: 'Add to Home Screen',
-    summary: 'You are in app-only view. Follow these steps in Chrome on iOS:',
-    steps: [
-      {
-        text: 'Tap the Share button in Chrome’s address bar (top right).',
-        icon: 'ios-share',
-      },
-      {
-        text: 'Scroll down and tap “Add to Home Screen”.',
-        icon: 'plus-square',
-      },
-      {
-        text: 'Tap “Add” to confirm.',
-      },
-    ],
-    note: 'If “Add to Home Screen” is not listed, open this page in Safari instead.',
-  },
   'ios-other': {
-    platform: 'ios-other',
     platformLabel: 'iPhone & iPad',
     actionLabel: 'Add to Home Screen',
-    supportsNativePrompt: false,
     heading: 'Open in Safari to Install',
     summary: 'This browser does not support installing apps directly to the iOS Home Screen.',
     steps: [
-      {
-        text: 'Open this app-only page in Safari (copy the link below or choose Share → Open in Safari).',
-        icon: 'browser-safari',
-      },
-      {
-        text: 'In Safari, tap the Share button in the toolbar.',
-        icon: 'ios-share',
-      },
-      {
-        text: 'Scroll down, tap “Add to Home Screen”, then tap “Add”.',
-        icon: 'plus-square',
-      },
+      ['Open this app-only page in Safari (copy the link below or choose Share → Open in Safari).', 'browser-safari'],
+      ['In Safari, tap the Share button in the toolbar.', 'ios-share'],
+      ['Scroll down, tap “Add to Home Screen”, then tap “Add”.', 'plus-square'],
     ],
     offerCopyLink: true,
   },
   'android-chromium': {
-    platform: 'android-chromium',
     platformLabel: 'Android',
-    actionLabel: 'Install App',
-    supportsNativePrompt: true,
     heading: 'Install App',
     summary: 'You are in app-only view. Install this app to your Home Screen:',
     steps: [
-      {
-        text: 'Tap the browser menu (⋮) in the top-right corner.',
-        icon: 'menu-vertical',
-      },
-      {
-        text: 'Tap “Install app” or “Add to Home screen”.',
-      },
-      {
-        text: 'Tap “Install” (or “Add”) to confirm.',
-      },
+      ['Tap the browser menu (⋮) in the top-right corner.', 'menu-vertical'],
+      'Tap “Install app” or “Add to Home screen”.',
+      'Tap “Install” (or “Add”) to confirm.',
     ],
+    supportsNativePrompt: true,
   },
-  'android-firefox': {
-    platform: 'android-firefox',
-    platformLabel: 'Android (Firefox)',
-    actionLabel: 'Install App',
-    supportsNativePrompt: false,
-    heading: 'Install App',
-    summary: 'You are in app-only view. Install this app from Firefox:',
+  'ios-chrome': {
+    platformLabel: 'iPhone & iPad (Chrome)',
+    heading: 'Add to Home Screen',
+    summary: 'You are in app-only view. Follow these steps in Chrome on iOS:',
     steps: [
-      {
-        text: 'Tap the Firefox menu (⋮) in the toolbar.',
-        icon: 'menu-vertical',
-      },
-      {
-        text: 'Tap “Install” (or “Add app to Home screen”).',
-      },
-      {
-        text: 'Confirm to place the app on your Home Screen.',
-      },
+      ['Tap the Share button in Chrome’s address bar (top right).', 'ios-share'],
+      ['Scroll down and tap “Add to Home Screen”.', 'plus-square'],
+      'Tap “Add” to confirm.',
     ],
+    note: 'If “Add to Home Screen” is not listed, open this page in Safari instead.',
   },
   'macos-safari': {
-    platform: 'macos-safari',
     platformLabel: 'Mac (Safari)',
-    actionLabel: 'Add to Dock',
-    supportsNativePrompt: false,
     heading: 'Add to Dock',
     summary: 'You are in app-only view. Add this app to your Mac Dock:',
     steps: [
-      {
-        text: 'Click the Share button in Safari’s toolbar (or open the File menu).',
-        icon: 'ios-share',
-      },
-      {
-        text: 'Choose “Add to Dock”.',
-      },
-      {
-        text: 'Click “Add” to save the app.',
-      },
+      ['Click the Share button in Safari’s toolbar (or open the File menu).', 'ios-share'],
+      'Choose “Add to Dock”.',
+      'Click “Add” to save the app.',
     ],
   },
   'desktop-chromium': {
-    platform: 'desktop-chromium',
     platformLabel: 'Desktop Browser',
-    actionLabel: 'Install App',
-    supportsNativePrompt: true,
     heading: 'Install App',
     summary: 'You are in app-only view. Install this app on your computer:',
     steps: [
-      {
-        text: 'Click the Install icon in the address bar, or open the browser menu (⋮).',
-        icon: 'install-desktop',
-      },
-      {
-        text: 'Choose “Install app” (or “Save and share → Install page as app”).',
-      },
-      {
-        text: 'Click “Install” to confirm.',
-      },
+      ['Click the Install icon in the address bar, or open the browser menu (⋮).', 'install-desktop'],
+      'Choose “Install app” (or “Save and share → Install page as app”).',
+      'Click “Install” to confirm.',
+    ],
+    supportsNativePrompt: true,
+  },
+  'android-firefox': {
+    platformLabel: 'Android (Firefox)',
+    heading: 'Install App',
+    summary: 'You are in app-only view. Install this app from Firefox:',
+    steps: [
+      ['Tap the Firefox menu (⋮) in the toolbar.', 'menu-vertical'],
+      'Tap “Install” (or “Add app to Home screen”).',
+      'Confirm to place the app on your Home Screen.',
     ],
   },
   generic: {
-    platform: 'generic',
     platformLabel: 'Your Browser',
-    actionLabel: 'Add to Home Screen',
-    supportsNativePrompt: false,
     heading: 'Add to Home Screen',
     summary: 'You are in app-only view. Use your browser’s install or Home Screen option:',
     steps: [
-      {
-        text: 'On iPhone & iPad (Safari): tap Share → Add to Home Screen.',
-        icon: 'ios-share',
-      },
-      {
-        text: 'On Mac (Safari): click File → Add to Dock.',
-      },
-      {
-        text: 'On Android & desktop (Chrome/Edge): open the browser menu (⋮) → Install app / Add to Home screen.',
-        icon: 'menu-vertical',
-      },
+      ['On iPhone & iPad (Safari): tap Share → Add to Home Screen.', 'ios-share'],
+      'On Mac (Safari): click File → Add to Dock.',
+      ['On Android & desktop (Chrome/Edge): open the browser menu (⋮) → Install app / Add to Home screen.', 'menu-vertical'],
     ],
   },
 };
 
 /** Return step-by-step installation guidance tailored for the detected platform. */
 export function getInstallGuidance(platform: InstallPlatform): InstallGuidance {
-  return GUIDANCE_BY_PLATFORM[platform];
+  return toInstallGuidance(platform, GUIDANCE_DEFINITIONS[platform]);
 }
 
 /** Build the app-only bare URL for a page, optionally flagging install guidance. */

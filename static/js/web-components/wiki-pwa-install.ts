@@ -840,15 +840,7 @@ export class WikiPwaInstall extends LitElement {
         )}
       </ol>
 
-      ${guidance.offerCopyLink === true && this.page !== ''
-        ? html`
-            <button
-              type="button"
-              class="guidance-copy-button"
-              @click=${() => void this.handleCopyAppLink()}
-            >${this.copiedLink ? 'Link copied' : 'Copy app link'}</button>
-          `
-        : nothing}
+      ${this.renderCopyLinkButton(guidance)}
 
       ${guidance.note != null
         ? html`<p class="guidance-note">${guidance.note}</p>`
@@ -866,6 +858,20 @@ export class WikiPwaInstall extends LitElement {
             </details>
           `
         : nothing}
+    `;
+  }
+
+  private renderCopyLinkButton(guidance: InstallGuidance): TemplateResult | typeof nothing {
+    if (guidance.offerCopyLink !== true || this.page === '') {
+      return nothing;
+    }
+    const label = this.copiedLink ? 'Link copied' : 'Copy app link';
+    return html`
+      <button
+        type="button"
+        class="guidance-copy-button"
+        @click=${() => void this.handleCopyAppLink()}
+      >${label}</button>
     `;
   }
 }

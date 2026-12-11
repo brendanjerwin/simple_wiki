@@ -816,8 +816,7 @@ export class WikiPageAppMicButton extends LitElement {
    // re-emits refined results, which otherwise duplicates earlier words.
    let finalAccum = '';
    let interimAccum = '';
-   for (let i = 0; i < event.results.length; i++) {
-    const result = event.results[i];
+   for (const result of Array.from(event.results)) {
     if (result == null) continue;
     const alt = result[0];
     const transcript = alt?.transcript ?? '';
