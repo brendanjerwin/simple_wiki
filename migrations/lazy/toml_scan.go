@@ -89,24 +89,28 @@ func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\f' || b == '\v'
 }
 
+func scanASCIIIdent(b []byte, start int) (int, bool) {
+	if start >= len(b) || !isASCIIIdentStart(b[start]) {
+		return start, false
+	}
+	pos := start + 1
+	for pos < len(b) && isASCIIIdentCont(b[pos]) {
+		pos++
+	}
+	return pos, true
+}
+
 // isDotNotationAssignmentLine matches `^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)\s*=`.
 func isDotNotationAssignmentLine(trimmed []byte) bool {
-	if len(trimmed) == 0 || !isASCIIIdentStart(trimmed[0]) {
+	pos, ok := scanASCIIIdent(trimmed, 0)
+	if !ok {
 		return false
-	}
-	pos := 1
-	for pos < len(trimmed) && isASCIIIdentCont(trimmed[pos]) {
-		pos++
 	}
 	dotCount := 0
 	for pos < len(trimmed) && trimmed[pos] == '.' {
-		pos++
-		if pos >= len(trimmed) || !isASCIIIdentStart(trimmed[pos]) {
+		pos, ok = scanASCIIIdent(trimmed, pos+1)
+		if !ok {
 			return false
-		}
-		pos++
-		for pos < len(trimmed) && isASCIIIdentCont(trimmed[pos]) {
-			pos++
 		}
 		dotCount++
 	}
@@ -171,34 +175,44 @@ func hasUnbalancedBrackets(trimmed []byte) bool {
 	return bytes.Count(trimmed, leftBracketBytes) != bytes.Count(trimmed, rightBracketBytes)
 }
 
+func trimInspectableTOMLLine(rawLine []byte) (trimmed []byte, skip, ambiguous bool) {
+	if hasTripleQuotes(rawLine) {
+		return nil, false, true
+	}
+	trimmed = bytes.TrimSpace(rawLine)
+	if len(trimmed) == 0 || trimmed[0] == '#' {
+		return nil, true, false
+	}
+	if hasUnbalancedBrackets(trimmed) {
+		return nil, false, true
+	}
+	return trimmed, false, false
+}
+
+func isValidTableHeaderLine(trimmed []byte) bool {
+	if bytes.IndexByte(trimmed, ',') >= 0 {
+		return false
+	}
+	_, ok := parseTableHeaderBytes(trimmed)
+	return ok
+}
+
 // extractTopLevelKeyLine scans TOML frontmatter before the first table header
 // for a single-line assignment to key. Returns ambiguous=true when multiline
 // strings or nested bracket literals require falling back to a full TOML parse.
 func extractTopLevelKeyLine(fm, key []byte) (line []byte, found, ambiguous bool) {
-	rest := fm
-	for len(rest) > 0 {
+	for rest := fm; len(rest) > 0; {
 		rawLine, next := nextLineBytes(rest)
 		rest = next
-		if hasTripleQuotes(rawLine) {
+		trimmed, skip, lineAmbiguous := trimInspectableTOMLLine(rawLine)
+		if lineAmbiguous {
 			return nil, false, true
 		}
-		trimmed := bytes.TrimSpace(rawLine)
-		if len(trimmed) == 0 || trimmed[0] == '#' {
+		if skip {
 			continue
 		}
-		if hasUnbalancedBrackets(trimmed) {
-			return nil, false, true
-		}
 		if trimmed[0] == '[' {
-			if bytes.IndexByte(trimmed, ',') >= 0 {
-				// Multiline nested array literal (e.g. `[1, 2],`) — not a table header.
-				return nil, false, true
-			}
-			if _, ok := parseTableHeaderBytes(trimmed); !ok {
-				return nil, false, true
-			}
-			// Reached the first table header; top-level keys cannot follow.
-			return nil, false, false
+			return nil, false, !isValidTableHeaderLine(trimmed)
 		}
 		if lineAssignsKey(trimmed, key) {
 			return trimmed, true, false
@@ -207,41 +221,47 @@ func extractTopLevelKeyLine(fm, key []byte) (line []byte, found, ambiguous bool)
 	return nil, false, false
 }
 
+type tableKeyScanState struct {
+	tableName     []byte
+	key           []byte
+	inTargetTable bool
+}
+
+func (s *tableKeyScanState) inspectLine(trimmed []byte) (line []byte, found, ambiguous bool) {
+	if trimmed[0] == '[' {
+		nextInTarget, hdrAmbiguous := classifyTargetTableHeader(trimmed, s.tableName)
+		if hdrAmbiguous {
+			return nil, false, true
+		}
+		s.inTargetTable = nextInTarget
+		return nil, false, false
+	}
+	if !s.inTargetTable {
+		return nil, false, lineMentionsTableAssignment(trimmed, s.tableName)
+	}
+	if lineAssignsKey(trimmed, s.key) {
+		return trimmed, true, false
+	}
+	return nil, false, false
+}
+
 // extractTableKeyLine scans TOML frontmatter for a single-line assignment to key
 // inside [tableName]. Returns ambiguous=true for multiline strings, inline tables,
 // dotted keys, or quoted headers referencing tableName so callers fall back to full parsing.
 func extractTableKeyLine(fm, tableName, key []byte) (line []byte, found, ambiguous bool) {
-	inTargetTable := false
-	rest := fm
-	for len(rest) > 0 {
+	state := tableKeyScanState{tableName: tableName, key: key}
+	for rest := fm; len(rest) > 0; {
 		rawLine, next := nextLineBytes(rest)
 		rest = next
-		if hasTripleQuotes(rawLine) {
+		trimmed, skip, lineAmbiguous := trimInspectableTOMLLine(rawLine)
+		if lineAmbiguous {
 			return nil, false, true
 		}
-		trimmed := bytes.TrimSpace(rawLine)
-		if len(trimmed) == 0 || trimmed[0] == '#' {
+		if skip {
 			continue
 		}
-		if hasUnbalancedBrackets(trimmed) {
-			return nil, false, true
-		}
-		if trimmed[0] == '[' {
-			nextInTarget, hdrAmbiguous := classifyTargetTableHeader(trimmed, tableName)
-			if hdrAmbiguous {
-				return nil, false, true
-			}
-			inTargetTable = nextInTarget
-			continue
-		}
-		if !inTargetTable {
-			if lineMentionsTableAssignment(trimmed, tableName) {
-				return nil, false, true
-			}
-			continue
-		}
-		if lineAssignsKey(trimmed, key) {
-			return trimmed, true, false
+		if matched, ok, amb := state.inspectLine(trimmed); ok || amb {
+			return matched, ok, amb
 		}
 	}
 	return nil, false, false
