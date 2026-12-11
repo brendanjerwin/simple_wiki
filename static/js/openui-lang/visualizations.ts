@@ -73,7 +73,7 @@ function renderSparklineLine(values: number[], widthPx: number, heightPx: number
   return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, val };
  });
  const points = coords.map((pt) => `${pt.x},${pt.y}`).join(' ');
- const last = coords[coords.length - 1];
+ const last = coords.at(-1);
  return html`<svg class="wiki-page-app-sparkline-svg" viewBox="0 0 ${widthPx} ${heightPx}" role="img" aria-label="Sparkline trend">
    <polyline class="wiki-page-app-sparkline-line" points="${points}" />
    ${last ? svg`<circle class="wiki-page-app-sparkline-dot" cx="${last.x}" cy="${last.y}" r="2.5"><title>${last.val}</title></circle>` : nothing}
@@ -87,7 +87,7 @@ function renderSparklineLine(values: number[], widthPx: number, heightPx: number
 export function renderSparkline(values: number[], label?: string, kind?: 'line' | 'bar'): TemplateResult {
  const cleanValues = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
  const sparkKind = kind === 'bar' ? 'bar' : 'line';
- const latest = cleanValues.length > 0 ? cleanValues[cleanValues.length - 1] : undefined;
+ const latest = cleanValues.at(-1);
  let graphic: TemplateResult;
  if (cleanValues.length === 0) {
   graphic = html`<span class="wiki-page-app-sparkline-empty">—</span>`;

@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/brendanjerwin/simple_wiki/pkg/chatattachment"
@@ -10,6 +12,7 @@ import (
 
 const (
 	chatAttachmentMaxUploadBytes = 20 * 1024 * 1024 // 20 MiB
+	mimeSniffHeaderBytes         = 512
 )
 
 // handleChatAttachmentUpload handles POST /api/chat-attachments.
@@ -33,14 +36,29 @@ func (s *Site) handleChatAttachmentUpload(c *gin.Context) {
 	}
 	defer func() { _ = file.Close() }()
 
-	mimeType := header.Header.Get("Content-Type")
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		// Use the uploaded filename extension as a hint — the browser normally
-		// sends the correct MIME type, so this is only a fallback.
-		mimeType = "application/octet-stream"
+	filename := header.Filename
+	if filename == "" {
+		filename = "pasted-file"
 	}
 
-	id, err := s.ChatAttachmentStore.Store(header.Filename, mimeType, file)
+	var reader io.Reader = file
+	mimeType := header.Header.Get("Content-Type")
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		sniffBuf := make([]byte, mimeSniffHeaderBytes)
+		n, readErr := io.ReadFull(file, sniffBuf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read uploaded file"})
+			return
+		}
+		if n > 0 {
+			mimeType = http.DetectContentType(sniffBuf[:n])
+			reader = io.MultiReader(bytes.NewReader(sniffBuf[:n]), file)
+		} else {
+			mimeType = "application/octet-stream"
+		}
+	}
+
+	id, err := s.ChatAttachmentStore.Store(filename, mimeType, reader)
 	if err != nil {
 		s.Logger.Error("[chat-attachment] store error: %v", err)
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
@@ -51,7 +69,7 @@ func (s *Site) handleChatAttachmentUpload(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{
 		"id":       id,
 		"url":      url,
-		"filename": header.Filename,
+		"filename": filename,
 		"mimeType": mimeType,
 	})
 }

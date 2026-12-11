@@ -17,9 +17,24 @@ const PageAppFenceOpen = "```" + PageAppFenceInfo
 const (
 	inlinePageAppPlaceholderPrefix = "WIKIPAGEAPPINLINE"
 	inlinePageAppPlaceholderSuffix = "END"
+	openUITranscriptToken          = "{{transcript}}"
+	openUITranscriptSentinel       = "WIKIPAGEAPPOPENUITRANSCRIPTTOKEN"
 	fenceNewline                   = "\n"
 	fenceClose                     = "```"
 )
+
+// ProtectOpenUITemplateTokens replaces non-Go OpenUI Lang placeholder tokens
+// (such as MicButton's {{transcript}}) with safe sentinel text before Go
+// text/template parsing or execution so they do not trigger template errors.
+func ProtectOpenUITemplateTokens(body string) string {
+	return strings.ReplaceAll(body, openUITranscriptToken, openUITranscriptSentinel)
+}
+
+// RestoreOpenUITemplateTokens restores placeholder sentinels created by
+// ProtectOpenUITemplateTokens back to their literal OpenUI Lang tokens.
+func RestoreOpenUITemplateTokens(body string) string {
+	return strings.ReplaceAll(body, openUITranscriptSentinel, openUITranscriptToken)
+}
 
 // isInlinePageAppFenceOpen reports whether a right-trimmed line opens an
 // inline embedded page app fence that flows with the surrounding page prose.
@@ -56,7 +71,7 @@ func SplitPageAppFences(body string) (source string, prose string, found bool) {
 	inArtifact := false
 
 	for _, line := range strings.Split(body, fenceNewline) {
-		trimmed := strings.TrimRight(line, " \t")
+		trimmed := strings.TrimRight(line, " \t\r")
 		switch {
 		case !inArtifact && trimmed == PageAppFenceOpen:
 			found = true
@@ -97,7 +112,7 @@ func ExtractInlinePageAppFences(body string) (fences []string, withPlaceholders 
 	)
 
 	for _, line := range strings.Split(body, fenceNewline) {
-		trimmed := strings.TrimRight(line, " \t")
+		trimmed := strings.TrimRight(line, " \t\r")
 		switch {
 		case !inInline && !inOtherCode && isInlinePageAppFenceOpen(trimmed):
 			inInline = true

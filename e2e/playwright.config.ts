@@ -1,4 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
+import path from 'node:path';
+import {
+  buildWebServerCommand,
+  getTestDataDirName,
+  getWebServerPort,
+  getWebServerTlsPort,
+} from './test-env';
 
 /**
  * Get Chromium executable path, preferring environment variable like web-test-runner
@@ -23,14 +30,17 @@ const getChromiumPath = (): string | undefined => {
  * port + 10002 and can be claimed independently via SW_E2E_TLS_PORT when
  * the derived default collides with unrelated listeners.
  */
-const WEB_SERVER_PORT = Number(process.env.SW_E2E_PORT ?? 8090);
-const WEB_SERVER_TLS_PORT = Number(process.env.SW_E2E_TLS_PORT ?? WEB_SERVER_PORT + 10002);
+const WEB_SERVER_PORT = getWebServerPort();
+const WEB_SERVER_TLS_PORT = getWebServerTlsPort();
+const TEST_DATA_DIR_NAME = getTestDataDirName();
 
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
  testDir: './tests',
+ /* Isolate test-results per slice so parallel E2E slices never collide */
+ outputDir: path.join(__dirname, 'test-results', TEST_DATA_DIR_NAME),
  /* Run tests in files in parallel */
  fullyParallel: true,
  /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -62,12 +72,11 @@ export default defineConfig({
  /* Configure web server - this replaces the complex shell script.
  * HTTP port defaults to 8090 and TLS to HTTP + 10002; both are overridable (see below). */
  webServer: {
-  command: `cd .. && ./simple_wiki-linux-amd64 --port ${WEB_SERVER_PORT} --tls-port ${WEB_SERVER_TLS_PORT} --data e2e/test-data --debug --chat-persona "" --trust-test-identity-headers`,
+  command: buildWebServerCommand(WEB_SERVER_PORT, WEB_SERVER_TLS_PORT, TEST_DATA_DIR_NAME),
   url: `http://localhost:${WEB_SERVER_PORT}`,
-  // Dev convenience: reuse an already-listening server (dev + manual
-  // e2e-wiki-server sessions). In CI, never reuse — a stale/wrong
-  // binary must fail loudly rather than produce a false green.
-  reuseExistingServer: !process.env.CI,
+  // Never silently reuse another worktree's server (which can run stale code or
+  // pollute test data); require explicit SW_E2E_REUSE_SERVER=true to opt in.
+  reuseExistingServer: process.env.SW_E2E_REUSE_SERVER === 'true',
   stdout: 'pipe',
   stderr: 'pipe',
   timeout: 30 * 1000,

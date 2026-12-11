@@ -1111,43 +1111,17 @@ func (c *wikiChatClient) handleAgentMessage(chunk *acp.SessionUpdateAgentMessage
 
 	c.mu.Lock()
 	_, _ = c.textBuf.WriteString(content.Text.Text)
+	hasText := strings.TrimSpace(c.textBuf.String()) != ""
 	fullText := c.buildFullText()
 	msgID := c.currentMsg
 	replyTo := c.replyToID
 	c.mu.Unlock()
 
-	if strings.TrimSpace(c.textBuf.String()) == "" {
+	if !hasText {
 		return nil
 	}
 
-	if msgID == "" {
-		resp, err := c.chatClient.SendChatReply(context.Background(), &apiv1.SendChatReplyRequest{
-			Page:             c.page,
-			Content:          fullText,
-			ReplyToId:        replyTo,
-			AgentId:          c.agentID,
-			AgentDisplayName: c.agentDisplayName,
-		})
-		// Streaming reply is best-effort — we'd rather drop one chunk than tear down the agent session.
-		// nosemgrep: go.handler-returns-nil-after-error-logged
-		if err != nil {
-			slog.Error("failed to create streaming reply", logKeyPage, c.page, logKeyError, err)
-			return nil
-		}
-		c.mu.Lock()
-		c.currentMsg = resp.MessageId
-		c.mu.Unlock()
-	} else {
-		_, err := c.chatClient.EditChatMessage(context.Background(), &apiv1.EditChatMessageRequest{
-			MessageId:  msgID,
-			NewContent: fullText,
-			Streaming:  true,
-		})
-		if err != nil {
-			slog.Error("failed to update streaming reply", logKeyPage, c.page, logKeyError, err)
-		}
-	}
-
+	c.streamOrCreateReply(msgID, replyTo, fullText)
 	return nil
 }
 
@@ -1322,14 +1296,42 @@ func extractToolResultText(content []acp.ToolCallContent, rawOutput any, maxByte
 	return truncate(strings.Join(parts, "\n"), maxBytes)
 }
 
+// emptyBubblePlaceholder is a zero-width space used when creating an assistant
+// message bubble before any text/thinking chunks arrive (for example, when tool
+// calls or plan updates fire first). It satisfies SendChatReply's non-empty
+// content check and is replaced as soon as text or thinking streams in.
+const emptyBubblePlaceholder = "\u200B"
+
+// ensureMessageBubble returns the current turn's assistant message ID, creating
+// a placeholder assistant bubble if no text or thinking chunk has arrived yet.
+func (c *wikiChatClient) ensureMessageBubble() string {
+	c.mu.Lock()
+	msgID := c.currentMsg
+	replyTo := c.replyToID
+	fullText := c.buildFullText()
+	c.mu.Unlock()
+
+	if msgID != "" || c.chatClient == nil {
+		return msgID
+	}
+
+	if strings.TrimSpace(fullText) == "" {
+		fullText = emptyBubblePlaceholder
+	}
+	c.streamOrCreateReply("", replyTo, fullText)
+
+	c.mu.Lock()
+	msgID = c.currentMsg
+	c.mu.Unlock()
+	return msgID
+}
+
 // sendRichToolCallNotification forwards a tool call event with structured
 // arguments, result, and error fields to the wiki chat server.
 func (c *wikiChatClient) sendRichToolCallNotification(
 	toolCallID, title, status, kind, detail, arguments, result, errorMessage string,
 ) {
-	c.mu.Lock()
-	msgID := c.currentMsg
-	c.mu.Unlock()
+	msgID := c.ensureMessageBubble()
 	if msgID == "" {
 		return
 	}
@@ -1349,10 +1351,6 @@ func (c *wikiChatClient) sendRichToolCallNotification(
 
 // handleToolCall sends a tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
-	c.mu.Lock()
-	msgID := c.currentMsg
-	c.mu.Unlock()
-
 	// Verbose per-notification payload dump, opt-in via WIKI_ACP_DEBUG (pi-acp
 	// streams many partial updates, so this is noisy). The identifying data
 	// lives in rawInput/content/rawOutput, not the generic title.
@@ -1361,6 +1359,8 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 			slog.Info("acp tool call payload", logKeyPage, c.page, "payload", truncate(string(raw), toolPayloadLogMaxLen))
 		}
 	}
+
+	msgID := c.ensureMessageBubble()
 
 	detail := c.bestToolDetail(string(tc.ToolCallId), tc.Locations, tc.RawInput, tc.Content, tc.RawOutput)
 	argsJSON := marshalBoundedToolPayload(tc.RawInput, maxToolPayloadBytes)
@@ -1391,10 +1391,7 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 
 // handleToolCallUpdate sends an updated tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
-	c.mu.Lock()
-	msgID := c.currentMsg
-	c.mu.Unlock()
-
+	msgID := c.ensureMessageBubble()
 	if msgID == "" {
 		return
 	}
@@ -1467,12 +1464,13 @@ func (c *wikiChatClient) handleThought(chunk *acp.SessionUpdateAgentThoughtChunk
 
 	c.mu.Lock()
 	_, _ = c.thoughtBuf.WriteString(chunk.Content.Text.Text)
+	hasThought := strings.TrimSpace(c.thoughtBuf.String()) != ""
 	thoughtText := c.buildFullText()
 	msgID := c.currentMsg
 	replyTo := c.replyToID
 	c.mu.Unlock()
 
-	if strings.TrimSpace(c.thoughtBuf.String()) == "" {
+	if !hasThought {
 		return
 	}
 
@@ -1482,23 +1480,10 @@ func (c *wikiChatClient) handleThought(chunk *acp.SessionUpdateAgentThoughtChunk
 // handlePlan sends a structured plan notification keyed to the current assistant message.
 // If no message exists yet, one is created first so the notification has a message ID to attach to.
 func (c *wikiChatClient) handlePlan(plan *acp.SessionUpdatePlan) {
-	c.mu.Lock()
-	msgID := c.currentMsg
-	replyTo := c.replyToID
-	fullText := c.buildFullText()
-	c.mu.Unlock()
-
 	slog.Info("plan update", logKeyPage, c.page, "entry_count", len(plan.Entries))
 
 	// Ensure a message bubble exists before attaching the plan notification.
-	if msgID == "" {
-		c.streamOrCreateReply(msgID, replyTo, fullText)
-
-		c.mu.Lock()
-		msgID = c.currentMsg
-		c.mu.Unlock()
-	}
-
+	msgID := c.ensureMessageBubble()
 	if msgID == "" {
 		slog.Error("plan update: no message ID available after create attempt, skipping plan notification", logKeyPage, c.page)
 		return
@@ -1535,7 +1520,7 @@ func (c *wikiChatClient) streamOrCreateReply(msgID, replyTo, text string) {
 		})
 		if err != nil {
 			slog.Error("failed to create streaming reply", logKeyPage, c.page, logKeyError, err)
-		} else {
+		} else if resp != nil {
 			c.mu.Lock()
 			c.currentMsg = resp.MessageId
 			c.mu.Unlock()

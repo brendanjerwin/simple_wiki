@@ -2042,4 +2042,59 @@ var _ = Describe("Manager", func() {
 			})
 		})
 	})
+
+	Describe("ToolCall and Plan replay retention", func() {
+		When("tool calls and a plan are attached to an assistant message before a late subscriber joins", func() {
+			var replayed []*chatbuffer.Message
+
+			BeforeEach(func() {
+				msgID, err := manager.AddAssistantMessage("replay-page", "\u200B", "", "agent-1", "Dorium")
+				Expect(err).NotTo(HaveOccurred())
+
+				manager.NotifyToolCall("replay-page", chatbuffer.ToolCallEvent{
+					MessageID:  msgID,
+					ToolCallID: "tc-1",
+					Title:      "Read Frontmatter",
+					Status:     "in_progress",
+					Kind:       "read",
+					Detail:     "pantry_inventory",
+					Arguments:  `{"page":"pantry_inventory"}`,
+				})
+				manager.NotifyToolCall("replay-page", chatbuffer.ToolCallEvent{
+					MessageID:  msgID,
+					ToolCallID: "tc-1",
+					Status:     "completed",
+					Result:     `{"ok":true}`,
+				})
+				manager.NotifyPlan("replay-page", chatbuffer.PlanEvent{
+					MessageID: msgID,
+					Entries: []chatbuffer.PlanEntry{
+						{Content: "Read page", Status: "completed", Priority: "high"},
+					},
+				})
+
+				var unsub func()
+				replayed, _, unsub = manager.SubscribeToPageWithReplay("replay-page")
+				DeferCleanup(unsub)
+			})
+
+			It("should retain merged tool calls on the replayed message", func() {
+				Expect(replayed).To(HaveLen(1))
+				Expect(replayed[0].ToolCalls).To(HaveLen(1))
+				tc := replayed[0].ToolCalls[0]
+				Expect(tc.Title).To(Equal("Read Frontmatter"))
+				Expect(tc.Status).To(Equal("completed"))
+				Expect(tc.Kind).To(Equal("read"))
+				Expect(tc.Detail).To(Equal("pantry_inventory"))
+				Expect(tc.Arguments).To(Equal(`{"page":"pantry_inventory"}`))
+				Expect(tc.Result).To(Equal(`{"ok":true}`))
+			})
+
+			It("should retain plan entries on the replayed message", func() {
+				Expect(replayed[0].Plan).To(Equal([]chatbuffer.PlanEntry{
+					{Content: "Read page", Status: "completed", Priority: "high"},
+				}))
+			})
+		})
+	})
 })

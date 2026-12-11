@@ -2,10 +2,14 @@
 <html>
     <head>
         <meta http-equiv="content-type" content="text/html; charset=UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
-        <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-status-bar-style" content="default">
+        <meta name="apple-mobile-web-app-title" content="{{ .AppTitle }}">
+        <meta name="mobile-web-app-capable" content="yes">
+        <link rel="apple-touch-icon" sizes="180x180" href="/static/img/favicon/apple-touch-icon.png">
+        <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon/favicon-32x32.png">
+        <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon/favicon-16x16.png">
 
         <link rel="stylesheet" href="/static/vendor/css/base-min.css">
 
@@ -22,7 +26,7 @@
 
         <script type="module" src="/static/js/dist/web-components.js"></script>
 
-        <title>{{ .Page }}</title>
+        <title>{{ .AppTitle }}</title>
 
         <script type='text/javascript'>
             window.simple_wiki = {
@@ -36,8 +40,8 @@
     </head>
     <body id="pad" class="ViewPage BareAppMode">
         <div id="rendered" aria-live="polite" aria-label="Page app">
-            <wiki-page-app-host page="{{ .Page }}"></wiki-page-app-host>
-            <wiki-pwa-install bare page="{{ .Page }}"></wiki-pwa-install>
+            <wiki-pwa-install bare page="{{ .Page }}" app-title="{{ .AppTitle }}"></wiki-pwa-install>
+            <wiki-page-app-host page="{{ .Page }}" bare></wiki-page-app-host>
         </div>
     </body>
 </html>

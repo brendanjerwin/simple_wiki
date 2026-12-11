@@ -19,14 +19,26 @@ done
 
 PROJECT_ROOT="$(pwd)"
 
+if [[ ${#processed_paths[@]} -eq 0 ]]; then
+  "$PROJECT_ROOT/scripts/print_fast_hint.sh" "Running full frontend + extension test suite (Nx-cached per suite). For only affected tests on your diff, use 'devbox run affected:test' or 'devbox run fe:test -- <path_to_test.ts>'."
+  if [[ -z "${CI:-}" && -z "${CI_COVERAGE:-}" && -z "${NX_TASK_TARGET_PROJECT:-}" && -z "${SW_NO_NX_CACHE:-}" ]]; then
+    "$PROJECT_ROOT/scripts/ensure_bun_install.sh"
+    NX_DAEMON="${NX_DAEMON:-false}" "$PROJECT_ROOT/node_modules/.bin/nx" run-many \
+      -t test,test-eslint-rules \
+      --projects=@simple-wiki/frontend,online-order-recorder \
+      --parallel=3
+    exit $?
+  fi
+fi
+
 # Respect a caller-provided browser binary. Default to a working one — the
 # devbox/Nix chromium crashes on GLIBC_2.43/2.44 on this host (#1282).
 CHROMIUM_BIN="${CHROMIUM_BIN:-$(PROJECT_ROOT="$PROJECT_ROOT" "$PROJECT_ROOT/scripts/resolve_chromium.sh")}"
 export CHROMIUM_BIN
 cd static/js || exit 1
 
-echo "Installing dependencies..." | tee -a "$LOG_FILE"
-bun install --ignore-scripts 2>&1 | tee -a "$LOG_FILE"
+echo "Ensuring workspace dependencies..." | tee -a "$LOG_FILE"
+PROJECT_ROOT="$PROJECT_ROOT" "$PROJECT_ROOT/scripts/ensure_bun_install.sh" 2>&1 | tee -a "$LOG_FILE"
 install_exit=${PIPESTATUS[0]}
 if [[ $install_exit -ne 0 ]]; then
   echo "bun install failed with exit code $install_exit" | tee -a "$LOG_FILE"
@@ -51,9 +63,10 @@ else
   echo "Tests completed successfully" | tee -a "$LOG_FILE"
 fi
 
-# When running all tests (no specific paths), also run ESLint rule tests
-# and extension tests. This ensures coverage data is generated for SonarCloud.
-if [[ ${#processed_paths[@]} -eq 0 ]]; then
+# When running all tests directly (not via Nx `@simple-wiki/frontend:test`,
+# where ESLint rule tests and extension tests have their own cached Nx targets),
+# also run ESLint rule tests and extension tests.
+if [[ ${#processed_paths[@]} -eq 0 && -z "${NX_TASK_TARGET_PROJECT:-}" ]]; then
   echo "" | tee -a "$LOG_FILE"
   echo "Running ESLint rule tests..." | tee -a "$LOG_FILE"
   echo "" | tee -a "$LOG_FILE"
@@ -84,14 +97,6 @@ if [[ ${#processed_paths[@]} -eq 0 ]]; then
   echo "" | tee -a "$LOG_FILE"
 
   cd "$PROJECT_ROOT/extensions/online-order-recorder" || exit 1
-
-  bun install --ignore-scripts 2>&1 | tee -a "$LOG_FILE"
-  ext_install_exit=${PIPESTATUS[0]}
-  if [[ $ext_install_exit -ne 0 ]]; then
-    echo "Extension bun install failed with exit code $ext_install_exit" | tee -a "$LOG_FILE"
-    echo "Log saved to: $LOG_FILE"
-    exit $ext_install_exit
-  fi
 
   timeout 300 bun run vitest run ${CI_COVERAGE:+--coverage} 2>&1 | tee -a "$LOG_FILE"
   ext_exit=${PIPESTATUS[0]}

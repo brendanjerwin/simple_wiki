@@ -20,6 +20,7 @@ import {
 import {
  WikiPageAppHost,
 } from './wiki-page-app-host.js';
+import type { ConfirmationInterlockButton } from './confirmation-interlock-button.js';
 import type { PageAppActionEventDetail } from '../openui-lang/library.js';
 import { resetAudioContextForTest } from '../openui-lang/audio.js';
 
@@ -432,6 +433,7 @@ describe('WikiPageAppHost', () => {
 
   beforeEach(async () => {
    stubs = await stubbedHost();
+   await stubs.el.updateComplete;
   });
 
   afterEach(() => {
@@ -451,9 +453,9 @@ describe('WikiPageAppHost', () => {
    expect(stubs.el.shadowRoot?.innerHTML ?? '').to.include('world');
   });
 
-  it('should show the remove-the-app affordance', async () => {
-   await stubs.el.updateComplete;
-   expect(stubs.el.shadowRoot?.innerHTML ?? '').to.include('Remove the app');
+  it('should show the remove-the-app confirmation interlock', () => {
+   const interlock = stubs.el.shadowRoot?.querySelector('confirmation-interlock-button.wiki-page-app-remove');
+   expect(interlock).to.exist;
   });
  });
 
@@ -541,32 +543,177 @@ describe('WikiPageAppHost', () => {
   });
  });
 
- describe('when the remove button is clicked', () => {
-  let stubs: StubbedHost | null = null;
+ async function mountAndArmRemoveInterlock(
+  configure?: (stubs: StubbedHost) => void,
+ ): Promise<{
+  stubs: StubbedHost;
+  interlock: ConfirmationInterlockButton | null;
+  getRemovedEvent: () => Event | null;
+ }> {
   let removedEvent: Event | null = null;
+  const stubs = await stubbedHost();
+  configure?.(stubs);
+  stubs.el.addEventListener('wiki-page-app-removed', (event) => {
+   removedEvent = event;
+  });
+  await stubs.el.updateComplete;
+  const interlock = stubs.el.shadowRoot?.querySelector<ConfirmationInterlockButton>(
+   'confirmation-interlock-button.wiki-page-app-remove',
+  ) ?? null;
+  await interlock?.updateComplete;
+  interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-trigger')?.click();
+  await interlock?.updateComplete;
+  await stubs.el.updateComplete;
+  return { stubs, interlock, getRemovedEvent: () => removedEvent };
+ }
+
+ describe('when the remove trigger is clicked once', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let getRemovedEvent: () => Event | null;
 
   beforeEach(async () => {
-   stubs = await stubbedHost();
-   stubs?.el.addEventListener('wiki-page-app-removed', (event) => {
-    removedEvent = event;
-   });
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should arm the confirmation interlock', () => {
+   expect(interlock?.armed).to.be.true;
+  });
+
+  it('should not call ClearPageApp', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(0);
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+ });
+
+ describe('when removal is cancelled via the interlock', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-no')?.click();
+   await interlock?.updateComplete;
    await stubs.el.updateComplete;
-   const removeButton = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('.wiki-page-app-remove');
-   expect(removeButton).to.exist;
-   removeButton?.click();
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should disarm the confirmation interlock', () => {
+   expect(interlock?.armed).to.be.false;
+  });
+
+  it('should not call ClearPageApp', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(0);
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+ });
+
+ describe('when removal is confirmed via the interlock', () => {
+  let stubs: StubbedHost;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   let interlock: ConfirmationInterlockButton | null;
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await interlock?.updateComplete;
    await stubs.el.updateComplete;
    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
-  it('should call ClearPageApp with the page app version hash', async () => {
-   expect(stubs?.clearArtifact).to.have.been.calledOnce;
-   const request = stubs?.clearArtifact.firstCall.args[0];
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should call ClearPageApp with the page app version hash', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(1);
+   const request = stubs.clearArtifact.firstCall.args[0];
    expect(request?.page).to.equal('stub-page');
    expect(request?.expectedVersionHash).to.equal('hash-1');
   });
 
   it('should dispatch wiki-page-app-removed for the shell to reload plain markdown', () => {
-   expect(removedEvent).to.exist;
+   expect(getRemovedEvent()).to.exist;
+  });
+ });
+
+ describe('when removal is already in flight', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let resolveClear: (() => void) | undefined;
+
+  beforeEach(async () => {
+   resolveClear = undefined;
+   ({ stubs, interlock } = await mountAndArmRemoveInterlock((mounted) => {
+    mounted.clearArtifact.returns(new Promise<Record<string, never>>((resolve) => {
+     resolveClear = () => resolve({});
+    }));
+   }));
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await stubs.el.updateComplete;
+   // Fire a second confirmed event while the first ClearPageApp RPC is pending.
+   interlock?.dispatchEvent(new CustomEvent('confirmed', { bubbles: true, composed: true }));
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   resolveClear?.();
+   stubs.el.remove();
+  });
+
+  it('should disable the interlock button while ClearPageApp is pending', () => {
+   expect(interlock?.disabled).to.be.true;
+  });
+
+  it('should not issue a duplicate ClearPageApp RPC', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(1);
+  });
+ });
+
+ describe('when ClearPageApp fails after confirmation', () => {
+  let stubs: StubbedHost;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   let interlock: ConfirmationInterlockButton | null;
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock((mounted) => {
+    mounted.clearArtifact.rejects(new ConnectError('server error', Code.Internal));
+   }));
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await interlock?.updateComplete;
+   await new Promise((resolve) => setTimeout(resolve, 10));
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should render an error display', () => {
+   expect(stubs.el.shadowRoot?.querySelector('error-display')).to.exist;
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+
+  it('should reset the removing state after failure', () => {
+   const hostState = stubs.el as unknown as { removing: boolean };
+   expect(hostState.removing).to.be.false;
   });
  });
 
@@ -579,7 +726,7 @@ describe('WikiPageAppHost', () => {
   });
 
   it('should render an empty shell', () => {
-   expect(stubs.el.shadowRoot?.innerHTML ?? '').to.not.include('Remove the app');
+   expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-remove')).to.be.null;
   });
  });
 });
@@ -872,5 +1019,185 @@ describe('WikiPageAppHost toolProvider state page pinning', () => {
   expect(stateClient['deletePageAppState']?.callCount).to.equal(1);
   expect((stateClient['deletePageAppState']?.firstCall.args[0] as { page: string } | undefined)?.page).to.equal('my-page');
   el.remove();
+ });
+});
+
+describe('WikiPageAppHost live Input keystroke reactivity (Issue #1607)', () => {
+ let stubs: StubbedHost;
+ let mergeCalls: Record<string, unknown>[];
+ let input: HTMLInputElement;
+ let button: HTMLButtonElement;
+
+ beforeEach(async () => {
+  stubs = await stubbedHost([
+   '$itemName = ""',
+   'itemInput = Input("Item name", $itemName, @Set($itemName, $value))',
+   'sendBtn = Button("Send", @ToAssistant("Update: " + $itemName), "primary", $itemName == "")',
+   'root = Card("Quick Update", [itemInput, sendBtn])',
+  ].join('\n'));
+  mergeCalls = [];
+  const clients = stubs.el as unknown as { stateClient: Record<string, unknown> };
+  clients.stateClient['mergePageAppState'] = stub().callsFake((req: { state: Record<string, unknown> }) => {
+   mergeCalls.push({ ...req.state });
+   return Promise.resolve(
+    create(MergePageAppStateResponseSchema, { state: {} as never, stateVersionHash: 'state-hash-live' }),
+   );
+  });
+  await stubs.el.updateComplete;
+  input = stubs.el.shadowRoot?.querySelector<HTMLInputElement>('input.wiki-page-app-input') as HTMLInputElement;
+  button = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button') as HTMLButtonElement;
+ });
+
+ it('starts with the submit button disabled when $itemName is empty', () => {
+  expect(button.disabled).to.be.true;
+ });
+
+ describe('when the user types a character without blurring', () => {
+  beforeEach(async () => {
+   input.value = 'Eggs';
+   input.dispatchEvent(new Event('input', { bubbles: true }));
+   await stubs.el.updateComplete;
+  });
+
+  it('enables the reactive submit button immediately on keystroke', () => {
+   const refreshedButton = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+   expect(refreshedButton?.disabled).to.be.false;
+  });
+
+  it('debounces the server-side MergePageAppState RPC instead of flushing on every keystroke', () => {
+   expect(mergeCalls).to.have.lengthOf(0);
+  });
+
+  describe('when the input later commits via change (blur/Enter)', () => {
+   beforeEach(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await stubs.el.updateComplete;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+   });
+
+   it('flushes the live $itemName state to PageAppStateService immediately', () => {
+    expect(mergeCalls).to.have.lengthOf(1);
+    expect(mergeCalls[0]?.['$itemName']).to.equal('Eggs');
+   });
+  });
+ });
+});
+
+describe('WikiPageAppHost bare mode', () => {
+ let host: WikiPageAppHost;
+
+ async function mountBareHost(programSource = 'root = Card("Bare App", [t])\nt = Text("hello")'): Promise<WikiPageAppHost> {
+  const el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+  await customElements.whenDefined('wiki-page-app-host');
+  el.page = 'bare-page';
+  el.setAttribute('bare', '');
+  const clients = el as unknown as {
+   pageAppClient: Record<string, unknown>;
+   stateClient: Record<string, unknown>;
+  };
+  clients.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(programSource));
+  clients.pageAppClient['clearPageApp'] = stub().resolves({});
+  clients.pageAppClient['watchPageApp'] = stub().returns(openWatchStream({
+   kind: WatchPageAppResponse_Kind.INITIAL,
+   source: programSource,
+  }));
+  clients.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 'state-hash-1'));
+  clients.stateClient['mergePageAppState'] = stub().resolves(
+   create(MergePageAppStateResponseSchema, { state: {} as never, stateVersionHash: 'state-hash-2' }),
+  );
+  document.body.appendChild(el);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await el.updateComplete;
+  return el;
+ }
+
+ describe('when mounted with the bare attribute', () => {
+  beforeEach(async () => {
+   host = await mountBareHost();
+  });
+
+  afterEach(() => {
+   host?.remove();
+  });
+
+  it('should render the app content', () => {
+   expect(host.shadowRoot?.querySelector('.wiki-page-app-card-title')?.textContent).to.equal('Bare App');
+  });
+
+  it('should omit the Remove the app button', () => {
+   expect(host.shadowRoot?.querySelector('.wiki-page-app-remove')).to.be.null;
+  });
+
+  it('should omit the wiki-chrome wiki-pwa-install element', () => {
+   expect(host.shadowRoot?.querySelector('wiki-pwa-install')).to.be.null;
+  });
+
+  describe('when an iOS Safari gesturestart event fires', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    gestureEvent = new Event('gesturestart', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should prevent default to block pinch-to-zoom', () => {
+    expect(gestureEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when an iOS Safari gesturechange event fires', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    gestureEvent = new Event('gesturechange', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should prevent default to block pinch scaling', () => {
+    expect(gestureEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when a multi-touch touchmove event fires', () => {
+   let moveEvent: Event;
+
+   beforeEach(() => {
+    moveEvent = new Event('touchmove', { cancelable: true, bubbles: true });
+    Object.defineProperty(moveEvent, 'touches', { value: [{ identifier: 1 }, { identifier: 2 }] });
+    document.dispatchEvent(moveEvent);
+   });
+
+   it('should prevent default to block multi-finger pinch zoom', () => {
+    expect(moveEvent.defaultPrevented).to.be.true;
+   });
+  });
+
+  describe('when a single-touch touchmove event fires', () => {
+   let moveEvent: Event;
+
+   beforeEach(() => {
+    moveEvent = new Event('touchmove', { cancelable: true, bubbles: true });
+    Object.defineProperty(moveEvent, 'touches', { value: [{ identifier: 1 }] });
+    document.dispatchEvent(moveEvent);
+   });
+
+   it('should allow normal single-finger scrolling', () => {
+    expect(moveEvent.defaultPrevented).to.be.false;
+   });
+  });
+
+  describe('when disconnected from the DOM', () => {
+   let gestureEvent: Event;
+
+   beforeEach(() => {
+    host.remove();
+    gestureEvent = new Event('gesturestart', { cancelable: true, bubbles: true });
+    document.dispatchEvent(gestureEvent);
+   });
+
+   it('should remove gesture listeners and not prevent default', () => {
+    expect(gestureEvent.defaultPrevented).to.be.false;
+   });
+  });
  });
 });

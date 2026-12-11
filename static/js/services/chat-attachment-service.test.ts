@@ -1,6 +1,6 @@
 import { expect } from '@esm-bundle/chai';
 import sinon, { type SinonStub } from 'sinon';
-import { uploadChatAttachment, buildAttachmentMarkdown, revokePreviews, type ChatAttachment } from './chat-attachment-service.js';
+import { uploadChatAttachment, normalizeUploadFilename, buildAttachmentMarkdown, revokePreviews, type ChatAttachment } from './chat-attachment-service.js';
 
 describe('chat-attachment-service', () => {
   let fetchStub: SinonStub;
@@ -68,6 +68,34 @@ describe('chat-attachment-service', () => {
       });
     });
 
+    describe('when uploading a pasted image with an empty filename', () => {
+      let uploadedFilename: string;
+
+      beforeEach(async () => {
+        fetchStub.resolves(
+          new Response(
+            JSON.stringify({
+              id: 'pasted-id',
+              url: '/api/chat-attachments/pasted-id',
+              filename: 'pasted-image.png',
+              mimeType: 'image/png',
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+        const nameless = new File(['png-bytes'], '', { type: 'image/png' });
+        await uploadChatAttachment(nameless);
+        const [, options] = fetchStub.firstCall.args as [string, RequestInit];
+        const fd = options.body as FormData;
+        const part = fd.get('file');
+        uploadedFilename = part instanceof File ? part.name : '';
+      });
+
+      it('should synthesize a non-empty filename in FormData', () => {
+        expect(uploadedFilename).to.equal('pasted-image.png');
+      });
+    });
+
     describe('when the server returns non-string metadata', () => {
       let result: ChatAttachment;
 
@@ -128,6 +156,44 @@ describe('chat-attachment-service', () => {
       it('should throw an error with the status text', () => {
         expect(error).to.be.instanceOf(Error);
         expect(error.message).to.contain('Service Unavailable');
+      });
+    });
+  });
+
+  describe('normalizeUploadFilename', () => {
+    describe('when the file already has a name', () => {
+      let result: string;
+
+      beforeEach(() => {
+        result = normalizeUploadFilename(new File(['x'], 'screenshot.png', { type: 'image/png' }));
+      });
+
+      it('should preserve the original name', () => {
+        expect(result).to.equal('screenshot.png');
+      });
+    });
+
+    describe('when the file name is empty and MIME type is image/jpeg', () => {
+      let result: string;
+
+      beforeEach(() => {
+        result = normalizeUploadFilename(new File(['x'], '', { type: 'image/jpeg' }));
+      });
+
+      it('should synthesize pasted-image.jpg', () => {
+        expect(result).to.equal('pasted-image.jpg');
+      });
+    });
+
+    describe('when the file name is empty and MIME type is unknown', () => {
+      let result: string;
+
+      beforeEach(() => {
+        result = normalizeUploadFilename(new File(['x'], '', { type: 'application/octet-stream' }));
+      });
+
+      it('should synthesize pasted-file.bin', () => {
+        expect(result).to.equal('pasted-file.bin');
       });
     });
   });

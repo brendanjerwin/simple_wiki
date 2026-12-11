@@ -62,6 +62,7 @@ import {
 import { getGrpcWebTransport } from './grpc-transport.js';
 import { AugmentErrorService } from './augment-error-service.js';
 import './error-display.js';
+import './confirmation-interlock-button.js';
 import {
  PAGE_APP_ACTION_EVENT,
  type PageAppActionEventDetail,
@@ -126,6 +127,33 @@ function decodeBase64Utf8(encoded: string): string {
  return new TextDecoder('utf-8').decode(bytes);
 }
 
+/** Returns true when an event originates inside a zoomable Leaflet map container. */
+function isInsideZoomableMap(event: Event): boolean {
+ return event.composedPath().some(
+  (node) => node instanceof Element
+   && (node.classList.contains('leaflet-container') || node.tagName.toLowerCase() === 'wiki-map'),
+ );
+}
+
+/** Returns true when a touchmove event represents a multi-finger or Safari pinch scale gesture. */
+function isMultiTouchZoomEvent(event: Event): boolean {
+ if (typeof TouchEvent !== 'undefined' && event instanceof TouchEvent && event.touches.length > 1) {
+  return true;
+ }
+ if ('touches' in event) {
+  const touches: unknown = Reflect.get(event, 'touches');
+  if (touches != null && typeof touches === 'object' && 'length' in touches) {
+   const len: unknown = Reflect.get(touches, 'length');
+   if (typeof len === 'number' && len > 1) return true;
+  }
+ }
+ if ('scale' in event) {
+  const scale: unknown = Reflect.get(event, 'scale');
+  if (typeof scale === 'number' && scale !== 1) return true;
+ }
+ return false;
+}
+
 
 /**
  * An page app rendered from the page's OpenUI Lang program.
@@ -136,48 +164,82 @@ export class WikiPageAppHost extends LitElement {
   css`
       :host {
         display: block;
+        margin-bottom: 12px;
       }
       :host([inline]) {
-        margin: 1rem 0;
+        margin: 0.75rem 0;
       }
-      :host([inline]) .wiki-page-app-app {
-        padding: 0;
-        border: none;
-        background: transparent;
-        overflow: visible;
+      :host([bare]) {
+        margin-bottom: 0;
+        touch-action: pan-x pan-y;
+        -webkit-touch-callout: none;
       }
-      :host([inline]) .wiki-page-app-body {
-        padding-top: 0;
+      :host([bare]) button {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      :host([bare]) input,
+      :host([bare]) select,
+      :host([bare]) textarea {
+        font-size: max(16px, 1rem);
       }
       .wiki-page-app-app {
         position: relative;
         box-sizing: border-box;
         width: 100%;
-        padding: clamp(10px, 2.5vw, 18px);
-        border: 1px solid var(--color-border-subtle, #d4d4d8);
-        border-radius: 12px;
-        background: var(--color-surface-sunken, #f8f9fa);
-        overflow: hidden;
+        padding: 0;
+        border: none;
+        background: transparent;
+        overflow: visible;
       }
       .wiki-page-app-body {
         display: flex;
         flex-direction: column;
         gap: 10px;
         min-width: 0;
-        padding-top: 32px;
       }
-      .wiki-page-app-remove {
-        position: absolute;
-        top: 8px;
-        right: 8px;
+      .wiki-page-app-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        max-width: 720px;
+        margin-top: 4px;
+        padding: 0 2px;
+        opacity: 0.45;
+        transition: opacity 150ms ease;
+      }
+      .wiki-page-app-footer:hover,
+      .wiki-page-app-footer:focus-within {
+        opacity: 1;
+      }
+      .wiki-page-app-footer:has(.wiki-page-app-remove[armed]) {
+        opacity: 1;
+        transition: none;
+      }
+      .wiki-page-app-remove::part(trigger) {
         border: none;
         background: transparent;
         color: var(--color-text-muted, #71717a);
         cursor: pointer;
-        font-size: 12px;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 400;
+        line-height: 1.3;
+        padding: 2px 4px;
       }
-      .wiki-page-app-remove:hover {
-        color: var(--color-danger, #ef4444);
+      .wiki-page-app-remove:not([disabled])::part(trigger):hover {
+        color: var(--color-action-danger, #dc3545);
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        transform: none;
+        text-decoration: underline;
+      }
+      .wiki-page-app-remove[disabled]::part(trigger) {
+        cursor: not-allowed;
+        opacity: 0.5;
       }
       .wiki-page-app-parse-errors {
         margin-top: 8px;
@@ -212,6 +274,10 @@ export class WikiPageAppHost extends LitElement {
  @property({ type: Boolean, reflect: true })
  declare inline: boolean;
 
+ /** When true, renders in standalone bare app mode without wiki chrome or pinch-zoom gestures. */
+ @property({ type: Boolean, reflect: true })
+ declare bare: boolean;
+
  /** Optional UTF-8 base64-encoded OpenUI Lang source for inline embedded fences. */
  @property({ type: String, attribute: 'data-source-b64' })
  declare sourceB64: string;
@@ -233,6 +299,9 @@ export class WikiPageAppHost extends LitElement {
 
  @state()
  declare private removed: boolean;
+
+ @state()
+ declare private removing: boolean;
 
  @state()
  declare private renderTick: number;
@@ -257,6 +326,8 @@ export class WikiPageAppHost extends LitElement {
  /** Exponential-backoff retry machinery for transient load/watch failures. */
  private retryTimer: number | null = null;
  private retryAttempt = 0;
+ /** Debounce timer for live-typing state flushes (Input / Combobox `@input`). */
+ private flushDebounceTimer: number | null = null;
  /** True while a reconnect is pending — renders "reconnecting" instead of an error. */
  @state()
  declare private reconnecting: boolean;
@@ -277,11 +348,23 @@ export class WikiPageAppHost extends LitElement {
   }
   this.renderTick += 1;
  };
+ private bareZoomGuardAttached = false;
+ private readonly preventPinchGesture = (event: Event): void => {
+  if (isInsideZoomableMap(event)) return;
+  event.preventDefault();
+ };
+ private readonly preventMultiTouchZoom = (event: Event): void => {
+  if (isInsideZoomableMap(event)) return;
+  if (isMultiTouchZoomEvent(event)) {
+   event.preventDefault();
+  }
+ };
 
  constructor() {
   super();
   this.page = '';
   this.inline = false;
+  this.bare = false;
   this.sourceB64 = '';
   this.programSource = '';
   this.pageApp = null;
@@ -289,6 +372,7 @@ export class WikiPageAppHost extends LitElement {
   this.loadError = null;
   this.actionError = null;
   this.removed = false;
+  this.removing = false;
   this.renderTick = 0;
   this.hydrated = false;
   this.hostToast = null;
@@ -329,6 +413,7 @@ export class WikiPageAppHost extends LitElement {
   window.addEventListener('online', this.wakeOnline);
   document.addEventListener('visibilitychange', this.wakeVisible);
   window.addEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
+  this.syncBareZoomGuard();
   // Library templates render into this host's shadow DOM via
   // .wiki-page-app-body; the design system is included in static styles
   // below so theme variables + responsive rules apply to them.
@@ -350,12 +435,52 @@ export class WikiPageAppHost extends LitElement {
   window.removeEventListener('online', this.wakeOnline);
   document.removeEventListener('visibilitychange', this.wakeVisible);
   window.removeEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
+  this.detachBareZoomGuard();
   this.stopWatch?.();
   this.stopWatch = null;
   for (const unsub of this.unsubs) unsub();
   this.unsubs = [];
   this.cancelRetry();
   this.clearNotifyTimer();
+  this.clearFlushDebounce();
+ }
+
+ private clearFlushDebounce(): void {
+  if (this.flushDebounceTimer !== null) {
+   window.clearTimeout(this.flushDebounceTimer);
+   this.flushDebounceTimer = null;
+  }
+ }
+
+ override updated(changedProperties: Map<PropertyKey, unknown>): void {
+  super.updated(changedProperties);
+  if (changedProperties.has('bare')) {
+   this.syncBareZoomGuard();
+  }
+ }
+
+ private syncBareZoomGuard(): void {
+  if (this.bare && this.isConnected) {
+   this.attachBareZoomGuard();
+  } else {
+   this.detachBareZoomGuard();
+  }
+ }
+
+ private attachBareZoomGuard(): void {
+  if (this.bareZoomGuardAttached) return;
+  this.bareZoomGuardAttached = true;
+  document.addEventListener('gesturestart', this.preventPinchGesture, { passive: false });
+  document.addEventListener('gesturechange', this.preventPinchGesture, { passive: false });
+  document.addEventListener('touchmove', this.preventMultiTouchZoom, { passive: false });
+ }
+
+ private detachBareZoomGuard(): void {
+  if (!this.bareZoomGuardAttached) return;
+  this.bareZoomGuardAttached = false;
+  document.removeEventListener('gesturestart', this.preventPinchGesture);
+  document.removeEventListener('gesturechange', this.preventPinchGesture);
+  document.removeEventListener('touchmove', this.preventMultiTouchZoom);
  }
 
  // ---------------------------------------------------------------------------
@@ -936,14 +1061,33 @@ export class WikiPageAppHost extends LitElement {
   for (const step of plan?.steps ?? []) {
    this.executePlanStep(step, event.detail.value);
   }
-  // Flush once per event (not per step): the plan may batch several @Set
-  // steps and each merge is a separate CAS'd RPC. Every action event
-  // flushes — matching the pre-refactor behavior — even when no step
-  // mutated the store.
+  if (event.detail.debounceFlush === true) {
+   // Live-typing path (Input / Combobox @input): the in-memory store already
+   // mutated synchronously above so reactive UI bindings (e.g. disabled) update
+   // immediately; debounce the server-side MergePageAppState RPC to avoid
+   // per-keystroke network churn.
+   this.clearFlushDebounce();
+   this.flushDebounceTimer = window.setTimeout(() => {
+    this.flushDebounceTimer = null;
+    if (this.runtime != null) {
+     this.actionContext().setState(this.runtime.store.getSnapshot());
+    }
+   }, 250);
+   return;
+  }
+  // Immediate flush (button clicks, blur/change, option selects): cancel any
+  // queued debounced flush and persist the live snapshot right away.
+  this.clearFlushDebounce();
   this.actionContext().setState(this.runtime.store.getSnapshot());
  }
 
+ private readonly handleRemoveConfirmed = (): void => {
+  void this.removeApp();
+ };
+
  private async removeApp(): Promise<void> {
+  if (this.removing || this.removed) return;
+  this.removing = true;
   try {
    await this.pageAppClient.clearPageApp(
     create(ClearPageAppRequestSchema, {
@@ -961,6 +1105,8 @@ export class WikiPageAppHost extends LitElement {
    this.requestUpdate();
   } catch (err) {
    this.actionError = AugmentErrorService.augmentError(err, 'removing page app');
+  } finally {
+   this.removing = false;
   }
  }
 
@@ -1010,14 +1156,25 @@ export class WikiPageAppHost extends LitElement {
   const rendered = this.runtime!.render(this.programSource, {});
   this.lastErrors = rendered.errors;
   this.lastDeclarations = rendered.stateDeclarations;
-  if (this.inline) {
+  if (this.inline || this.bare) {
    return html`<div class="wiki-page-app-body">${rendered.template}</div>
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
   }
-  return html`<wiki-pwa-install page="${this.page}"></wiki-pwa-install>
-      <button class="wiki-page-app-remove" @click=${() => void this.removeApp()}>Remove the app</button>
-      <div class="wiki-page-app-body">${rendered.template}</div>
+  return html`<div class="wiki-page-app-body">${rendered.template}</div>
+      <div class="wiki-page-app-footer">
+        <wiki-pwa-install page="${this.page}"></wiki-pwa-install>
+        <confirmation-interlock-button
+          class="wiki-page-app-remove"
+          label="Remove app"
+          confirmLabel="Remove this app?"
+          yesLabel="Remove"
+          noLabel="Cancel"
+          popupPosition="right"
+          ?disabled=${this.removing}
+          @confirmed=${this.handleRemoveConfirmed}
+        ></confirmation-interlock-button>
+      </div>
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
  }

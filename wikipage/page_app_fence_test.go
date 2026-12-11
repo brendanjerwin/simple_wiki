@@ -163,4 +163,27 @@ var _ = Describe("Inline PageApp fences", func() {
 			Expect(stripped).NotTo(ContainSubstring("MicButton"))
 		})
 	})
+
+	When("protecting and restoring non-Go OpenUI template tokens", func() {
+		var (
+			protected string
+			restored  string
+		)
+
+		BeforeEach(func() {
+			body := "```openui\nmic = MicButton(\"Speak\", \"Log {{ .name }}: {{transcript}}\")\n```"
+			protected = wikipage.ProtectOpenUITemplateTokens(body)
+			restored = wikipage.RestoreOpenUITemplateTokens(protected)
+		})
+
+		It("should hide {{transcript}} from Go template parsing while leaving Go actions intact", func() {
+			Expect(protected).NotTo(ContainSubstring("{{transcript}}"))
+			Expect(protected).To(ContainSubstring("{{ .name }}"))
+		})
+
+		It("should restore {{transcript}} verbatim", func() {
+			Expect(restored).To(ContainSubstring("{{transcript}}"))
+			Expect(restored).To(ContainSubstring("{{ .name }}"))
+		})
+	})
 })

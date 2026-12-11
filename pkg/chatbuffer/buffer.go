@@ -45,6 +45,10 @@ type Message struct {
 	// name of the agent that produced the message. Empty for user messages.
 	AgentID          string
 	AgentDisplayName string
+	// ToolCalls and Plan record tool invocations and execution plans attached
+	// to this message so late-joining or reconnecting subscribers see them on replay.
+	ToolCalls []ToolCallEvent
+	Plan      []PlanEntry
 }
 
 // Reaction represents an emoji reaction on a message.
@@ -536,7 +540,48 @@ func (msg *Message) clone() *Message {
 	msgCopy := *msg
 	msgCopy.Reactions = make([]Reaction, len(msg.Reactions))
 	copy(msgCopy.Reactions, msg.Reactions)
+	if len(msg.ToolCalls) > 0 {
+		msgCopy.ToolCalls = make([]ToolCallEvent, len(msg.ToolCalls))
+		copy(msgCopy.ToolCalls, msg.ToolCalls)
+	}
+	if len(msg.Plan) > 0 {
+		msgCopy.Plan = make([]PlanEntry, len(msg.Plan))
+		copy(msgCopy.Plan, msg.Plan)
+	}
 	return &msgCopy
+}
+
+// upsertMessageToolCall merges tc into msg.ToolCalls (preserving non-empty fields
+// from earlier updates when partial ACP updates arrive).
+func upsertMessageToolCall(msg *Message, tc ToolCallEvent) {
+	for i := range msg.ToolCalls {
+		if msg.ToolCalls[i].ToolCallID == tc.ToolCallID {
+			existing := &msg.ToolCalls[i]
+			if tc.Title != "" {
+				existing.Title = tc.Title
+			}
+			if tc.Status != "" {
+				existing.Status = tc.Status
+			}
+			if tc.Kind != "" {
+				existing.Kind = tc.Kind
+			}
+			if tc.Detail != "" {
+				existing.Detail = tc.Detail
+			}
+			if tc.Arguments != "" {
+				existing.Arguments = tc.Arguments
+			}
+			if tc.Result != "" {
+				existing.Result = tc.Result
+			}
+			if tc.ErrorMessage != "" {
+				existing.ErrorMessage = tc.ErrorMessage
+			}
+			return
+		}
+	}
+	msg.ToolCalls = append(msg.ToolCalls, tc)
 }
 
 // hasReaction reports whether msg already has the given emoji reaction from reactor.
@@ -622,8 +667,8 @@ func (m *Manager) AddReaction(messageID, emoji, reactor string) error {
 	return ErrMessageNotFound
 }
 
-// NotifyToolCall sends a tool call notification to page subscribers.
-// This is ephemeral — not stored in the buffer, only streamed to active subscribers.
+// NotifyToolCall records the tool call on its parent message (for replay on
+// reconnect/late-join) and broadcasts the notification to page subscribers.
 func (m *Manager) NotifyToolCall(page string, toolCall ToolCallEvent) {
 	buf := m.getOrCreateBuffer(page)
 	buf.mu.Lock()
@@ -631,6 +676,14 @@ func (m *Manager) NotifyToolCall(page string, toolCall ToolCallEvent) {
 
 	// Copy so the caller's value cannot be aliased by the streamed event.
 	tc := toolCall
+	if tc.MessageID != "" {
+		for _, msg := range buf.messages {
+			if msg.ID == tc.MessageID {
+				upsertMessageToolCall(msg, tc)
+				break
+			}
+		}
+	}
 	buf.unlockAndNotify(Event{
 		Type:     EventTypeToolCall,
 		ToolCall: &tc,
@@ -650,8 +703,8 @@ func (m *Manager) NotifyBackgroundTask(page string, bgTask BackgroundTaskEvent) 
 	})
 }
 
-// NotifyPlan sends an execution-plan update to page subscribers.
-// This is ephemeral — not stored in the buffer, only streamed to active subscribers.
+// NotifyPlan records the execution plan on its parent message (for replay on
+// reconnect/late-join) and broadcasts the update to page subscribers.
 func (m *Manager) NotifyPlan(page string, plan PlanEvent) {
 	buf := m.getOrCreateBuffer(page)
 	buf.mu.Lock()
@@ -662,6 +715,14 @@ func (m *Manager) NotifyPlan(page string, plan PlanEvent) {
 	// array).
 	p := plan
 	p.Entries = append([]PlanEntry(nil), plan.Entries...)
+	if p.MessageID != "" {
+		for _, msg := range buf.messages {
+			if msg.ID == p.MessageID {
+				msg.Plan = append([]PlanEntry(nil), p.Entries...)
+				break
+			}
+		}
+	}
 	buf.unlockAndNotify(Event{
 		Type: EventTypePlan,
 		Plan: &p,

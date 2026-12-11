@@ -18,13 +18,46 @@ export interface ChatAttachment {
 
 const UPLOAD_ENDPOINT = '/api/chat-attachments';
 
+const MIME_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/svg+xml': 'svg',
+  'image/bmp': 'bmp',
+};
+
+/**
+ * Ensures a pasted clipboard File always has a non-empty filename so Go's
+ * multipart FormFile parser never rejects nameless clipboard image blobs.
+ */
+export function normalizeUploadFilename(file: File): string {
+  const trimmed = file.name.trim();
+  if (trimmed !== '') {
+    return trimmed;
+  }
+  const normalizedType = file.type.toLowerCase().split(';')[0]?.trim() ?? '';
+  const ext = MIME_EXTENSIONS[normalizedType];
+  if (ext) {
+    return `pasted-image.${ext}`;
+  }
+  if (normalizedType.startsWith('image/')) {
+    return 'pasted-image.png';
+  }
+  return 'pasted-file.bin';
+}
+
 /**
  * Uploads a file to the transient chat attachment store.
  * Returns metadata including a server URL and a local preview URL.
  */
 export async function uploadChatAttachment(file: File): Promise<ChatAttachment> {
   const formData = new FormData();
-  formData.append('file', file, file.name);
+  formData.append('file', file, normalizeUploadFilename(file));
 
   const response = await fetch(UPLOAD_ENDPOINT, {
     method: 'POST',

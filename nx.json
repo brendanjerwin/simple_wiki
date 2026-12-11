@@ -1,0 +1,54 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "defaultBase": "origin/main",
+  "cacheDirectory": ".nx/cache",
+  "parallel": 4,
+  "analytics": false,
+  "neverConnectToCloud": true,
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "production": [
+      "default",
+      "!{projectRoot}/**/*_test.go",
+      "!{projectRoot}/**/*.test.ts",
+      "!{projectRoot}/**/*.test.js",
+      "!{projectRoot}/**/*.stories.ts",
+      "!{projectRoot}/**/*.stories.js",
+      "!{projectRoot}/**/*.spec.ts",
+      "!{projectRoot}/**/*.md"
+    ],
+    "sharedGlobals": [
+      "{workspaceRoot}/nx.json"
+    ],
+    "goLintGlobals": [
+      "{workspaceRoot}/go.mod",
+      "{workspaceRoot}/go.sum",
+      "{workspaceRoot}/revive.toml",
+      "{workspaceRoot}/.golangci.yml",
+      "{workspaceRoot}/scripts/run_go_lint_pkg.sh",
+      "{workspaceRoot}/scripts/ensure_staticcheck.sh",
+      "{workspaceRoot}/scripts/ensure_golangci_lint.sh",
+      "{workspaceRoot}/scripts/ensure_revive.sh"
+    ]
+  },
+  "plugins": [
+    "./tools/nx-plugin/index.ts"
+  ],
+  "targetDefaults": {
+    "build": {
+      "cache": true
+    },
+    "build-e2e": {
+      "cache": true
+    },
+    "test": {
+      "cache": true
+    },
+    "lint": {
+      "cache": true
+    },
+    "typecheck": {
+      "cache": true
+    }
+  }
+}

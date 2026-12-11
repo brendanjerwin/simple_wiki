@@ -1,5 +1,4 @@
-import { expect } from '@open-wc/testing';
-import { fixture, html } from '@open-wc/testing-helpers';
+import { expect, fixture, html } from '@open-wc/testing';
 import sinon, { type SinonStub, type SinonSpy } from 'sinon';
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';

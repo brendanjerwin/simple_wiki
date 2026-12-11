@@ -647,11 +647,13 @@ func (s *Site) renderBareApp(c *gin.Context, page string, p *wikipage.Page) {
 	}
 
 	identity := tailscale.IdentityFromContext(c.Request.Context())
+	appTitle := s.pageAppName(wikipage.PageIdentifier(page))
 	c.Header(cacheControlHeader, headerCacheControlNoStore)
 	// Manifest-only PWA install (docs/proj-pwa.md): the bare shell links a
 	// per-page manifest whose start_url is this page's bare URL.
 	c.HTML(http.StatusOK, bareTemplateName, gin.H{
 		"Page":        page,
+		"AppTitle":    appTitle,
 		"Username":    identity.LoginName(),
 		"CustomCSS":   len(s.CSS) > 0,
 		"WikiBaseURL": requestBaseURL(c),

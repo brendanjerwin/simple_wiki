@@ -287,8 +287,10 @@ describe('EditorToolbarCoordinator', () => {
 
   describe('when page-created event is dispatched', () => {
     let insertedDialog: InsertNewPageDialog | null;
+    let openDialogStub: SinonStub;
 
     beforeEach(async () => {
+      openDialogStub = stub(InsertNewPageDialog.prototype, 'openDialog').resolves();
       textarea.value = 'Some existing text';
       textarea.selectionStart = 5;
       textarea.selectionEnd = 5;
@@ -312,6 +314,7 @@ describe('EditorToolbarCoordinator', () => {
     });
 
     afterEach(() => {
+      openDialogStub.restore();
       if (insertedDialog) {
         insertedDialog.remove();
       }

@@ -16,7 +16,7 @@ GOLANGCI_LINT_PIN="v2.14.0"
 set -e
 
 # Use .devbox/gobin as the cache directory for Go binaries built from source
-GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin"
+GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin"
 GOLANGCI_LINT_BIN="$GOBIN_DIR/golangci-lint"
 GOLANGCI_LINT_VERSION_FILE="$GOBIN_DIR/.golangci_lint_version"
 

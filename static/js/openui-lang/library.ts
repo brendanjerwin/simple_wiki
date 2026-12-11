@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@7`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@8`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -9,12 +9,14 @@
  */
 import { css, html, LitElement, nothing, svg, type SVGTemplateResult, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
+import { live } from 'lit/directives/live.js';
 import { z } from 'zod';
 import {
  action,
  createLibrary,
  defineAction,
  defineComponent,
+ defineFunction,
  generateSystemPrompt,
  markReactive,
  type Library,
@@ -25,6 +27,7 @@ import { ensureAudioUnlocked } from './audio.js';
 import { PAGE_APP_ACTION_EVENT, type PageAppActionEventDetail } from './effects.js';
 import { renderSparkline, renderStreakCalendar } from './visualizations.js';
 import './timers.js';
+import './combobox.js';
 import type { IntervalPhase } from './timers.js';
 
 /** The id type of `window.setInterval` handles (`number` in the browser; node typings widen it). */
@@ -33,7 +36,7 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@7';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@8';
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -336,6 +339,18 @@ const MIC_GLYPH: SVGTemplateResult = svg`
   <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
 `;
 
+/** Combine speech recognition segments without gluing words together. */
+function appendSpeechSegment(accumulated: string, segment: string): string {
+ if (segment === '') return accumulated;
+ if (accumulated === '') return segment;
+ if (/\s$/.test(accumulated) || /^\s/.test(segment)) {
+  return accumulated + segment;
+ }
+ return `${accumulated} ${segment}`;
+}
+
+type MicSessionState = 'idle' | 'listening' | 'stopping';
+
 /**
  * `wiki-page-app-mic-button` — the interactive control behind the
  * `MicButton` component. Owns the full browser SpeechRecognition pipeline:
@@ -355,9 +370,16 @@ const MIC_GLYPH: SVGTemplateResult = svg`
  * absent (e.g. Firefox today): renders a visually disabled button with an
  * accessible tooltip — never throws, never blocks the rest of the app.
  *
- * Chrome caps a single recognition session at ~60 s and fires `onend`; this
- * element treats an unexpected `onend` while still nominally held as a natural
- * stop, sending whatever transcript was accumulated.
+ * iOS Safari / WebKit hardening:
+ * - Explicit SVG width/height prevents WebKit flex items from collapsing to 0×0.
+ * - Full-list rebuild in `onresult` prevents duplicate transcripts when iOS
+ *   re-emits cumulative results with `resultIndex = 0`.
+ * - Unfinalized interim text is preserved on natural stop because iOS often
+ *   fires `onend` without marking the final result `isFinal = true`.
+ * - Bounded safety stop timeout (`stopTimeoutMs`), stale-session identity
+ *   guards, synchronous `try/catch`, window pointerup capture, and
+ *   `visibilitychange`/`disconnectedCallback` cleanup ensure the button never
+ *   gets stuck in a listening state.
  */
 export class WikiPageAppMicButton extends LitElement {
  static override readonly styles = css`
@@ -368,23 +390,37 @@ export class WikiPageAppMicButton extends LitElement {
    gap: 4px;
   }
 
+  .mic-wrapper {
+   display: inline-flex;
+   flex-direction: column;
+   align-items: center;
+   gap: 4px;
+  }
+
   /* ── Square skeuomorphic button ─────────────────────────────────── */
   .mic-btn {
-   align-self: flex-start;
+   align-self: center;
    position: relative;
    width: 72px;
    height: 72px;
    padding: 0;
    border: none;
    border-radius: 14px;
-   /* Skeuomorphic gradient: brighter top-left → darker bottom-right */
+   -webkit-appearance: none;
+   appearance: none;
+   color: #ffffff;
+   /* Solid fallback before color-mix gradient for older WebKit builds */
+   background-color: var(--color-action-confirm, #007bff);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-confirm, #007bff) 85%, white),
     color-mix(in srgb, var(--color-action-confirm, #007bff) 75%, black)
    );
    cursor: pointer;
+   -webkit-user-select: none;
    user-select: none;
+   -webkit-touch-callout: none;
+   -webkit-tap-highlight-color: transparent;
    touch-action: none;
    transition: box-shadow 120ms ease, transform 100ms ease, background 120ms ease;
    font-family: inherit;
@@ -408,6 +444,7 @@ export class WikiPageAppMicButton extends LitElement {
 
   /* Hover: lifts slightly, stronger glow */
   .mic-btn:not(:disabled):hover {
+   background-color: var(--color-action-confirm-hover, #0056b3);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-confirm-hover, #0056b3) 85%, white),
@@ -442,6 +479,7 @@ export class WikiPageAppMicButton extends LitElement {
 
   /* Recording state: red gradient */
   .mic-btn[data-listening='true'] {
+   background-color: var(--color-action-danger, #dc3545);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-danger, #dc3545) 85%, white),
@@ -460,30 +498,39 @@ export class WikiPageAppMicButton extends LitElement {
    width: 48px;
    height: 48px;
    border-radius: 50%;
-   background: color-mix(in srgb, white 12%, transparent);
+   background: rgba(255, 255, 255, 0.16);
    display: flex;
    align-items: center;
    justify-content: center;
-   color: color-mix(in srgb, white 95%, transparent);
+   color: #ffffff;
    box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, black 10%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
    transition: box-shadow 120ms ease;
    pointer-events: none;
+  }
+
+  /* Explicit SVG dimensions prevent iOS Safari/WebKit flex items from collapsing to 0x0. */
+  .mic-circle svg {
+   display: block;
+   width: 26px;
+   height: 26px;
+   flex-shrink: 0;
+   fill: currentColor;
   }
 
   /* ── Recording animation: pulsing ring on .mic-circle ───────────── */
   @keyframes mic-pulse {
    0%, 100% {
     box-shadow:
-     inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-     inset 0 -1px 0 color-mix(in srgb, black 10%, transparent),
-     0 0 0 0 color-mix(in srgb, var(--color-action-danger, #dc3545) 70%, transparent);
+     inset 0 1px 0 rgba(255, 255, 255, 0.22),
+     inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+     0 0 0 0 rgba(220, 53, 69, 0.7);
    }
    50% {
     box-shadow:
-     inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-     inset 0 -1px 0 color-mix(in srgb, black 10%, transparent),
+     inset 0 1px 0 rgba(255, 255, 255, 0.22),
+     inset 0 -1px 0 rgba(0, 0, 0, 0.12),
      0 0 0 10px transparent;
    }
   }
@@ -580,8 +627,15 @@ export class WikiPageAppMicButton extends LitElement {
  @property({ type: Boolean })
  declare interim: boolean;
 
+ /**
+  * Safety timeout after calling stop() before forcing cleanup when a browser
+  * (notably iOS Safari) fails to fire `onend`. Injectable for fast unit tests.
+  */
+ @property({ type: Number, attribute: 'stop-timeout-ms' })
+ declare stopTimeoutMs: number;
+
  @state()
- declare private isListening: boolean;
+ declare private sessionState: MicSessionState;
 
  @state()
  declare private interimText: string;
@@ -598,10 +652,14 @@ export class WikiPageAppMicButton extends LitElement {
  private recognition: SpeechRecognitionInstance | null = null;
  private aborted = false;
  private finalTranscript = '';
+ private latestInterimTranscript = '';
  /** True while a keyboard Space/Enter is physically held (hold mode). */
  private keyHeld = false;
+ /** Active touch/mouse pointer ID for hold mode window-level release tracking. */
+ private activePointerId: number | null = null;
  /** True after a permission-denial to prevent retry loops. */
  private permissionDenied = false;
+ private stopSafetyTimer: number | null = null;
 
  constructor() {
   super();
@@ -612,7 +670,8 @@ export class WikiPageAppMicButton extends LitElement {
   this.onResult = undefined;
   this.recognitionLang = undefined;
   this.interim = true;
-  this.isListening = false;
+  this.stopTimeoutMs = 1500;
+  this.sessionState = 'idle';
   this.interimText = '';
   this.statusMessage = undefined;
   this.statusKind = 'info';
@@ -623,22 +682,122 @@ export class WikiPageAppMicButton extends LitElement {
   return 'wiki-page-app-mic-button';
  }
 
+ private get isListening(): boolean {
+  return this.sessionState === 'listening';
+ }
+
  override connectedCallback(): void {
   super.connectedCallback();
   this.speechSupported = getSpeechRecognitionCtor() != null;
+  document.addEventListener('visibilitychange', this.onVisibilityChange);
+ }
+
+ override disconnectedCallback(): void {
+  super.disconnectedCallback();
+  document.removeEventListener('visibilitychange', this.onVisibilityChange);
+  this.detachWindowPointerListeners();
+  this.clearStopSafetyTimer();
+  this.abortAndResetSession();
+ }
+
+ private readonly onVisibilityChange = (): void => {
+  if (document.visibilityState === 'hidden' && this.recognition != null) {
+   this.abortAndResetSession();
+  }
+ };
+
+ private detachRecognition(rec: SpeechRecognitionInstance): void {
+  rec.onresult = null;
+  rec.onerror = null;
+  rec.onend = null;
+  if (this.recognition === rec) {
+   this.recognition = null;
+  }
+ }
+
+ private clearStopSafetyTimer(): void {
+  if (this.stopSafetyTimer !== null) {
+   clearTimeout(this.stopSafetyTimer);
+   this.stopSafetyTimer = null;
+  }
+ }
+
+ private scheduleStopSafetyTimer(rec: SpeechRecognitionInstance): void {
+  this.clearStopSafetyTimer();
+  const timeoutMs = Math.max(0, this.stopTimeoutMs);
+  this.stopSafetyTimer = window.setTimeout(() => {
+   this.stopSafetyTimer = null;
+   if (this.recognition !== rec) return;
+   this.detachRecognition(rec);
+   try {
+    rec.abort();
+   } catch {
+    // Ignore abort errors on already-terminated browser instances.
+   }
+   this.completeSessionCleanup();
+  }, timeoutMs);
+ }
+
+ private completeSessionCleanup(): void {
+  this.clearStopSafetyTimer();
+  this.detachWindowPointerListeners();
+  this.sessionState = 'idle';
+  this.keyHeld = false;
+  this.activePointerId = null;
+  if (!this.aborted) {
+   this.dispatchTranscript();
+  }
+  this.finalTranscript = '';
+  this.latestInterimTranscript = '';
+  this.interimText = '';
+ }
+
+ private abortAndResetSession(): void {
+  this.aborted = true;
+  this.clearStopSafetyTimer();
+  this.detachWindowPointerListeners();
+  const rec = this.recognition;
+  if (rec != null) {
+   this.detachRecognition(rec);
+   try {
+    rec.abort();
+   } catch {
+    // Ignore abort errors on teardown.
+   }
+  }
+  this.sessionState = 'idle';
+  this.keyHeld = false;
+  this.activePointerId = null;
+  this.finalTranscript = '';
+  this.latestInterimTranscript = '';
+  this.interimText = '';
  }
 
  /**
   * Start recognition synchronously — MUST be called from a live user-gesture
-  * call stack (pointerdown or keydown). Deferred calls may fail silently
-  * in browsers that require a gesture for microphone access.
+  * call stack (pointerdown, click, or keydown). Deferred calls may fail
+  * silently in browsers that require a gesture for microphone access.
   */
  private startRecognition(): void {
   const SR = getSpeechRecognitionCtor();
   if (SR == null || this.permissionDenied || this.isListening) return;
 
+  // If an earlier session is still waiting for iOS onend, flush it cleanly
+  // before starting a fresh session so its late events can never clobber us.
+  if (this.recognition != null) {
+   const previous = this.recognition;
+   this.detachRecognition(previous);
+   try {
+    previous.abort();
+   } catch {
+    // Ignore abort errors on previous instance.
+   }
+   this.completeSessionCleanup();
+  }
+
   this.aborted = false;
   this.finalTranscript = '';
+  this.latestInterimTranscript = '';
   this.interimText = '';
   this.statusMessage = undefined;
 
@@ -651,26 +810,34 @@ export class WikiPageAppMicButton extends LitElement {
   }
 
   rec.onresult = (event: SpeechRecognitionResultEvent): void => {
+   if (this.recognition !== rec) return;
+   // Rebuild across the full cumulative result list rather than appending from
+   // event.resultIndex: iOS Safari frequently resets resultIndex to 0 and
+   // re-emits refined results, which otherwise duplicates earlier words.
+   let finalAccum = '';
    let interimAccum = '';
-   for (let i = event.resultIndex; i < event.results.length; i++) {
-    const result = event.results[i];
+   for (const result of Array.from(event.results)) {
     if (result == null) continue;
     const alt = result[0];
     const transcript = alt?.transcript ?? '';
     if (result.isFinal) {
-     this.finalTranscript += transcript;
+     finalAccum = appendSpeechSegment(finalAccum, transcript);
     } else {
-     interimAccum += transcript;
+     interimAccum = appendSpeechSegment(interimAccum, transcript);
     }
    }
+   this.finalTranscript = finalAccum;
+   this.latestInterimTranscript = interimAccum;
    this.interimText = interimAccum;
   };
 
   rec.onerror = (event: SpeechRecognitionErrorEvent): void => {
+   if (this.recognition !== rec) return;
    switch (event.error) {
     case 'not-allowed':
     case 'service-not-allowed':
      this.permissionDenied = true;
+     this.aborted = true;
      this.statusMessage = 'Microphone access was blocked; allow it in your browser settings.';
      this.statusKind = 'error';
      break;
@@ -679,41 +846,70 @@ export class WikiPageAppMicButton extends LitElement {
      this.statusKind = 'info';
      break;
     case 'network':
+     this.aborted = true;
      this.statusMessage = 'Speech recognition needs a network connection.';
      this.statusKind = 'error';
      break;
+    case 'audio-capture':
+     this.aborted = true;
+     this.statusMessage = "Microphone isn't available — check if another app is using it.";
+     this.statusKind = 'error';
+     break;
+    case 'aborted':
+     this.aborted = true;
+     break;
     default:
+     this.aborted = true;
+     this.statusMessage = 'Voice input failed — try again.';
+     this.statusKind = 'error';
      break;
    }
-   this.isListening = false;
+   this.sessionState = 'stopping';
+   this.scheduleStopSafetyTimer(rec);
   };
 
   rec.onend = (): void => {
-   this.isListening = false;
-   this.recognition = null;
-   this.keyHeld = false;
-   if (!this.aborted) {
-    this.dispatchTranscript();
-   }
-   this.interimText = '';
+   if (this.recognition !== rec) return;
+   this.detachRecognition(rec);
+   this.completeSessionCleanup();
   };
 
   this.recognition = rec;
-  this.isListening = true;
-  rec.start(); // synchronous within the gesture call stack
+  this.sessionState = 'listening';
+  try {
+   rec.start(); // synchronous within the gesture call stack
+  } catch {
+   this.detachRecognition(rec);
+   this.detachWindowPointerListeners();
+   this.sessionState = 'idle';
+   this.keyHeld = false;
+   this.activePointerId = null;
+   this.statusMessage = "Couldn't start voice input — try again.";
+   this.statusKind = 'error';
+  }
  }
 
  private stopRecognition(abort: boolean): void {
   this.aborted = abort;
-  if (this.recognition != null) {
-   this.recognition.stop(); // triggers onend asynchronously
-  } else {
-   this.isListening = false;
+  this.detachWindowPointerListeners();
+  this.activePointerId = null;
+  const rec = this.recognition;
+  if (rec == null) {
+   this.sessionState = 'idle';
+   return;
+  }
+  this.sessionState = 'stopping';
+  this.scheduleStopSafetyTimer(rec);
+  try {
+   rec.stop(); // triggers onend asynchronously
+  } catch {
+   this.detachRecognition(rec);
+   this.completeSessionCleanup();
   }
  }
 
  private dispatchTranscript(): void {
-  const transcript = this.finalTranscript.trim();
+  const transcript = appendSpeechSegment(this.finalTranscript, this.latestInterimTranscript).trim();
   if (transcript === '') return; // empty/whitespace → no send
 
   const message = interpolateMicTemplate(this.template, transcript);
@@ -735,9 +931,43 @@ export class WikiPageAppMicButton extends LitElement {
 
  // --- hold-mode pointer handlers ---
 
+ private attachWindowPointerListeners(): void {
+  window.addEventListener('pointerup', this.onWindowPointerUp);
+  window.addEventListener('pointercancel', this.onWindowPointerCancel);
+ }
+
+ private detachWindowPointerListeners(): void {
+  window.removeEventListener('pointerup', this.onWindowPointerUp);
+  window.removeEventListener('pointercancel', this.onWindowPointerCancel);
+ }
+
+ private readonly onWindowPointerUp = (event: PointerEvent): void => {
+  if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+  if (this.mode === 'hold' && this.isListening) {
+   this.stopRecognition(false);
+  }
+ };
+
+ private readonly onWindowPointerCancel = (event: PointerEvent): void => {
+  if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+  if (this.mode === 'hold' && this.isListening) {
+   this.stopRecognition(true);
+  }
+ };
+
  private readonly onPointerDown = (event: PointerEvent): void => {
   if (this.disabled || this.permissionDenied || this.mode !== 'hold') return;
   event.preventDefault(); // prevent text selection / focus stealing on some browsers
+  this.activePointerId = event.pointerId;
+  const target = event.currentTarget;
+  if (target instanceof HTMLElement && typeof target.setPointerCapture === 'function') {
+   try {
+    target.setPointerCapture(event.pointerId);
+   } catch {
+    // Synthetic pointer events in tests have no active pointer to capture.
+   }
+  }
+  this.attachWindowPointerListeners();
   ensureAudioUnlocked(); // unlock audio while gesture is live for any @Beep in onResult
   this.startRecognition(); // synchronous — must stay in this call stack
  };
@@ -754,10 +984,24 @@ export class WikiPageAppMicButton extends LitElement {
   }
  };
 
- private readonly onPointerLeave = (): void => {
+ private readonly onPointerLeave = (event: PointerEvent): void => {
+  const target = event.currentTarget;
+  // When pointer capture is actively held (real touch hold on iOS), do not
+  // cut off speech just because the user's thumb drifted slightly off-button.
+  if (
+   target instanceof HTMLElement
+   && typeof target.hasPointerCapture === 'function'
+   && target.hasPointerCapture(event.pointerId)
+  ) {
+   return;
+  }
   if (this.mode === 'hold' && this.isListening) {
    this.stopRecognition(false);
   }
+ };
+
+ private readonly onContextMenu = (event: Event): void => {
+  event.preventDefault();
  };
 
  // --- tap-mode click handler ---
@@ -803,7 +1047,9 @@ export class WikiPageAppMicButton extends LitElement {
  };
 
  private readonly onBlur = (): void => {
-  if (this.isListening) {
+  // Only stop on blur in hold mode; in tap mode, tapping or scrolling
+  // elsewhere on iOS blurs the button and must not abort active dictation.
+  if (this.mode === 'hold' && this.isListening) {
    this.stopRecognition(false);
   }
   this.keyHeld = false;
@@ -812,12 +1058,13 @@ export class WikiPageAppMicButton extends LitElement {
  protected override render(): TemplateResult {
   const micGlyph = html`
    <span class="mic-circle">
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${MIC_GLYPH}</svg>
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${MIC_GLYPH}</svg>
    </span>`;
 
   if (!this.speechSupported) {
-   return html`<span>
+   return html`<div class="mic-wrapper">
     <button
+     type="button"
      class="mic-btn"
      disabled
      aria-disabled="true"
@@ -826,11 +1073,12 @@ export class WikiPageAppMicButton extends LitElement {
     >${micGlyph}</button>
     <span class="mic-label">${this.label}</span>
     <span class="mic-unsupported-label">Voice input not supported</span>
-   </span>`;
+   </div>`;
   }
 
-  return html`<div>
+  return html`<div class="mic-wrapper">
    <button
+    type="button"
     class="mic-btn"
     data-listening=${this.isListening ? 'true' : 'false'}
     aria-label=${this.label}
@@ -840,6 +1088,7 @@ export class WikiPageAppMicButton extends LitElement {
     @pointerup=${this.onPointerUp}
     @pointercancel=${this.onPointerCancel}
     @pointerleave=${this.onPointerLeave}
+    @contextmenu=${this.onContextMenu}
     @click=${this.onClickTap}
     @keydown=${this.onKeyDown}
     @keyup=${this.onKeyUp}
@@ -1057,7 +1306,7 @@ function renderLineChart(labels: string[], values: number[]): TemplateResult {
  const polylinePoints = coords.map((pt) => `${pt.x},${pt.y}`).join(' ');
  const baselineY = padTopPx + plotHeightPx;
  const firstX = coords[0]?.x ?? padLeftPx;
- const lastX = coords[coords.length - 1]?.x ?? padLeftPx;
+ const lastX = coords.at(-1)?.x ?? padLeftPx;
  const areaPoints = `${firstX},${baselineY} ${polylinePoints} ${lastX},${baselineY}`;
  const gridYLevels = [padTopPx, padTopPx + plotHeightPx / 2, baselineY];
  return html`<div class="wiki-page-app-chart-line-wrap">
@@ -1119,6 +1368,130 @@ function renderPieChart(labels: string[], values: number[]): TemplateResult {
  })}
    </div>
  </div>`;
+}
+
+/**
+ * Resolve the "step N of M" indicator text, appending the current step's
+ * trimmed label when `stepLabels` provides one for the active 1-based step.
+ */
+function resolveStepsIndicatorText(currentNum: number, totalNum: number, labels: string[]): string {
+ if (currentNum >= 1 && currentNum <= labels.length) {
+  const currentStepLabel = labels[currentNum - 1]?.trim() ?? '';
+  if (currentStepLabel.length > 0) {
+   return `step ${currentNum} of ${totalNum} — ${currentStepLabel}`;
+  }
+ }
+ return `step ${currentNum} of ${totalNum}`;
+}
+
+/**
+ * Resolve the label on Steps' primary next button when optional stepLabels
+ * are provided: previews the upcoming step ("Next → <label>"), uses "Finish"
+ * on the final step, and preserves "next" when stepLabels is omitted.
+ */
+function resolveStepsNextLabel(currentNum: number, totalNum: number, labels: string[]): string {
+ if (currentNum >= 1 && currentNum < labels.length) {
+  const nextStepLabel = labels[currentNum]?.trim() ?? '';
+  if (nextStepLabel.length > 0) {
+   return `Next → ${nextStepLabel}`;
+  }
+ }
+ if (labels.length > 0 && totalNum > 0 && currentNum >= totalNum) {
+  return 'Finish';
+ }
+ return 'next';
+}
+
+function renderStepsActions(
+ onBack: unknown,
+ onNext: unknown,
+ nextText: string,
+): TemplateResult | typeof nothing {
+ const hasBack = onBack != null && onBack !== nothing;
+ const hasNext = onNext != null && onNext !== nothing;
+ if (!hasBack && !hasNext) {
+  return nothing;
+ }
+ const leading = hasBack
+  ? html`<div class="wiki-page-app-steps-actions-leading"><button class="wiki-page-app-button" data-variant="secondary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onBack) })}>back</button></div>`
+  : nothing;
+ const primary = hasNext
+  ? html`<div class="wiki-page-app-steps-actions-primary"><button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>${nextText}</button></div>`
+  : nothing;
+ return html`<div class="wiki-page-app-steps-actions">
+        ${leading}
+        ${primary}
+      </div>`;
+}
+
+interface NormalizedActionBarSlot {
+ hasContent: boolean;
+ content: unknown;
+}
+
+/**
+ * Normalize an optional component slot that accepts either a single child or
+ * an array of children.
+ */
+function normalizeActionBarSlot(slot: unknown): NormalizedActionBarSlot {
+ if (slot == null || slot === nothing) {
+  return { hasContent: false, content: nothing };
+ }
+ if (Array.isArray(slot)) {
+  return slot.length > 0 ? { hasContent: true, content: slot } : { hasContent: false, content: nothing };
+ }
+ return { hasContent: true, content: slot };
+}
+
+function renderActionBarLeading(
+ secondarySlot: NormalizedActionBarSlot,
+ destructiveSlot: NormalizedActionBarSlot,
+): TemplateResult | typeof nothing {
+ if (!secondarySlot.hasContent && !destructiveSlot.hasContent) {
+  return nothing;
+ }
+ const destructiveEl = destructiveSlot.hasContent
+  ? html`<div class="wiki-page-app-action-bar-destructive">${destructiveSlot.content}</div>`
+  : nothing;
+ const secondaryEl = secondarySlot.hasContent
+  ? html`<div class="wiki-page-app-action-bar-secondary">${secondarySlot.content}</div>`
+  : nothing;
+ return html`<div class="wiki-page-app-action-bar-leading">
+        ${destructiveEl}
+        ${secondaryEl}
+      </div>`;
+}
+
+/**
+ * Gap tokens on the 4pt grid: sm=4px, md=8px, lg=16px, xl=24px.
+ * A free-form CSS gap string is still accepted for off-rhythm exceptions.
+ */
+const GAP_TOKEN_PX: Record<string, string> = { sm: '4px', md: '8px', lg: '16px', xl: '24px' };
+const ALIGN_VALUES = ['start', 'center', 'end', 'stretch'] as const;
+const JUSTIFY_VALUES = ['start', 'center', 'end', 'between', 'around'] as const;
+const ALIGN_SET: ReadonlySet<string> = new Set(ALIGN_VALUES);
+const JUSTIFY_SET: ReadonlySet<string> = new Set(JUSTIFY_VALUES);
+
+function resolveGapPx(gap: unknown): string | undefined {
+ return typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+}
+
+function resolveAlignAttr(align: unknown): string | typeof nothing {
+ return typeof align === 'string' && ALIGN_SET.has(align) ? align : nothing;
+}
+
+function resolveJustifyAttr(justify: unknown): string | typeof nothing {
+ return typeof justify === 'string' && JUSTIFY_SET.has(justify) ? justify : nothing;
+}
+
+function resolveWrapAttr(wrap: unknown): 'wrap' | 'nowrap' | undefined {
+ if (wrap === true) {
+  return 'wrap';
+ }
+ if (wrap === false) {
+  return 'nowrap';
+ }
+ return undefined;
 }
 
 /**
@@ -1205,9 +1578,16 @@ function buildLibrary(): Library {
  const Input = defineComponent({
   name: 'Input',
   props: InputSchema,
-  description: 'A text input bound to a $variable; `onChange` runs steps such as @Set($var, $value). Optional trailing `disabled` boolean.',
+  description: 'A text input bound to a $variable; `onChange` runs live on keystroke (with debounced server persistence) and flushes immediately on blur/Enter — use @Set($var, $value). Optional trailing `disabled` boolean.',
   component: (({ label, placeholder, value, onChange, disabled }) => {
-   const fire = (event: Event) => {
+   const fireInput = (event: Event) => {
+    dispatchArtifactAction(event, {
+     plan: asPlan(onChange),
+     value: event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : undefined,
+     debounceFlush: true,
+    });
+   };
+   const fireChange = (event: Event) => {
     dispatchArtifactAction(event, {
      plan: asPlan(onChange),
      value: event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : undefined,
@@ -1218,9 +1598,10 @@ function buildLibrary(): Library {
         <input
           class="wiki-page-app-input"
           placeholder="${typeof placeholder === 'string' ? placeholder : ''}"
-          .value="${typeof value === 'string' ? value : ''}"
+          .value="${live(typeof value === 'string' ? value : '')}"
           ?disabled=${disabled === true}
-          @change=${fire}
+          @input=${fireInput}
+          @change=${fireChange}
         />
       </label>`;
   }) as WikiRenderer,
@@ -1257,6 +1638,46 @@ function buildLibrary(): Library {
    )}
         </select>
       </label>`;
+  }) as WikiRenderer,
+ });
+
+ /**
+  * Combobox renders a type-to-filter autocomplete input bound to a $variable.
+  * Accepts reactive `options` (e.g. from `Query(...)` + `@Pluck(...)`), narrows
+  * suggestions as the user types, and allows custom entries when `allowCustom`
+  * is true (the default).
+  * Positional order: placeholder?, value, onChange, options, allowCustom?, label?, disabled?
+  */
+ const ComboboxSchema = z.object({
+  placeholder: z.string().optional(),
+  value: z.string().optional(),
+  onChange: action().optional(),
+  options: z.array(z.union([z.string(), z.number()])).optional(),
+  allowCustom: z.boolean().optional(),
+  label: z.string().optional(),
+  disabled: z.boolean().optional(),
+ });
+ markReactive(ComboboxSchema.shape.value);
+ markReactive(ComboboxSchema.shape.disabled);
+ const Combobox = defineComponent({
+  name: 'Combobox',
+  props: ComboboxSchema,
+  description:
+   'A type-to-filter autocomplete combobox bound to a $variable: Combobox(placeholder?, value, onChange, options, allowCustom?, label?, disabled?). Narrows `options` (reactive string array, e.g. from @Pluck) as the user types. `allowCustom` defaults to true so new values can still be entered freely.',
+  component: (({ placeholder, value, onChange, options, allowCustom, label, disabled }) => {
+   const opts = Array.isArray(options)
+    ? options.filter((o): o is string | number => typeof o === 'string' || typeof o === 'number').map(String)
+    : [];
+   const currentValue = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+   return html`<wiki-page-app-combobox
+    .placeholder=${typeof placeholder === 'string' ? placeholder : ''}
+    .value=${currentValue}
+    .onChangeAction=${onChange}
+    .options=${opts}
+    .allowCustom=${allowCustom !== false}
+    .label=${typeof label === 'string' ? label : ''}
+    .disabled=${disabled === true}
+   ></wiki-page-app-combobox>`;
   }) as WikiRenderer,
  });
 
@@ -1383,24 +1804,6 @@ function buildLibrary(): Library {
  });
 
  /**
-  * Resolve the label on Steps' primary next button when optional stepLabels
-  * are provided: previews the upcoming step ("Next → <label>"), uses "Finish"
-  * on the final step, and preserves "next" when stepLabels is omitted.
-  */
- function resolveStepsNextLabel(currentNum: number, totalNum: number, labels: string[]): string {
-  if (currentNum >= 1 && currentNum < labels.length) {
-   const nextStepLabel = labels[currentNum]?.trim() ?? '';
-   if (nextStepLabel.length > 0) {
-    return `Next → ${nextStepLabel}`;
-   }
-  }
-  if (labels.length > 0 && totalNum > 0 && currentNum >= totalNum) {
-   return 'Finish';
-  }
-  return 'next';
- }
-
- /**
   * Steps renders "step N of M" with optional back/next buttons wired to
   * actions and optional per-step labels. Positional order matches
   * Steps($i, 3, @Set($i, $i - 1), @Set($i, $i + 1), "label?", ["Step 1", ...]).
@@ -1426,31 +1829,16 @@ function buildLibrary(): Library {
    const labels = Array.isArray(stepLabels)
     ? stepLabels.filter((entry): entry is string => typeof entry === 'string')
     : [];
-   const currentStepLabel = currentNum >= 1 && currentNum <= labels.length
-    ? (labels[currentNum - 1]?.trim() ?? '')
-    : '';
-   const indicatorText = currentStepLabel.length > 0
-    ? `step ${currentNum} of ${totalNum} — ${currentStepLabel}`
-    : `step ${currentNum} of ${totalNum}`;
+   const indicatorText = resolveStepsIndicatorText(currentNum, totalNum, labels);
    const nextText = resolveStepsNextLabel(currentNum, totalNum, labels);
-   const hasBack = onBack != null && onBack !== nothing;
-   const hasNext = onNext != null && onNext !== nothing;
-   const back = hasBack
-    ? html`<button class="wiki-page-app-button" data-variant="secondary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onBack) })}>back</button>`
+   const labelEl = typeof label === 'string'
+    ? html`<span class="wiki-page-app-steps-label">${label}</span>`
     : nothing;
-   const next = hasNext
-    ? html`<button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>${nextText}</button>`
-    : nothing;
-   const hasActions = hasBack || hasNext;
+   const actionsEl = renderStepsActions(onBack, onNext, nextText);
    return html`<div class="wiki-page-app-steps">
-       ${typeof label === 'string' ? html`<span class="wiki-page-app-steps-label">${label}</span>` : nothing}
+       ${labelEl}
        <span class="wiki-page-app-steps-indicator">${indicatorText}</span>
-       ${hasActions
-        ? html`<div class="wiki-page-app-steps-actions">
-            ${hasBack ? html`<div class="wiki-page-app-steps-actions-leading">${back}</div>` : nothing}
-            ${hasNext ? html`<div class="wiki-page-app-steps-actions-primary">${next}</div>` : nothing}
-          </div>`
-        : nothing}
+       ${actionsEl}
      </div>`;
   }) as WikiRenderer,
  });
@@ -1501,32 +1889,67 @@ function buildLibrary(): Library {
  const childrenUnion: { current?: z.ZodType } = {};
  const childrenSlot = (): z.ZodType => z.lazy(() => { if (childrenUnion.current == null) { throw new Error('children union not yet built'); } return childrenUnion.current; });
 
- /**
-  * Gap tokens on the 4pt grid: sm=4px, md=8px, lg=16px, xl=24px.
-  * A free-form CSS gap string is still accepted for off-rhythm exceptions.
-  */
- const GAP_TOKEN_PX: Record<string, string> = { sm: '4px', md: '8px', lg: '16px', xl: '24px' };
-
  const Stack = defineComponent({
   name: 'Stack',
   props: z.object({
    children: childrenSlot(),
    direction: z.enum(['vertical', 'horizontal']).optional(),
    gap: z.union([z.string(), z.enum(['sm', 'md', 'lg', 'xl'])]).optional(),
+   align: z.enum(ALIGN_VALUES).optional(),
+   justify: z.enum(JUSTIFY_VALUES).optional(),
+   wrap: z.boolean().optional(),
   }),
   description:
-   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value.',
-  component: (({ direction, gap, children }) => {
-   const gapPx = typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value. Optional `align` (cross-axis: "start" | "center" | "end" | "stretch"), `justify` (main-axis: "start" | "center" | "end" | "between" | "around"), and `wrap` (boolean: true wraps on overflow — default for horizontal Stacks — false disables wrapping). Horizontal Stacks stay horizontal on mobile and wrap only when children overflow container width; for compact horizontal rows without passing "horizontal", prefer `Flex`.',
+  component: (({ direction, gap, align, justify, wrap, children }) => {
+   const gapPx = resolveGapPx(gap);
    return html`<div
        class="wiki-page-app-stack"
        data-direction=${direction === 'horizontal' ? 'horizontal' : 'vertical'}
+       data-align=${resolveAlignAttr(align)}
+       data-justify=${resolveJustifyAttr(justify)}
+       data-wrap=${resolveWrapAttr(wrap) ?? nothing}
        style=${gapPx != null
      ? `gap:${gapPx}`
      : nothing
     }
      >
-       ${Array.isArray(children) ? children : []}
+       ${children ?? nothing}
+     </div>`;
+  }) as WikiRenderer,
+ });
+
+ /**
+  * Flex is a horizontal-first CSS flexbox container that stays horizontal on
+  * mobile and wraps cleanly only when children actually overflow the container
+  * width.
+  */
+ const Flex = defineComponent({
+  name: 'Flex',
+  props: z.object({
+   children: childrenSlot(),
+   gap: z.union([z.string(), z.enum(['sm', 'md', 'lg', 'xl'])]).optional(),
+   align: z.enum(ALIGN_VALUES).optional(),
+   justify: z.enum(JUSTIFY_VALUES).optional(),
+   wrap: z.boolean().optional(),
+   direction: z.enum(['row', 'column']).optional(),
+  }),
+  description:
+   'A horizontal-first CSS flexbox container that keeps items side-by-side on mobile and wraps cleanly only when children overflow the container width. Use `Flex` for compact inline rows like `[Text(name), Badge("Tag")]`, button pairs `[Button("Shop"), Button("Restocked")]`, wrapping chip/badge rows, or centering standalone controls like `Flex([MicButton("Dictate")], "sm", "center", "center")`. Positional args: children, `gap?` ("sm"=4, "md"=8, "lg"=16, "xl"=24, or CSS gap; default 8px), `align?` ("start" | "center" | "end" | "stretch"; default "center" in row, "stretch" in column), `justify?` ("start" | "center" | "end" | "between" | "around"), `wrap?` (boolean; default true), `direction?` ("row" | "column"; default "row").',
+  component: (({ gap, align, justify, wrap, direction, children }) => {
+   const gapPx = resolveGapPx(gap);
+   return html`<div
+       class="wiki-page-app-flex"
+       data-direction=${direction === 'column' ? 'column' : 'row'}
+       data-align=${resolveAlignAttr(align)}
+       data-justify=${resolveJustifyAttr(justify)}
+       data-wrap=${resolveWrapAttr(wrap) ?? 'wrap'}
+       style=${gapPx != null
+     ? `gap:${gapPx}`
+     : nothing
+    }
+     >
+       ${children ?? nothing}
      </div>`;
   }) as WikiRenderer,
  });
@@ -1587,7 +2010,7 @@ function buildLibrary(): Library {
   description:
    'A grid container with 2 or 3 columns (children span one column each) or the "sidebar" preset (240px main column + flexible rest). Children FIRST, then cols (2, 3, or "sidebar"), then optional gap ("sm"=4, "md"=8, "lg"=16, "xl"=24 on the 4pt grid). Wrap children in Span(n, [...]) to span n columns. Collapses to one column on small screens.',
   component: (({ cols, gap, children }) => {
-   const gapPx = typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+   const gapPx = resolveGapPx(gap);
    const colsAttr = cols === 2 || cols === 3 || cols === 'sidebar' ? cols : nothing;
    return html`<div
       class="wiki-page-app-grid"
@@ -1640,20 +2063,6 @@ function buildLibrary(): Library {
   component: (() => html`<hr class="wiki-page-app-divider">`) as WikiRenderer,
  });
 
- /**
-  * Normalize an optional component slot that accepts either a single child or
-  * an array of children.
-  */
- function normalizeActionBarSlot(slot: unknown): { hasContent: boolean; content: unknown } {
-  if (slot == null || slot === nothing) {
-   return { hasContent: false, content: nothing };
-  }
-  if (Array.isArray(slot)) {
-   return slot.length > 0 ? { hasContent: true, content: slot } : { hasContent: false, content: nothing };
-  }
-  return { hasContent: true, content: slot };
- }
-
  const actionBarItemSlot = (): z.ZodType => z.lazy(() => {
   const item = z.union([Button.ref, MicButton.ref, Text.ref, Badge.ref]);
   return z.union([item, z.array(item)]);
@@ -1678,18 +2087,9 @@ function buildLibrary(): Library {
    const primarySlot = normalizeActionBarSlot(primary);
    const secondarySlot = normalizeActionBarSlot(secondary);
    const destructiveSlot = normalizeActionBarSlot(destructive);
-   const hasLeading = secondarySlot.hasContent || destructiveSlot.hasContent;
+   const leadingEl = renderActionBarLeading(secondarySlot, destructiveSlot);
    return html`<div class="wiki-page-app-action-bar" role="group" aria-label="Actions">
-       ${hasLeading
-        ? html`<div class="wiki-page-app-action-bar-leading">
-            ${destructiveSlot.hasContent
-             ? html`<div class="wiki-page-app-action-bar-destructive">${destructiveSlot.content}</div>`
-             : nothing}
-            ${secondarySlot.hasContent
-             ? html`<div class="wiki-page-app-action-bar-secondary">${secondarySlot.content}</div>`
-             : nothing}
-          </div>`
-        : nothing}
+       ${leadingEl}
        <div class="wiki-page-app-action-bar-primary">
          ${primarySlot.content}
        </div>
@@ -2907,6 +3307,7 @@ function buildLibrary(): Library {
   Text.ref,
   Button.ref,
   Stack.ref,
+  Flex.ref,
   Card.ref,
   Grid.ref,
   Span.ref,
@@ -2917,6 +3318,7 @@ function buildLibrary(): Library {
   Chart.ref,
   Input.ref,
   Select.ref,
+  Combobox.ref,
   Switch.ref,
   Checkbox.ref,
   Radio.ref,
@@ -3000,11 +3402,41 @@ function buildLibrary(): Library {
   }),
  });
 
+ const Pluck = defineFunction({
+  name: 'Pluck',
+  description: 'Extracts a named field from each object in an array (e.g. @Pluck(fm.frontmatter.pantry.items, "name")). Supports dot-separated field paths and omits missing/null values.',
+  params: z.object({
+   array: z.array(z.any()).optional(),
+   field: z.string(),
+  }),
+  returns: z.array(z.any()),
+  fn: ({ array, field }) => {
+   if (!Array.isArray(array) || typeof field !== 'string' || field === '') return [];
+   const segments = field.split('.');
+   const out: unknown[] = [];
+   for (const item of array) {
+    let cur: unknown = item;
+    for (const seg of segments) {
+     if (cur == null || typeof cur !== 'object') {
+      cur = undefined;
+      break;
+     }
+     cur = Reflect.get(cur, seg);
+    }
+    if (cur !== undefined && cur !== null) {
+     out.push(cur);
+    }
+   }
+   return out;
+  },
+ });
+
  return createLibrary({
   components: [
    Text,
    Button,
    Stack,
+   Flex,
    Card,
    Grid,
    Span,
@@ -3015,6 +3447,7 @@ function buildLibrary(): Library {
    Chart,
    Input,
    Select,
+   Combobox,
    Switch,
    Checkbox,
    Radio,
@@ -3056,6 +3489,7 @@ function buildLibrary(): Library {
    WikiLink,
    CopyButton,
   ],
+  functions: [Pluck],
   actions: [Beep, CopyAction, SpeakAction, NotifyAction],
   root: WIKI_ROOT_COMPONENT,
   id: WIKI_LIBRARY_VERSION,
@@ -3127,6 +3561,7 @@ function buildSignatureFromAction(name: string, def: LibraryActionDef): string {
 let cachedPrompt: string | undefined;
 
 export function generateWikiSystemPrompt(): string {
+ const wikiFunctions = wikiLibrary.toSpec().functions;
  cachedPrompt ??= generateSystemPrompt({
   library: {
    id: wikiLibrary.id ?? WIKI_LIBRARY_VERSION,
@@ -3143,6 +3578,7 @@ export function generateWikiSystemPrompt(): string {
      { signature: buildSignatureFromAction(name, def), description: def.description },
     ]),
    ),
+   ...(wikiFunctions ? { functions: wikiFunctions } : {}),
    schema: wikiLibrary.toJSONSchema(),
   },
   promptOptions: {

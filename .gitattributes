@@ -22,8 +22,6 @@ static/js/gen/**        linguist-generated
 # ------------------------------------------------------------------------------
 go.sum                  linguist-generated
 bun.lock                linguist-generated
-static/js/bun.lock      linguist-generated
-e2e/bun.lock            linguist-generated
 devbox.lock             linguist-generated
 static/js/devbox.lock   linguist-generated
 flake.lock              linguist-generated

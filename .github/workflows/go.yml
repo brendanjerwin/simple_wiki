@@ -1,15 +1,8 @@
-# This workflow is optimized for fast Go CI runs.
+# Optimized Go CI workflow with Nx affected graph, zero Devbox overhead,
+# Go build cache, cached linter binaries (.devbox/gobin), and parallel test builds.
 #
-# It follows a three-stage parallel approach:
-# 1.  `generate-matrix`: A Go program at ./tools/generate_matrix.go dynamically
-#     creates a JSON matrix of test groups. This allows for flexible and
-#     automatic parallelization.
-# 2.  `build-tests`: This job compiles all test binaries in the project
-#     (with coverage enabled) and uploads them as a single artifact. This
-#     avoids redundant compilation in the parallel test jobs.
-# 3.  `test`: This job runs a matrix of parallel test groups based on the
-#     output of the `generate-matrix` job. Each parallel job downloads the
-#     pre-compiled test binaries and executes only its assigned subset of tests.
+# Preserves all required branch-protection check names:
+#   generate-matrix, lint, opengrep, build-tests, test
 name: Go
 
 on:
@@ -18,86 +11,304 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  lint:
+  # Combined planner + matrix generator (avoids an extra serial runner hop while
+  # preserving the required `generate-matrix` branch-protection check name).
+  generate-matrix:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
-        with:
-          enable-cache: 'true'
-
-      - name: Run Go linting
-        run: devbox run go:lint
-
-  opengrep:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Run opengrep convention checks
-        run: ./scripts/run_opengrep_lint.sh
-
-  mutation:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.run_attempt == 1
+    outputs:
+      matrix: ${{ steps.generate.outputs.matrix }}
+      go_test_packages: ${{ steps.plan.outputs.go_test_packages }}
+      has_go_tests: ${{ steps.plan.outputs.has_go_tests }}
+      go_lint_mode: ${{ steps.plan.outputs.go_lint_mode }}
+      go_lint_projects: ${{ steps.plan.outputs.go_lint_projects }}
+      opengrep_needed: ${{ steps.plan.outputs.opengrep_needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          enable-cache: 'true'
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Plan affected Go packages
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="origin/${BASE_BRANCH}"
+            PLAN=$(bun run tools/nx-plugin/cli.ts plan --base="$BASE_REF" --json)
+            GO_PKGS=$(bun run tools/nx-plugin/cli.ts plan --base="$BASE_REF" --format=go-packages | tr '\n' ' ' | xargs || true)
+            OPENGREP=$(echo "$PLAN" | jq -r '.opengrepNeeded')
+            LINT_TYPE=$(echo "$PLAN" | jq -r '.goLintPackages | type')
+
+            if [ -z "$GO_PKGS" ]; then
+              echo "go_test_packages=NONE" >> "$GITHUB_OUTPUT"
+              echo "has_go_tests=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "go_test_packages=$GO_PKGS" >> "$GITHUB_OUTPUT"
+              echo "has_go_tests=true" >> "$GITHUB_OUTPUT"
+            fi
+
+            if [ "$LINT_TYPE" = "string" ]; then
+              echo "go_lint_mode=all" >> "$GITHUB_OUTPUT"
+              echo "go_lint_projects=" >> "$GITHUB_OUTPUT"
+            else
+              LINT_PROJECTS=$(echo "$PLAN" | jq -r '
+                .goLintPackages | map(
+                  if . == "." then "wiki-main"
+                  elif . == "cmd/wiki-cli" then "wiki-cli"
+                  elif . == "eval" then "eval"
+                  else "go-" + (gsub("[^a-zA-Z0-9]+"; "-"))
+                  end
+                ) | join(",")
+              ')
+              if [ -z "$LINT_PROJECTS" ]; then
+                echo "go_lint_mode=none" >> "$GITHUB_OUTPUT"
+                echo "go_lint_projects=" >> "$GITHUB_OUTPUT"
+              else
+                echo "go_lint_mode=affected" >> "$GITHUB_OUTPUT"
+                echo "go_lint_projects=$LINT_PROJECTS" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+            echo "opengrep_needed=$OPENGREP" >> "$GITHUB_OUTPUT"
+          else
+            echo "go_test_packages=" >> "$GITHUB_OUTPUT"
+            echo "has_go_tests=true" >> "$GITHUB_OUTPUT"
+            echo "go_lint_mode=all" >> "$GITHUB_OUTPUT"
+            echo "go_lint_projects=" >> "$GITHUB_OUTPUT"
+            echo "opengrep_needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate matrix
+        id: generate
+        env:
+          GO_TEST_PACKAGES: ${{ steps.plan.outputs.go_test_packages }}
+          HAS_GO_TESTS: ${{ steps.plan.outputs.has_go_tests }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_GO_TESTS" != "true" ]; then
+            GO_TEST_PACKAGES="NONE" go run ./tools/generate_matrix.go
+          elif [ -n "$GO_TEST_PACKAGES" ]; then
+            go run ./tools/generate_matrix.go
+          else
+            unset GO_TEST_PACKAGES
+            go run ./tools/generate_matrix.go
+          fi
+
+  lint:
+    runs-on: ubuntu-latest
+    needs: [generate-matrix]
+    steps:
+      - name: Skip Go lint when unaffected
+        if: needs.generate-matrix.outputs.go_lint_mode == 'none'
+        run: echo "No Go files affected — skipping Go lint cleanly."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.generate-matrix.outputs.go_lint_mode != 'none'
+
+      - name: Set up Go
+        if: needs.generate-matrix.outputs.go_lint_mode != 'none'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node.js (for Nx affected lint)
+        if: needs.generate-matrix.outputs.go_lint_mode == 'affected'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun (for Nx affected lint)
+        if: needs.generate-matrix.outputs.go_lint_mode == 'affected'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Cache Go linter binaries and Go modules (static)
+        if: needs.generate-matrix.outputs.go_lint_mode != 'none'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            .devbox/gobin
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-go-lint-tools-${{ hashFiles('go.mod', 'go.sum', 'bun.lock', 'scripts/ensure_staticcheck.sh', 'scripts/ensure_golangci_lint.sh', 'scripts/ensure_revive.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-go-lint-tools-
+
+      - name: Cache Go build and Nx caches (rolling)
+        if: needs.generate-matrix.outputs.go_lint_mode != 'none'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+            ~/.cache/golangci-lint
+            .nx/cache
+          key: ${{ runner.os }}-go-lint-work-${{ hashFiles('go.sum', 'revive.toml', '.golangci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-lint-work-${{ hashFiles('go.sum', 'revive.toml', '.golangci.yml') }}-
+            ${{ runner.os }}-go-lint-work-
+
+      - name: Run Go linting
+        if: needs.generate-matrix.outputs.go_lint_mode != 'none'
+        env:
+          GO_LINT_MODE: ${{ needs.generate-matrix.outputs.go_lint_mode }}
+          GO_LINT_PROJECTS: ${{ needs.generate-matrix.outputs.go_lint_projects }}
+          NX_DAEMON: 'false'
+        run: |
+          set -euo pipefail
+          if [ "$GO_LINT_MODE" = "affected" ] && [ -n "$GO_LINT_PROJECTS" ]; then
+            ./scripts/ensure_bun_install.sh
+            # Warm cached Go linter binaries sequentially once so parallel Nx
+            # lint workers never race `go install` on a cold cache.
+            . ./scripts/ensure_staticcheck.sh
+            . ./scripts/ensure_golangci_lint.sh
+            . ./scripts/ensure_revive.sh
+            ./node_modules/.bin/nx run-many -t lint --projects="$GO_LINT_PROJECTS" --parallel=4
+          else
+            ./scripts/run_go_lint.sh
+          fi
+
+  opengrep:
+    runs-on: ubuntu-latest
+    needs: [generate-matrix]
+    steps:
+      - name: Skip opengrep when unaffected
+        if: needs.generate-matrix.outputs.opengrep_needed != 'true'
+        run: echo "No source or rule files affected — skipping opengrep cleanly."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.generate-matrix.outputs.opengrep_needed == 'true'
+
+      - name: Cache opengrep binary (static)
+        if: needs.generate-matrix.outputs.opengrep_needed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .devbox/opengrep
+          key: ${{ runner.os }}-opengrep-${{ hashFiles('scripts/ensure_opengrep.sh') }}
+
+      - name: Run opengrep convention checks
+        if: needs.generate-matrix.outputs.opengrep_needed == 'true'
+        run: ./scripts/run_opengrep_lint.sh
+
+  mutation:
+    runs-on: ubuntu-latest
+    needs: [generate-matrix]
+    if: github.event_name == 'pull_request' && github.run_attempt == 1 && needs.generate-matrix.outputs.has_go_tests == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Cache Go modules (static)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
+
+      - name: Cache Go build cache (rolling)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-mut-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-mut-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-
 
       - name: Run mutation testing ratchet
         env:
           MUTATION_BASE_REF: origin/${{ github.base_ref }}
-        run: devbox run go:mutation
-
-  generate-matrix:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.generate.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Generate matrix
-        id: generate
-        run: go run ./tools/generate_matrix.go
+          MUTATION_WORKERS: '4'
+        run: ./scripts/run_go_mutation.sh
 
   build-tests:
     runs-on: ubuntu-latest
+    needs: [generate-matrix]
     steps:
+      - name: Skip compiling Go tests when unaffected
+        if: needs.generate-matrix.outputs.has_go_tests != 'true'
+        run: echo "No Go packages affected — skipping test binary compilation cleanly."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
+
       - name: Set up Go
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Cache Go modules
+          cache: false
+
+      - name: Cache Go modules (static)
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-
-      - name: Compile test binaries
+            ${{ runner.os }}-gomod-
+
+      - name: Cache Go build cache (rolling)
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-tests-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-
+
+      - name: Compile affected test binaries in parallel
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
+        env:
+          GO_TEST_PACKAGES: ${{ needs.generate-matrix.outputs.go_test_packages }}
         run: |
+          set -euo pipefail
           mkdir -p test-binaries
-          for pkg in $(go list -f '{{if .TestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v vendor | grep -v /gen/); do
-            go test -c -cover -o "test-binaries/$(echo $pkg | tr '/' '-').test" $pkg
-          done
+          if [ -n "$GO_TEST_PACKAGES" ]; then
+            PKGS=$(printf '%s\n' $GO_TEST_PACKAGES)
+          else
+            PKGS=$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v vendor | grep -v /gen/ | grep -v '^$')
+          fi
+          printf '%s\n' "$PKGS" | xargs -P 4 -I {} bash -c '
+            pkg="$1"
+            out="test-binaries/$(echo "$pkg" | tr "/" "-").test"
+            go test -c -cover -o "$out" "$pkg"
+          ' _ {}
+
       - name: Upload test binaries
+        if: needs.generate-matrix.outputs.has_go_tests == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-binaries
           path: test-binaries/
+          retention-days: 1
 
   test:
     runs-on: ubuntu-latest
@@ -105,25 +316,58 @@ jobs:
     strategy:
       matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
     steps:
+      - name: Skip Go tests when unaffected
+        if: matrix.name == 'none'
+        run: echo "No Go packages affected — skipping test execution cleanly."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.name != 'none'
+
       - name: Download test binaries
+        if: matrix.name != 'none'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-binaries
           path: test-binaries/
+
       - name: Test ${{ matrix.name }}
+        if: matrix.name != 'none'
+        env:
+          MATRIX_PACKAGES: ${{ join(matrix.packages, ' ') }}
         run: |
-          mkdir -p coverage_temp
-          for pkg in ${{ join(matrix.packages, ' ') }}; do
-            TEST_BINARY_NAME=$(echo $pkg | tr '/' '-')
-            if [ -f "./test-binaries/$TEST_BINARY_NAME.test" ]; then
-              chmod +x ./test-binaries/$TEST_BINARY_NAME.test
-              ./test-binaries/$TEST_BINARY_NAME.test -test.coverprofile="coverage_temp/$TEST_BINARY_NAME.cover" &
+          set -euo pipefail
+          MOD_PATH=$(awk '/^module / {print $2; exit}' go.mod)
+          ROOT_DIR="$PWD"
+          mkdir -p "$ROOT_DIR/coverage_temp"
+          pids=()
+          for pkg in $MATRIX_PACKAGES; do
+            TEST_BINARY_NAME=$(echo "$pkg" | tr '/' '-')
+            BIN_PATH="$ROOT_DIR/test-binaries/$TEST_BINARY_NAME.test"
+            if [ -f "$BIN_PATH" ]; then
+              chmod +x "$BIN_PATH"
+              PKG_DIR="${pkg#$MOD_PATH}"
+              PKG_DIR="${PKG_DIR#/}"
+              if [ -z "$PKG_DIR" ]; then
+                PKG_DIR="."
+              fi
+              # Run each test binary from its own package directory (matching
+              # `go test`) so tests that read package-relative paths work.
+              (cd "$ROOT_DIR/$PKG_DIR" && "$BIN_PATH" -test.coverprofile="$ROOT_DIR/coverage_temp/$TEST_BINARY_NAME.cover") &
+              pids+=($!)
             fi
           done
-          wait
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - name: Upload coverage artifact
+        if: matrix.name != 'none'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-${{ matrix.name }}
           path: coverage_temp
+          retention-days: 1

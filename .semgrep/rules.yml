@@ -6,7 +6,7 @@ rules:
   - id: go.no-interface-empty
     languages: [generic]
     message: >-
-      Use `any` instead of `interface{}`. See CLAUDE.md: Type Clarity.
+      Use `any` instead of `interface{}`. See AGENTS.md and .agents/skills/go-conventions/SKILL.md.
     severity: ERROR
     pattern-regex: 'interface\{\}'
     paths:
@@ -22,7 +22,7 @@ rules:
       Don't use panic() in library code. Return an error instead.
       Panics are only acceptable in main.go, tools/, or for invariant
       assertions (document with an INVARIANT ASSERTION comment).
-      See CLAUDE.md: No Panics.
+      See .agents/skills/error-handling/SKILL.md: No Panics.
     severity: WARNING
     patterns:
       - pattern: panic($ERR)
@@ -40,7 +40,7 @@ rules:
     languages: [go]
     message: >-
       Don't use recover() to hide panics. Write defensive code to prevent
-      panics in the first place. See CLAUDE.md: Do not use recover.
+      panics in the first place. See .agents/skills/error-handling/SKILL.md: No Panics.
     severity: WARNING
     pattern: recover()
     paths:
@@ -53,7 +53,7 @@ rules:
     message: >-
       Check for a specific error message, not just that an error occurred.
       Use Expect(err).To(MatchError("specific message")) instead.
-      See CLAUDE.md: Testing.
+      See .agents/skills/testing-conventions/SKILL.md.
     severity: WARNING
     pattern: Expect($ERR).To(HaveOccurred())
     paths:
@@ -77,7 +77,7 @@ rules:
     message: >-
       Ginkgo It blocks should only contain assertions (Expect/Eventually).
       Move setup and actions into BeforeEach blocks.
-      See CLAUDE.md: No Actions in It Blocks.
+      See .agents/skills/testing-conventions/SKILL.md: Strict Assertion Hygiene.
     severity: WARNING
     patterns:
       - pattern: |
@@ -91,7 +91,7 @@ rules:
         - "*_test.go"
 
   # ------------------------------------------------------------
-  # Error-mishandling rules (CLAUDE.md: Fixing Problems / Error Handling)
+  # Error-mishandling rules (.agents/skills/error-handling/SKILL.md)
   # ------------------------------------------------------------
   #
   # NOTE on a pattern we deliberately do NOT lint:
@@ -105,7 +105,7 @@ rules:
     message: >-
       `fmt.Errorf("...%v", err)` discards the wrapped chain. Use `%w` so
       callers can `errors.Is`/`errors.As` against the cause.
-      See CLAUDE.md: Error Wrapping Pattern.
+      See .agents/skills/error-handling/SKILL.md: Wrap and Return.
     severity: ERROR
     patterns:
       - pattern: fmt.Errorf($MSG, ..., $ERR)
@@ -129,7 +129,7 @@ rules:
     message: >-
       Classifying an HTTP response by status code alone obscures the real
       cause. Inspect the body (e.g. parse the Google error reason) and
-      dispatch to a specific sentinel. See feedback_never_obscure_errors_at_boundaries.md.
+      dispatch to a specific sentinel. See .agents/skills/error-handling/SKILL.md: Do Not Obfuscate Errors.
     severity: WARNING
     patterns:
       - pattern-either:
@@ -169,7 +169,7 @@ rules:
       Errors must propagate to the caller. If this is an intentional boundary
       handler (e.g. a job runner that records terminal status separately),
       add `// nosemgrep: go.handler-returns-nil-after-error-logged` with a
-      brief justification. See CLAUDE.md: Never Just Log Errors.
+      brief justification. See .agents/skills/error-handling/SKILL.md.
     severity: WARNING
     patterns:
       - pattern-either:
@@ -208,8 +208,7 @@ rules:
     languages: [go]
     message: >-
       `errors.As` requires a pointer-to-target as its second argument; passing
-      a non-pointer panics at runtime. Use `&target`. See CLAUDE.md: Custom
-      Error Type Pattern.
+      a non-pointer panics at runtime. Use `&target`. See .agents/skills/error-handling/SKILL.md.
     severity: ERROR
     patterns:
       - pattern: errors.As($ERR, $TARGET)
@@ -235,7 +234,7 @@ rules:
       Discarding an error with `_ =` swallows failures that may matter to the
       caller. If the error is genuinely irrelevant (e.g. best-effort cleanup),
       add `// nosemgrep: go.error-discarded-with-blank-identifier` with a
-      justification comment. See CLAUDE.md: Never Just Log Errors.
+      justification comment. See .agents/skills/error-handling/SKILL.md.
     severity: WARNING
     patterns:
       - pattern: _ = $CALL($...ARGS)
@@ -267,7 +266,7 @@ rules:
     languages: [typescript, javascript]
     message: >-
       Console logging is never sufficient error handling. Errors must be
-      communicated to the user through the UX. See CLAUDE.md: Never Just Log Errors.
+      communicated to the user through the UX. See .agents/skills/error-handling/SKILL.md.
     severity: WARNING
     pattern: console.error(...)
     paths:
@@ -284,7 +283,7 @@ rules:
     message: >-
       Error properties should be typed as `Error | null`, not `string`.
       Keep errors as objects until the UI edge.
-      See CLAUDE.md: Keep Errors as Objects Until the UI Edge.
+      See .agents/skills/error-handling/SKILL.md: Keep Errors as Objects Until the UI Edge.
     severity: WARNING
     pattern: 'this.error = "..."'
     paths:
@@ -297,7 +296,7 @@ rules:
     languages: [generic]
     message: >-
       Use @property() and @state() decorators instead of static properties
-      in Lit components. See CLAUDE.md: Web Components with Lit.
+      in Lit components. See .agents/skills/frontend-lit-storybook/SKILL.md: Web Components with Lit.
     severity: WARNING
     pattern-regex: 'static\s+properties\s*='
     paths:
@@ -314,7 +313,7 @@ rules:
     message: >-
       Don't discard the original error. Preserve it with
       `this.error = err instanceof Error ? err : new Error(String(err))`.
-      See CLAUDE.md: Never Invent Opaque Error Strings.
+      See .agents/skills/error-handling/SKILL.md: Keep Errors as Objects Until the UI Edge.
     severity: WARNING
     patterns:
       - pattern-inside: |
@@ -392,7 +391,7 @@ rules:
     languages: [typescript, javascript]
     message: >-
       Test `it` blocks should only contain assertions. Move setup and
-      actions into `beforeEach` blocks. See CLAUDE.md: No Actions in It Blocks.
+      actions into `beforeEach` blocks. See .agents/skills/testing-conventions/SKILL.md.
     severity: WARNING
     patterns:
       - pattern: |

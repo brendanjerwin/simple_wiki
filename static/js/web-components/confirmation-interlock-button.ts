@@ -66,7 +66,7 @@ export class ConfirmationInterlockButton extends LitElement {
       .confirm-label {
         font-size: 13px;
         font-weight: 500;
-        color: var(--color-text-secondary, #adb5bd);
+        color: var(--color-text-primary, #e9ecef);
         white-space: nowrap;
       }
 
@@ -118,10 +118,10 @@ export class ConfirmationInterlockButton extends LitElement {
         align-items: center;
         gap: 8px;
         padding: 8px 12px;
-        background: var(--color-background-secondary, #3d3d3d);
-        border: 1px solid var(--color-border, #555);
+        background: var(--color-surface-elevated, #3d3d3d);
+        border: 1px solid var(--color-border-default, #555);
         border-radius: 6px;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        box-shadow: var(--shadow-medium, 0 4px 12px rgba(0, 0, 0, 0.3));
         z-index: var(--z-blocker);
         white-space: nowrap;
         animation: popupFadeIn 0.15s ease-out;

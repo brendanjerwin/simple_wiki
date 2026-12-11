@@ -20,17 +20,39 @@
     "zip@latest",
     "web-ext@latest",
     "vdirsyncer@latest",
-    "todoman@latest"
+    "todoman@latest",
+    "nodejs@22"
   ],
   "shell": {
     "init_hook": [
       ". ./scripts/ensure_go_toolchain.sh",
-      ". ./scripts/ensure_staticcheck.sh",
-      ". ./scripts/ensure_golangci_lint.sh",
-      ". ./scripts/ensure_protoc_gen_go_mcp.sh",
-      "export PATH=\"${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin:$PATH\""
+      "export PATH=\"${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin:$PATH\""
     ],
     "scripts": {
+      "nx": [
+        "bunx nx $@"
+      ],
+      "affected": [
+        "bun run tools/nx-plugin/cli.ts affected $@"
+      ],
+      "affected:plan": [
+        "bun run tools/nx-plugin/cli.ts plan $@"
+      ],
+      "affected:test": [
+        "bun run tools/nx-plugin/cli.ts affected --target=test $@"
+      ],
+      "affected:lint": [
+        "bun run tools/nx-plugin/cli.ts affected --target=lint $@"
+      ],
+      "affected:typecheck": [
+        "bun run tools/nx-plugin/cli.ts affected --target=typecheck $@"
+      ],
+      "affected:e2e": [
+        "bun run tools/nx-plugin/cli.ts affected --target=e2e $@"
+      ],
+      "build:e2e": [
+        "./scripts/build_e2e.sh"
+      ],
       "fe:test": [
         "./scripts/run_fe_tests.sh $@"
       ],
@@ -38,19 +60,19 @@
         "./scripts/run_fe_lint.sh"
       ],
       "fe:lint:fix": [
-        "./scripts/run_fe_lint_fix.sh"
+        "./scripts/run_fe_lint_fix.sh $@"
       ],
       "fe:typecheck": [
         "./scripts/run_fe_typecheck.sh"
       ],
       "lint:md": [
-        "./scripts/run_lint_md.sh"
+        "./scripts/run_lint_md.sh $@"
       ],
       "eval": [
-        "./scripts/run_eval.sh"
+        "./scripts/run_eval.sh $@"
       ],
       "go:test": [
-        "./scripts/run_go_test.sh"
+        "./scripts/run_go_test.sh $@"
       ],
       "go:lint": [
         "./scripts/run_go_lint.sh"
@@ -89,7 +111,7 @@
         "./scripts/build.sh $@"
       ],
       "storybook": [
-        "cd static/js && bun install && bun run storybook"
+        "./scripts/ensure_bun_install.sh && (cd static/js && bun run storybook)"
       ],
       "storybook:build": [
         "./scripts/run_storybook_build.sh"
@@ -98,7 +120,7 @@
         "./scripts/run_e2e_test.sh $@"
       ],
       "e2e:test:headed": [
-        "./scripts/run_e2e_test_headed.sh"
+        "./scripts/run_e2e_test_headed.sh $@"
       ],
       "e2e:codegen": [
         "cd e2e & playwright codegen --browser=chromium http://localhost:8050/home"

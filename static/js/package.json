@@ -1,6 +1,7 @@
 {
   "packageManager": "bun@1.0.0",
-  "name": "simple_wiki",
+  "name": "@simple-wiki/frontend",
+  "private": true,
   "version": "1.0.0",
   "description": "_simple_wiki_ is just that: a simple wiki.",
   "main": "index.js",
@@ -8,7 +9,7 @@
     "doc": "docs"
   },
   "scripts": {
-    "prebuild": "rm -rf dist && mkdir -p dist",
+    "prebuild": "mkdir -p dist && find dist -mindepth 1 ! -name '.gitkeep' -delete",
     "build": "bun build ./index.ts --outfile ./dist/web-components.js --target browser",
     "test": "web-test-runner",
     "test:wtr": "web-test-runner",
@@ -21,6 +22,7 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@esm-bundle/chai": "^4.3.4-fix.0",
     "@open-wc/testing": "^5.0.0",
     "@rollup/plugin-commonjs": "^29.1.0",
     "@storybook/addon-docs": "^9.0.18",
@@ -28,6 +30,7 @@
     "@types/dompurify": "^3.2.0",
     "@types/leaflet": "^1.9.23",
     "@types/mocha": "^10.0.10",
+    "@types/sinon": "^21.0.0",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "@web/dev-server-esbuild": "^2.0.1",

@@ -452,6 +452,26 @@ wiki-hashtag:defined {
   border-radius: 0;
 }
 
+/*
+ * Collapsible heading sections: move GitHub Markdown heading vertical margins
+ * off the slotted heading onto the shadow header part so the clickable hitbox
+ * and hover highlight hug the heading line tightly without bleeding into the
+ * surrounding margins.
+ */
+.markdown-body collapsible-heading > [slot="heading"] {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.markdown-body collapsible-heading::part(header) {
+  margin-top: 24px;
+  margin-bottom: 16px;
+}
+
+.markdown-body > collapsible-heading:first-child::part(header) {
+  margin-top: 0;
+}
+
 
 /* ==========================================================================
    Dark mode overrides for GitHub Markdown (vendor/css/github-markdown.css)
@@ -955,6 +975,41 @@ wiki-hashtag:defined {
   font-size: 12px;
   padding: 5px 8px;
   margin: 8px 0 4px;
+}
+
+/* ==========================================================================
+   Bare App Mode — full-viewport standalone page app styling
+   ========================================================================== */
+
+html:has(body.BareAppMode),
+body.BareAppMode {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+body.BareAppMode div#rendered {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+}
+
+body.BareAppMode wiki-pwa-install[bare] {
+  align-self: flex-end;
 }
 
 @media print {

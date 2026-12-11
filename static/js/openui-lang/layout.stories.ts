@@ -64,6 +64,8 @@ const meta: Meta = {
      'wiki-core@3 layout vocabulary rendered through the REAL wiki library',
      '(real parse via createParser + renderNode — mock data only, never mock markup):',
      '',
+     '- `Stack(children, direction?, gap?, align?, justify?, wrap?)` — directional flex container with optional cross-axis `align`, main-axis `justify`, and `wrap` (horizontal Stacks stay horizontal on mobile and wrap cleanly on overflow).',
+     '- `Flex(children, gap?, align?, justify?, wrap?, direction?)` — horizontal-first non-collapsing flex container that keeps compact rows side-by-side on mobile and wraps only on overflow.',
      '- `Grid(children, cols, gap?)` — children FIRST; cols: 2 | 3 | "sidebar" (240px + rest);',
      '  4pt gap tokens. Collapses to one column below 520px. Open this story at narrow',
      '  viewport widths to see the mobile collapse.',
@@ -160,6 +162,39 @@ export const CardBackdrops: Story = {
  parameters: {
   docs: {
    description: { story: 'Card backgroundImage as the fourth positional arg: a wiki upload URL (/uploads/<hash>?filename=…) or a fully-qualified https:// URL, rendered cover-fit under an automatic theme-tinted contrast scrim. Unsafe schemes (http://, javascript:, data:, protocol-relative) are silently dropped.' },
+  },
+ },
+};
+
+const STACK_CENTERED_MIC = [
+ 'voiceBtn = MicButton("Dictate", "Add pantry item: {{transcript}}", "tap")',
+ 'header = Stack([voiceBtn], "horizontal", "sm", "center", "center")',
+ 'root = Card("Quick Add", Stack([header, Text("Tap to add items by voice", "caption")], "vertical", "md", "center"))',
+].join('\n');
+
+const FLEX_COMPACT_ROWS = [
+ 'row1 = Flex([Text("Chicken Breast"), Badge("Proteins")], "sm", "center", "between")',
+ 'actions1 = Flex([Button("Shop", undefined, "secondary"), Button("Restocked")], "sm")',
+ 'tags = Flex([Badge("Freezer", "secondary"), Badge("High Protein"), Badge("Meal Prep", "secondary"), Badge("Staple", "secondary")], "sm")',
+ 'root = Card("Pantry Item", Stack([row1, actions1, Divider(), tags], "vertical", "md"))',
+].join('\n');
+
+export const StackCenteredMic: Story = {
+ name: 'Stack alignment & centering (MicButton)',
+ render: () => html`${render(STACK_CENTERED_MIC)}`,
+ parameters: {
+  docs: {
+   description: { story: 'Centers a standalone MicButton on both desktop and mobile using Stack([voiceBtn], "horizontal", "sm", "center", "center") without custom CSS or EmptyState hacks.' },
+  },
+ },
+};
+
+export const FlexCompactRows: Story = {
+ name: 'Flex compact mobile rows & wrapping',
+ render: () => html`<div style="max-width:360px">${render(FLEX_COMPACT_ROWS)}</div>`,
+ parameters: {
+  docs: {
+   description: { story: 'Flex keeps compact label+badge headers (justify="between") and side-by-side button pairs horizontal on narrow phone screens (<520px) and wraps badge groups cleanly only when they overflow.' },
   },
  },
 };

@@ -123,6 +123,7 @@ echo "Output: ${BINARY_NAME}"
 
 # Generate frontend and protos (unless explicitly skipped)
 if [[ "$SKIP_GENERATE" != "true" ]]; then
+    ./scripts/print_fast_hint.sh "Building full release binary (extensions + frontend + 4x wiki-cli). For fast local/E2E iteration, use 'devbox run build:e2e' or 'devbox run nx -- run wiki-main:build-e2e'."
     # Only run buf generate if proto files have changed (avoids needing protoc plugins in CI)
     # Use merge-base to detect changes across the entire branch, not just the last commit
     MERGE_BASE=$(git merge-base HEAD origin/main 2>/dev/null || echo "HEAD~1")
@@ -147,13 +148,28 @@ if [[ "$SKIP_GENERATE" != "true" ]]; then
         fi
     fi
 
-    echo "Generating extensions, frontend, and wiki-cli"
-    # Extensions must be built before static/ so the Chrome zip and unsigned
-    # Firefox XPI are present when go:embed runs.
-    go generate ./extensions/...
+    echo "Generating extensions, frontend, and wiki-cli in parallel"
+    ./scripts/ensure_bun_install.sh
+    # Extensions, frontend bundle, and wiki-cli write to disjoint static/
+    # subdirectories so they can generate concurrently before `go build` embeds them.
+    pids=()
+    (go generate ./extensions/...) &
+    pids+=($!)
+    (go generate ./static/...) &
+    pids+=($!)
+    (go generate ./cmd/wiki-cli/...) &
+    pids+=($!)
 
-    go generate ./static/...
-    go generate ./cmd/wiki-cli/...
+    gen_failed=0
+    for pid in "${pids[@]}"; do
+        if ! wait "$pid"; then
+            gen_failed=1
+        fi
+    done
+    if [[ "$gen_failed" -ne 0 ]]; then
+        echo "Asset generation failed" >&2
+        exit 1
+    fi
 fi
 
 # Build the binary

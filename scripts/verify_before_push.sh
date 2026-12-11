@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
-# Pre-push verify: run the checks CI will run, scoped to what changed.
+# Pre-push verify: runs ONLY the checks affected by your changes using Nx
+# caching, parallel phases, scoped FE test caching, and the polyglot dependency
+# graph (Go + TS import graph + E2E slices).
+#
 # Usage: ./scripts/verify_before_push.sh [base_ref]
-#   base_ref defaults to origin/main; set WVP_FULL_E2E=1 to always run the full e2e suite.
-set -e
+#   base_ref defaults to origin/main
+#   Set WVP_FULL_E2E=1 to run all 16 E2E slices (parallelized & cached via Nx).
+#   Set WVP_FULL=1 to run the complete workspace suite instead of affected-only.
+#   Set NX_PARALLEL=<n> / E2E_PARALLEL=<n> to override auto-tuned concurrency.
+set -euo pipefail
+
+# Automatically enter Devbox when invoked from a host shell so tool versions
+# (go, bun, node, markdownlint, revive) always match devbox.json.
+if [[ -z "${DEVBOX_SHELL_ENABLED:-}" && -z "${CI:-}" ]] && command -v devbox >/dev/null 2>&1; then
+  exec devbox run -- ./scripts/verify_before_push.sh "$@"
+fi
+
 LOG_DIR="/tmp/simple_wiki_logs"
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/verify_before_push_$(date +%Y%m%d_%H%M%S).log"
@@ -10,95 +23,28 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 echo "Logging to: $LOG_FILE"
 
 BASE_REF="${1:-origin/main}"
-CHANGED=$(git diff --name-only "$BASE_REF"...HEAD 2>/dev/null || git diff --name-only HEAD)
-UNCOMMITTED=$(git diff --name-only; git ls-files --others --exclude-standard)
-FILES="$CHANGED
-$UNCOMMITTED"
-
-if [[ -z "$(echo "$FILES" | tr -d '[:space:]')" ]]; then
-  echo "No changes vs $BASE_REF and nothing uncommitted — nothing to verify."
-  exit 0
-fi
-
-run_e2e_specs=()
-go_changed=0
-fe_changed=0
-tmpl_changed=0
-md_changed=0
-while IFS= read -r f; do
-  [[ -z "$f" ]] && continue
-  case "$f" in
-    *.go) go_changed=1 ;;
-    static/js/*) fe_changed=1 ;;
-    static/templates/*) tmpl_changed=1; fe_changed=1 ;;
-    internal/syspage/*) tmpl_changed=1 ;;
-    e2e/tests/*) run_e2e_specs+=("$f") ;;
-    *.md) md_changed=1 ;;
-  esac
-done <<< "$FILES"
-run_e2e_specs=(${run_e2e_specs[@]:-})
-
-echo "== changed files: $(echo "$FILES" | grep -c .) (go=$go_changed fe=$fe_changed tmpl=$tmpl_changed md=$md_changed e2e-specs=${#run_e2e_specs[@]}) =="
+. ./scripts/nx_parallel.sh
+PARALLEL="$NX_PARALLEL_DEFAULT"
+E2E_PAR="$E2E_PARALLEL_DEFAULT"
+export SW_QUIET_HINTS="1"
 
 {
-  if [[ $go_changed == 1 ]]; then
-    echo "--- go:test ---"
-    devbox run go:test
-    echo "--- go:lint ---"
-    devbox run go:lint
-  fi
+  ./scripts/ensure_bun_install.sh
 
-  if [[ $fe_changed == 1 ]]; then
-    # e2e specs that reference any touched component/template
-    if [[ $fe_changed == 1 || $tmpl_changed == 1 ]]; then
-      touched=$(echo "$FILES" | grep -E 'static/(js|templates)/' || true)
-      if [[ -n "$touched" ]]; then
-        for spec in e2e/tests/*.spec.ts; do
-          while IFS= read -r t; do
-            name=$(basename "$t" | sed 's/\.[^.]*$//;s/\.test$//;s/\.ts$//')
-            if grep -q "$name" "$spec" 2>/dev/null; then
-              run_e2e_specs+=("$spec")
-              break
-            fi
-          done <<< "$touched"
-        done
-      fi
-    fi
-    echo "--- fe:test (touched test files) ---"
-    fe_test_files=()
-    while IFS= read -r f; do
-      [[ "$f" == *.test.ts ]] && fe_test_files+=("$f")
-    done <<< "$FILES"
-    if [[ ${#fe_test_files[@]} -gt 0 ]]; then
-      devbox run fe:test -- "${fe_test_files[@]}"
-    else
-      devbox run fe:test
-    fi
-    echo "--- fe:lint ---"
-    devbox run fe:lint
-    echo "--- fe:typecheck ---"
-    devbox run fe:typecheck
+  if [[ "${WVP_FULL:-0}" == "1" ]]; then
+    echo "=== Running FULL workspace verification via Nx (parallel=${PARALLEL}, e2e=${E2E_PAR}) ==="
+    bun run tools/nx-plugin/cli.ts affected --all --target=all --parallel="$PARALLEL" --e2e-parallel="$E2E_PAR"
+  elif [[ "${WVP_FULL_E2E:-0}" == "1" ]]; then
+    echo "=== Running affected verification vs ${BASE_REF} + ALL 16 E2E slices via Nx (parallel=${PARALLEL}, e2e=${E2E_PAR}) ==="
+    bun run tools/nx-plugin/cli.ts affected --base="$BASE_REF" --target=all --skip-e2e --parallel="$PARALLEL"
+    NX_DAEMON="${NX_DAEMON:-false}" ./node_modules/.bin/nx run simple-wiki-e2e-tests:e2e-all --parallel="$E2E_PAR"
+  else
+    echo "=== Running affected verification vs ${BASE_REF} via Nx (parallel=${PARALLEL}, e2e=${E2E_PAR}) ==="
+    bun run tools/nx-plugin/cli.ts affected --base="$BASE_REF" --target=all --parallel="$PARALLEL" --e2e-parallel="$E2E_PAR"
   fi
-
-  if [[ ${#run_e2e_specs[@]} -gt 0 ]]; then
-    # dedupe
-    mapfile -t specs_uniq < <(printf '%s\n' "${run_e2e_specs[@]}" | sort -u)
-    echo "--- e2e:test (touched specs: ${specs_uniq[*]}) ---"
-    devbox run e2e:test -- "${specs_uniq[@]/#e2e\/tests\//tests/}"
-  fi
-
-  if [[ $md_changed == 1 ]]; then
-    echo "--- lint:md (touched md files) ---"
-    devbox run lint:md -- $(echo "$FILES" | grep '\.md$' | tr '\n' ' ') || true
-    # lint:md currently has pre-existing baseline failures in eval/*.md and
-    # e2e/test-data (issue-tracked); informational here.
-  fi
-
-  echo "--- lint:everything (final gate) ---"
-  devbox run lint:everything
 } 2>&1 | tee "$LOG_FILE"
 
 exit_code=${PIPESTATUS[0]}
 echo ""
 echo "Log saved to: $LOG_FILE"
-exit $exit_code
+exit "$exit_code"

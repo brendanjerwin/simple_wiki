@@ -194,6 +194,17 @@ func initializeTelemetry(actualCommit string) func() {
 	}
 }
 
+const trustTestIdentityHeadersFlag = "trust-test-identity-headers"
+
+func resolveTailscaleStatus(ctx context.Context, c *cli.Context) *tailscale.Status {
+	if c.GlobalBool(trustTestIdentityHeadersFlag) {
+		// E2E test mode always uses plain HTTP so --trust-test-identity-headers
+		// is honored and tests never block on a host Tailscale daemon or bind TLS.
+		return &tailscale.Status{Available: false}
+	}
+	return detectTailscaleFn(ctx)
+}
+
 func setupServer(c *cli.Context) (*bootstrap.ServerResult, func(), error) {
 	site, err := createSite(c)
 	if err != nil {
@@ -216,7 +227,7 @@ func setupServer(c *cli.Context) (*bootstrap.ServerResult, func(), error) {
 		tlsPort = port + 1 // Default to adjacent port
 	}
 
-	tsStatus := detectTailscaleFn(context.Background())
+	tsStatus := resolveTailscaleStatus(context.Background(), c)
 	mode := bootstrap.DetermineServerMode(tsStatus, c.GlobalBool("tailscale-serve"))
 
 	logger.Info("Running simple_wiki server (commit %s)", actualCommit)
@@ -234,7 +245,7 @@ func setupServer(c *cli.Context) (*bootstrap.ServerResult, func(), error) {
 		result, err = bootstrap.SetupPlainHTTP(
 			httpAddr, site, logger, actualCommit, buildTime,
 			bootstrap.PlainHTTPOptions{
-				TrustTestIdentityHeaders: c.GlobalBool("trust-test-identity-headers"),
+				TrustTestIdentityHeaders: c.GlobalBool(trustTestIdentityHeadersFlag),
 			},
 		)
 	case bootstrap.ModeTailscaleServe:
@@ -421,7 +432,7 @@ func getFlags() []cli.Flag {
 			Usage: "random data to use for cookies; changing it will invalidate all sessions (if empty, a random secret is generated per startup)",
 		},
 		cli.BoolFlag{
-			Name:  "trust-test-identity-headers",
+			Name:  trustTestIdentityHeadersFlag,
 			Usage: "trust Tailscale identity headers while running plain HTTP tests",
 		},
 	}

@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables — including fences interpolated inside or emitted by Go `text/template` loops like `{{ range .Map.pantry.items }}`). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@8`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -19,14 +19,14 @@ Use `PageAppService` and `PageAppStateService` for authoring and state. Both are
 - **Children are an array argument**: `Stack([Text("hello"), Button("press")])`.
 - **Reactive state is a `$name` declaration**: `$completed = 0`. References interpolate by **string concatenation** — `"sessions: " + $completed` (there is no `{expr}` string interpolation).
 - **Unknown components and invalid statements are dropped, never fatal** — the rest renders. Errors come back structured (`{code, component, statementId, message}`) so you can self-correct.
-- **Missing a component?** If an app needs a component that isn't in `wiki-core@7`, do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@7`.)
+- **Missing a component?** If an app needs a component that isn't in `wiki-core@8`, do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Flex`, `Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@8`.)
 
 ## Expressions, conditionals & live aggregations
 
 OpenUI Lang supports reactive expressions and built-in array functions directly inside programs — prefer these over hardcoding computed totals or duplicating layouts:
 
 - **Conditionals & comparisons**: ternary `cond ? thenExpr : elseExpr` with `==`, `!=`, `<`, `>`, `<=`, `>=` — great for rendering the active wizard step (`$step == 1 ? step1 : step2`) or toggling reactive `disabled` states (`Button("Submit", @Set($done, true), "primary", $name == "")`).
-- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
+- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, `@Pluck(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
 - **Important `@Each` rule**: inline the template expression inside `@Each(...)` (the loop variable is only in scope inside `@Each`, never in an outer assignment).
 
 ```
@@ -134,7 +134,7 @@ root = Card("Voice notes", mic)
 
 **Text size variants** (second positional prop): `Text("content", variant)` — `title` (large heading-style, use inside apps instead of faking headers with bold), `body` (default), `caption` (small secondary text for hints and asides).
 
-**Spacing tokens**: `Stack([children], direction?, gap?)` `gap` accepts 4pt-grid tokens — `"sm"`=4px, `"md"`=8px, `"lg"`=16px, `"xl"`=24px — or a raw CSS gap value when you genuinely need one. Cards and stacks default to a 12px rhythm; prefer the tokens so multi-card layouts stay on the grid.
+**Spacing tokens & alignment**: `Stack([children], direction?, gap?, align?, justify?, wrap?)` and `Flex([children], gap?, align?, justify?, wrap?, direction?)` accept 4pt-grid `gap` tokens — `"sm"`=4px, `"md"`=8px, `"lg"`=16px, `"xl"`=24px — or a raw CSS gap value when you genuinely need one. `align` (`"start"` | `"center"` | `"end"` | `"stretch"`) sets cross-axis alignment (`align-items`), `justify` (`"start"` | `"center"` | `"end"` | `"between"` | `"around"`) sets main-axis distribution (`justify-content`), and `wrap` (boolean) controls `flex-wrap`. Cards and stacks default to a 12px rhythm (`Flex` defaults to 8px); prefer the tokens so multi-card layouts stay on the grid.
 
 **Progress**(total, current?, label?) renders "N of M" with a fill bar; `current` is reactive — `Progress($total, $done, "label?")` and `@Set($done, $done + 1)` advance it live. Good for tallies that aren't a countdown.
 
@@ -347,6 +347,7 @@ root = Card("Routine", Stack([
 - **`Rating(value, max?, onChange?, label?, kind?, disabled?)`** — 1–10 clickable `"star"` / `"heart"` / `"scale"` picker.
 - **`Stepper(value, onChange, min?, max?, step?, label?, disabled?)`** — Tactile `−  N  +` counter for reps, servings, or counts.
 - **`ChipSelect(options, selected, onChange, label?, disabled?)`** — Multi-select toggleable chip group bound to a `$string[]`.
+- **`Combobox(placeholder?, value, onChange, options, allowCustom?, label?, disabled?)`** — Type-to-filter autocomplete input bound to a `$string`. Pair with `@Pluck(arr, "field")` to suggest existing values from a `Query(...)` while still allowing custom entries (`allowCustom` defaults to `true`).
 - **`WikiLink(page, label?, variant?)`** — Safe in-app link to another wiki page (`/<page>/view`, `variant`: `"link"` | `"button"` | `"secondary"`) without opening a new tab.
 - **`CopyButton(label, text, variant?)`** — One-tap clipboard copy button with `"Copied!"` feedback.
 
@@ -427,7 +428,30 @@ root = Card("Paprika chicken", Stack([
 ]))
 ```
 
-## Layout: `Grid`, `Span`, `Divider`, `SectionHeader`
+## Layout: `Stack`, `Flex`, `Grid`, `Span`, `Divider`, `SectionHeader`
+
+**Stack**(children, direction?, gap?, align?, justify?, wrap?) — vertical-first flex container (`direction`: `"vertical"` default or `"horizontal"`). Positional args after `gap`:
+
+- `align` (4th, optional): `"start"` | `"center"` | `"end"` | `"stretch"` (`align-items`)
+- `justify` (5th, optional): `"start"` | `"center"` | `"end"` | `"between"` | `"around"` (`justify-content`)
+- `wrap` (6th, optional boolean): `true` wraps items cleanly on overflow (default for horizontal `Stack`); `false` disables wrapping (`nowrap`). Horizontal `Stack`s stay horizontal on phones and wrap only when items overflow the container width — they do not unconditionally collapse to a column at 520px.
+
+```
+voiceBtn = MicButton("Dictate")
+root = Card("Pantry", Stack([
+  Stack([voiceBtn], "horizontal", "sm", "center", "center"),
+  Text("Tap to add items by voice", "caption"),
+], "vertical", "md", "center"))
+```
+
+**Flex**(children, gap?, align?, justify?, wrap?, direction?) — horizontal-first CSS flexbox container (`direction`: `"row"` default or `"column"`, `wrap`: `true` default, `align`: `"center"` default in row mode, `gap`: 8px default). Stays side-by-side on phones and wraps to the next line only when children actually overflow the container width. Prefer `Flex` for compact rows like item title + badge headers, side-by-side button pairs, wrapping chip/badge rows, or centering standalone controls without passing `"horizontal"`:
+
+```
+header = Flex([Text("Chicken Breast"), Badge("Proteins")], "sm", "center", "between")
+actions = Flex([Button("Shop", undefined, "secondary"), Button("Restocked")], "sm")
+tags = Flex([Badge("Freezer", "secondary"), Badge("Staple", "secondary"), Badge("High Protein")], "sm")
+root = Card("Pantry Item", Stack([header, actions, Divider(), tags], "vertical", "sm"))
+```
 
 **Grid**(children, cols?, gap?) — children FIRST, then columns: `Grid([a, b, c, d], 2, "lg")` lays four children into a 2-column grid. `cols` accepts `2`, `3`, or the `"sidebar"` preset (240px main column + flexible rest). `gap` takes the same 4pt tokens as Stack. Grids collapse to one column below 520px — author as if each cell may stack vertically.
 
@@ -502,7 +526,7 @@ root = Card("Hamstring Hold", Stack([
 
 Any page with a page app can be opened as a **standalone app** at `/<page>/bare` — the app fills the viewport with **no wiki chrome**: no menus, no prose, no chat panel. It uses the same wiki session/auth, and app state works exactly as on the wiki page.
 
-That bare URL is also the **installable** surface: the shell links a per-app web app manifest (`/manifest.json?page=<page>`, standalone display, its own start URL), so modern browsers (Chrome 93+, Safari 16.4+; **no service worker needed** — see the wiki's zero-caching PWA decision) offer **Install app** from the address bar. On the bare page a small `<wiki-pwa-install>` control in the corner triggers the native install prompt where available and falls back to per-platform **Add to Home Screen** instructions otherwise. On the wiki page the same control next to "Remove the app" renders an **Open App** link to the bare URL. Pages without a page app return 404 for `/bare` — there is nothing to install.
+That bare URL is also the **installable** surface: the shell links a per-app web app manifest (`/manifest.json?page=<page>`, standalone display, its own start URL), so modern browsers (Chrome 93+, Safari 16.4+; **no service worker needed** — see the wiki's zero-caching PWA decision) offer **Install app** from the address bar. On the wiki page, `<wiki-pwa-install>` in the compact footer next to "Remove app" renders a platform-labelled install link (**Install App** on Chrome, **Add to Home Screen** on iOS, **Add to Dock** on Mac Safari) to `/<page>/bare?install=1`. Opening `/<page>/bare?install=1` switches to app-only view, strips `?install=1` from the URL, and opens a modal dialog: on Chrome it triggers the browser's native install dialog (`beforeinstallprompt`), and on iOS Safari / macOS Safari / other browsers it displays platform-specific installation steps. Normal `/<page>/bare` visits omit install and **Remove app** chrome and lock viewport scaling for app-like touch interaction. Pages without a page app return 404 for `/bare` — there is nothing to install.
 
 ## For Agents
 
@@ -543,7 +567,7 @@ The single write door. Program source goes in `source`; OCC via `expected_versio
 - Iterating: **send the full updated program** via `SetPageApp` with the hash you read (`GetPageApp`/`WatchPageApp`). (The browser host merges streamed patches itself; your reliable agent loop is read→modify→write with OCC.)
 - Conflict (`Aborted`): the page app changed since you read it. Re-run `GetPageApp`, re-apply your change, retry.
 - Server validation is **conservative** (structural: non-empty, has `root =`, size cap 64 KiB, must not contain a ``` fence terminator — the wiki wraps the source itself). It cannot fully parse the language — that happens in the browser. Gross violations reject with `InvalidArgument`; partial-but-renderable programs accept.
-- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@7"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
+- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@8"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
 
 ### Reading the current app: `api_v1_PageAppService_GetPageApp`
 
@@ -601,16 +625,21 @@ root = Card("Pomodoro", Stack([
 - **Styling**: comes from the wiki component library — all components carry a full
   responsive design system automatically (theme vars, dark mode, mobile breakpoints).
   You cannot add per-page-app CSS in this mode.
-  **Responsive rules that come free**: `Stack` wraps on narrow screens (horizontal
-  stacks become vertical below 520px); `Table` scrolls horizontally inside the card
-  rather than overflowing the page; `Card` caps at 720px and centers on wide screens;
-  buttons/inputs use the theme's action colors. **Design guidance**: prefer one outer
-  `Card` per app; use `Stack` (vertical) for form-like flows and horizontal `Stack` for
-  button rows; use `Chart` for any numeric comparison (labels+values arrays) and
-  `Table` for tabular data — both are styled automatically; keep text in `Text`, never
-  embed raw formatting. Control emphasis with button `variant`s (`primary`/`secondary`/
-  `ghost`/`danger`) and text size with `Text` `variant`s (`title`/`body`/`caption`);
-  keep spacing on the 4pt grid with `Stack` gap tokens `sm`/`md`/`lg`/`xl`.
+  **Responsive rules that come free**: `Flex` and horizontal `Stack` both stay
+  horizontal on phones and wrap items only when they overflow the container width
+  (so compact mobile rows like `[Text(name), Badge("Tag")]` or
+  `[Button("Shop"), Button("Restocked")]` stay side-by-side instead of burning
+  vertical space); `Grid` and `ActionBar` collapse to a single column below 520px;
+  `Table` scrolls horizontally inside the card rather than overflowing the page;
+  `Card` caps at 720px and centers on wide screens; buttons/inputs use the theme's
+  action colors. **Design guidance**: prefer one outer `Card` per app; use `Stack`
+  (vertical) for form-like flows, `Flex` for compact horizontal rows, wrapping badge
+  groups, or centered controls, and `ActionBar` for card/step footers; use `Chart`
+  for any numeric comparison (labels+values arrays) and `Table` for tabular data —
+  both are styled automatically; keep text in `Text`, never embed raw formatting.
+  Control emphasis with button `variant`s (`primary`/`secondary`/`ghost`/`danger`)
+  and text size with `Text` `variant`s (`title`/`body`/`caption`); keep spacing on
+  the 4pt grid with `Stack`/`Flex` gap tokens `sm`/`md`/`lg`/`xl`.
 - **No external resources**: programs must be self-contained; external CDN fetches are not loadable from the page app runtime. Media/images go through the wiki's existing upload surface if genuinely needed.
 - **History**: every program write snapshots the page (ADR-0016). "Revert to an hour ago" = the page-history tooling; there is no separate page app history.
 
@@ -692,7 +721,7 @@ mic = MicButton("Record", "Log: {{transcript}}", "hold", false, @Beep())
 root = Card("Voice log", mic)
 ```
 
-**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@7` doesn't have, don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@7` includes `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, `MicButton`, and actions `@Beep`, `@Speak`, `@Copy`, `@Notify`.)
+**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@8` doesn't have, don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@8` includes `Flex`, `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, `MicButton`, and actions `@Beep`, `@Speak`, `@Copy`, `@Notify`.)
 
 ## See Also
 

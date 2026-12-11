@@ -76,12 +76,25 @@ var _ = Describe("BareAppMode", func() {
 			Expect(w.Header().Get("Cache-Control")).To(Equal("no-store"))
 		})
 
-		It("should mount the page-app host", func() {
-			Expect(w.Body.String()).To(ContainSubstring(`<wiki-page-app-host page="` + pageWithApp + `"`))
+		It("should mount the page-app host in bare mode", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`<wiki-page-app-host page="` + pageWithApp + `" bare`))
 		})
 
 		It("should mount the PWA install affordance with the page identifier", func() {
 			Expect(w.Body.String()).To(ContainSubstring(`<wiki-pwa-install bare page="` + pageWithApp + `"`))
+		})
+
+		It("should lock viewport scaling for app-like touch interaction", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`maximum-scale=1, user-scalable=no`))
+		})
+
+		It("should include iOS standalone web app meta tags", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`<meta name="apple-mobile-web-app-capable" content="yes">`))
+			Expect(w.Body.String()).To(ContainSubstring(`<meta name="apple-mobile-web-app-title" content="` + pageWithApp + `">`))
+		})
+
+		It("should reference the served static apple-touch-icon", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`href="/static/img/favicon/apple-touch-icon.png"`))
 		})
 
 		It("should not render the page prose", func() {
@@ -97,6 +110,24 @@ var _ = Describe("BareAppMode", func() {
 
 		It("should link the per-page manifest", func() {
 			Expect(w.Body.String()).To(ContainSubstring(`<link rel="manifest" href="/manifest.json?page=` + pageWithApp + `">`))
+		})
+	})
+
+	When("the requested page carries a frontmatter title and a wiki-page-app fence", func() {
+		const titledPage = "workout-app"
+		const titledBody = "+++\ntitle = \"Workout Timer\"\n+++\n\n```wiki-page-app\n{\"hello\": true}\n```\n"
+
+		BeforeEach(func() {
+			createSite(map[string]string{titledPage: titledBody})
+			act("/" + titledPage + "/bare")
+		})
+
+		It("should use the page title for apple-mobile-web-app-title", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`<meta name="apple-mobile-web-app-title" content="Workout Timer">`))
+		})
+
+		It("should pass the page title to wiki-pwa-install", func() {
+			Expect(w.Body.String()).To(ContainSubstring(`app-title="Workout Timer"`))
 		})
 	})
 

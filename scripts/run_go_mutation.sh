@@ -4,7 +4,8 @@ set -euo pipefail
 
 BASELINE_FILE="${MUTATION_BASELINE_FILE:-.mutation-baseline.json}"
 BASE_REF="${MUTATION_BASE_REF:-origin/main}"
-WORKERS="${MUTATION_WORKERS:-2}"
+. ./scripts/nx_parallel.sh
+WORKERS="${MUTATION_WORKERS:-$E2E_PARALLEL_DEFAULT}"
 LOG_DIR="/tmp/simple_wiki_logs"
 mkdir -p "$LOG_DIR"
 OUTPUT_FILE="${MUTATION_OUTPUT_FILE:-$LOG_DIR/gremlins_$(date +%Y%m%d_%H%M%S).json}"

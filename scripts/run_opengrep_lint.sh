@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
+# Run opengrep with project-specific rules from .semgrep/rules.yml.
+# Locally (outside CI and outside Nx), routes through Nx `wiki-main:lint-opengrep`
+# so unchanged trees replay from .nx/cache in milliseconds.
+set -euo pipefail
 
-# Run opengrep with project-specific rules from .semgrep/rules.yml
-# Opengrep is rule-compatible with Semgrep's YAML format.
-
-set -e
+if [[ -z "${CI:-}" && -z "${NX_TASK_TARGET_PROJECT:-}" && -z "${SW_NO_NX_CACHE:-}" ]]; then
+  ./scripts/ensure_bun_install.sh
+  exec env NX_DAEMON="${NX_DAEMON:-false}" ./node_modules/.bin/nx run wiki-main:lint-opengrep
+fi
 
 # Ensure opengrep binary is available
 . ./scripts/ensure_opengrep.sh

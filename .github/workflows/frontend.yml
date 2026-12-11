@@ -6,33 +6,226 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     runs-on: ubuntu-latest
-    
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
-          enable-cache: 'true'
-      
-      - name: Run frontend linting
-        run: devbox run fe:lint
-        
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Plan affected frontend lint/typecheck
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            PLAN=$(bun run tools/nx-plugin/cli.ts plan --no-go --base="origin/${BASE_BRANCH}" --json)
+            FE_LINT=$(echo "$PLAN" | jq -r '.feLintNeeded')
+            FE_TC=$(echo "$PLAN" | jq -r '.feTypecheckNeeded')
+            EXT=$(echo "$PLAN" | jq -r '.extensionAffected')
+          else
+            FE_LINT="true"
+            FE_TC="true"
+            EXT="true"
+          fi
+          echo "fe_lint=$FE_LINT" >> "$GITHUB_OUTPUT"
+          echo "fe_typecheck=$FE_TC" >> "$GITHUB_OUTPUT"
+          echo "extension=$EXT" >> "$GITHUB_OUTPUT"
+          if [ "$FE_LINT" = "true" ] || [ "$FE_TC" = "true" ] || [ "$EXT" = "true" ]; then
+            echo "run_any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Cache Bun store (static)
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Cache Nx cache (rolling)
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-fe-lint-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nx-fe-lint-${{ hashFiles('nx.json', 'bun.lock') }}-
+            ${{ runner.os }}-nx-fe-lint-
+
+      - name: Run affected frontend lint and typecheck in parallel
+        if: steps.plan.outputs.run_any == 'true'
+        env:
+          NX_DAEMON: 'false'
+          RUN_FE_LINT: ${{ steps.plan.outputs.fe_lint }}
+          RUN_FE_TC: ${{ steps.plan.outputs.fe_typecheck }}
+          RUN_EXT: ${{ steps.plan.outputs.extension }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile --ignore-scripts
+          pids=()
+          if [ "$RUN_FE_LINT" = "true" ]; then
+            ./node_modules/.bin/nx run @simple-wiki/frontend:lint &
+            pids+=($!)
+          fi
+          if [ "$RUN_FE_TC" = "true" ]; then
+            ./node_modules/.bin/nx run @simple-wiki/frontend:typecheck &
+            pids+=($!)
+          fi
+          if [ "$RUN_EXT" = "true" ]; then
+            ./node_modules/.bin/nx run online-order-recorder:typecheck &
+            pids+=($!)
+          fi
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+
   test:
     runs-on: ubuntu-latest
-    
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
-          enable-cache: 'true'
-      
-      - name: Run frontend tests
-        run: devbox run fe:test
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Plan affected frontend tests
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            PLAN=$(bun run tools/nx-plugin/cli.ts plan --no-go --base="origin/${BASE_BRANCH}" --json)
+            FE_TESTS_JSON=$(echo "$PLAN" | jq -c '.feTestFiles')
+            FE_ESLINT_RULES=$(echo "$PLAN" | jq -r '.feEslintRuleTests')
+            EXT=$(echo "$PLAN" | jq -r '.extensionAffected')
+            E2E_UNIT=$(echo "$PLAN" | jq -r '.e2eUnitTestsNeeded')
+            NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or . == ".markdownlintignore")] | length > 0')
+            NX_SLICES=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("e2e/tests/"))] | length > 0')
+          else
+            FE_TESTS_JSON='"all"'
+            FE_ESLINT_RULES="true"
+            EXT="true"
+            E2E_UNIT="true"
+            NX_PLUGIN="true"
+            NX_SLICES="false"
+          fi
+          echo "fe_tests_json=$FE_TESTS_JSON" >> "$GITHUB_OUTPUT"
+          echo "fe_eslint_rules=$FE_ESLINT_RULES" >> "$GITHUB_OUTPUT"
+          echo "extension=$EXT" >> "$GITHUB_OUTPUT"
+          echo "e2e_unit=$E2E_UNIT" >> "$GITHUB_OUTPUT"
+          echo "nx_plugin=$NX_PLUGIN" >> "$GITHUB_OUTPUT"
+          echo "nx_slices=$NX_SLICES" >> "$GITHUB_OUTPUT"
+          if [ "$FE_TESTS_JSON" != "[]" ] || [ "$FE_ESLINT_RULES" = "true" ] || [ "$EXT" = "true" ] || [ "$E2E_UNIT" = "true" ] || [ "$NX_PLUGIN" = "true" ] || [ "$NX_SLICES" = "true" ]; then
+            echo "run_any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Cache Bun store (static)
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Cache Nx cache (rolling)
+        if: steps.plan.outputs.run_any == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-fe-test-${{ hashFiles('nx.json', 'bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nx-fe-test-${{ hashFiles('nx.json', 'bun.lock') }}-
+            ${{ runner.os }}-nx-fe-test-
+
+      - name: Set up Go (for Nx plugin tests)
+        if: steps.plan.outputs.nx_plugin == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run affected frontend, extension, and tooling tests
+        if: steps.plan.outputs.run_any == 'true'
         env:
           CI_COVERAGE: 'true'
+          WTR_CONCURRENCY: '4'
+          NX_DAEMON: 'false'
+          FE_TESTS_JSON: ${{ steps.plan.outputs.fe_tests_json }}
+          RUN_NX_PLUGIN: ${{ steps.plan.outputs.nx_plugin }}
+          RUN_NX_SLICES: ${{ steps.plan.outputs.nx_slices }}
+          RUN_E2E_UNIT: ${{ steps.plan.outputs.e2e_unit }}
+          RUN_FE_ESLINT_RULES: ${{ steps.plan.outputs.fe_eslint_rules }}
+          RUN_EXTENSION: ${{ steps.plan.outputs.extension }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile --ignore-scripts
+
+          if [ "$FE_TESTS_JSON" != "[]" ] && ! ./scripts/resolve_chromium.sh >/dev/null 2>&1; then
+            ./node_modules/.bin/playwright install chromium
+          fi
+
+          if [ "$RUN_NX_PLUGIN" = "true" ]; then
+            ./node_modules/.bin/tsc -p tools/nx-plugin/tsconfig.json
+            bun test tools/nx-plugin/
+          elif [ "$RUN_NX_SLICES" = "true" ]; then
+            bun test tools/nx-plugin/slices.test.ts
+          fi
+
+          if [ "$RUN_E2E_UNIT" = "true" ]; then
+            (cd e2e && bun run test:unit)
+          fi
+
+          if [ "$FE_TESTS_JSON" = '"all"' ]; then
+            ./scripts/run_fe_tests.sh
+          else
+            if [ "$FE_TESTS_JSON" != "[]" ]; then
+              mapfile -t FE_FILES < <(echo "$FE_TESTS_JSON" | jq -r '.[]')
+              ./scripts/run_fe_tests.sh "${FE_FILES[@]}"
+            fi
+            if [ "$RUN_FE_ESLINT_RULES" = "true" ]; then
+              (cd static/js && node eslint-rules/no-string-error-on-litelement.test.js)
+            fi
+            if [ "$RUN_EXTENSION" = "true" ]; then
+              (cd extensions/online-order-recorder && bun run vitest run --coverage)
+            fi
+          fi

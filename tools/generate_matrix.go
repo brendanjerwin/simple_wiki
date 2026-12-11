@@ -22,6 +22,20 @@ type Matrix struct {
 }
 
 func listPackages() ([]string, error) {
+	if envPkgs, ok := os.LookupEnv("GO_TEST_PACKAGES"); ok {
+		trimmed := strings.TrimSpace(envPkgs)
+		if trimmed == "" || trimmed == "NONE" {
+			return nil, nil
+		}
+		var filtered []string
+		for _, pkg := range strings.Fields(trimmed) {
+			if !strings.Contains(pkg, "vendor") && !strings.Contains(pkg, "/gen/") {
+				filtered = append(filtered, pkg)
+			}
+		}
+		return filtered, nil
+	}
+
 	goPath, err := exec.LookPath("go")
 	if err != nil {
 		return nil, fmt.Errorf("go not found: %w", err)
@@ -59,6 +73,17 @@ func listPackages() ([]string, error) {
 }
 
 func buildMatrix(packages []string) Matrix {
+	if len(packages) == 0 {
+		return Matrix{
+			Include: []Group{
+				{
+					Name:     "none",
+					Packages: []string{},
+				},
+			},
+		}
+	}
+
 	groups := make([][]string, numGroups)
 	for i, pkg := range packages {
 		groups[i%numGroups] = append(groups[i%numGroups], pkg)

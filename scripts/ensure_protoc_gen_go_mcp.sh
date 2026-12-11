@@ -18,7 +18,7 @@
 
 set -e
 
-GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin"
+GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin"
 BINARY="$GOBIN_DIR/protoc-gen-go-mcp"
 
 DESIRED_VERSION="$(go list -m -f '{{.Version}}' github.com/redpanda-data/protoc-gen-go-mcp)"

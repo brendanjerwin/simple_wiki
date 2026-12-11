@@ -1405,6 +1405,53 @@ describe('ActionBar rendering', () => {
    expect(dispatched[0]?.plan?.steps).to.have.lengthOf(1);
   });
  });
+
+ describe('when rendering ActionBar with array secondary slot and no destructive slot', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$step = 2',
+    'root = Card("Step 2", [ab])',
+    'ab = ActionBar(p, [s1, s2])',
+    'p = Button("Next", @Set($step, 3))',
+    's1 = Button("Back", @Set($step, 1), "ghost")',
+    's2 = Button("Skip", @Set($step, 3), "secondary")',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render all secondary buttons inside the secondary slot', () => {
+   expect(el.querySelectorAll('.wiki-page-app-action-bar-secondary button')).to.have.lengthOf(2);
+  });
+
+  it('should omit the destructive slot', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-destructive')).to.be.null;
+  });
+ });
+
+ describe('when rendering ActionBar with destructive only and omitted secondary', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$step = 2',
+    'root = Card("Step 2", [ab])',
+    'ab = ActionBar(p, [], d)',
+    'p = Button("Save", @Set($step, 3))',
+    'd = Button("Reset", @Set($step, 1), "danger")',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render the destructive slot', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-destructive button')?.textContent?.trim()).to.equal('Reset');
+  });
+
+  it('should omit the secondary slot for an empty array', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-secondary')).to.be.null;
+  });
+ });
 });
 
 describe('Steps with stepLabels rendering', () => {
@@ -1475,6 +1522,33 @@ describe('Steps with stepLabels rendering', () => {
   it('should render the back button in the leading container', () => {
    const backBtn = el.querySelector('.wiki-page-app-steps-actions-leading button[data-variant="secondary"]');
    expect(backBtn?.textContent?.trim()).to.equal('back');
+  });
+ });
+
+ describe('when Steps provides only onBack', () => {
+  let el: HTMLElement;
+  let dispatched: PageAppActionEventDetail[];
+
+  beforeEach(async () => {
+   dispatched = [];
+   const rendered = runtime.render([
+    '$i = 3',
+    'root = Card("Routine", [s])',
+    's = Steps($i, 3, @Set($i, $i - 1))',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, (event) => {
+    dispatched.push((event as CustomEvent<PageAppActionEventDetail>).detail);
+   });
+   el.querySelector<HTMLButtonElement>('.wiki-page-app-steps-actions-leading button')?.click();
+  });
+
+  it('should omit the primary next container', () => {
+   expect(el.querySelector('.wiki-page-app-steps-actions-primary')).to.be.null;
+  });
+
+  it('should dispatch the back action plan', () => {
+   expect(dispatched).to.have.lengthOf(1);
   });
  });
 });
@@ -1636,6 +1710,235 @@ describe('Interactive control disabled state and Slider live preview', () => {
 
   it('should not dispatch a state commit action until change fires', () => {
    expect(dispatchedCount).to.equal(0);
+  });
+ });
+
+ describe('when a non-$ Query binds frontmatter data with nested arrays', () => {
+  let el: HTMLElement;
+  let eachEl: HTMLElement;
+
+  beforeEach(async () => {
+   const frontmatterResponse = {
+    frontmatter: {
+     pantry: {
+      sections: ['Proteins', 'Sauces, canned goods, seasonings'],
+      items: [
+       { name: 'Olive oil', section: 'Sauces, canned goods, seasonings', status: 'out', staple: true, stock: 'OUT' },
+       { name: 'Ascent whey protein isolate', section: 'Proteins', status: 'low', staple: false, stock: 'Almost out' },
+       { name: 'Lightlife Original Tempeh', section: 'Proteins', status: 'in_stock', staple: false, stock: '1 full pack' },
+      ],
+     },
+    },
+   };
+   const testActions: PageAppActionContext = {
+    setState() { },
+    toAssistant() { },
+    openUrl() { },
+    rerun() { },
+   };
+   const queryRuntime = generateWikiPageAppRenderer(
+    { callTool: async () => frontmatterResponse },
+    testActions,
+   );
+   const source = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", { page: "pantry_inventory" })',
+    'fmData = fm.frontmatter',
+    'pantryData = fmData.pantry',
+    'allItems = pantryData.items',
+    'outItems = @Filter(allItems, "status", "==", "out")',
+    'lowItems = @Filter(allItems, "status", "==", "low")',
+    'root = Grid([Stat("Out of Stock", @Count(outItems)), Stat("Critically Low", @Count(lowItems))], 2, "md")',
+   ].join('\n');
+   queryRuntime.render(source, {});
+   await new Promise((resolve) => setTimeout(resolve, 20));
+   const rerendered = queryRuntime.render(source, {});
+   el = await fixture<HTMLElement>(rerendered.template as never);
+
+   const chainedRuntime = generateWikiPageAppRenderer(
+    { callTool: async () => frontmatterResponse },
+    testActions,
+   );
+   const eachSource = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", { page: "pantry_inventory" })',
+    'outItems = @Filter(fm.frontmatter.pantry.items, "status", "==", "out")',
+    'root = Stack(@Each(outItems, "item", Text(item.name)))',
+   ].join('\n');
+   chainedRuntime.render(eachSource, {});
+   await new Promise((resolve) => setTimeout(resolve, 20));
+   const eachRerendered = chainedRuntime.render(eachSource, {});
+   eachEl = await fixture<HTMLElement>(eachRerendered.template as never);
+  });
+
+  it('should evaluate @Count on step-by-step unwrapped frontmatter arrays', () => {
+   const values = Array.from(el.querySelectorAll('.wiki-page-app-stat-value')).map((n) => n.textContent?.trim());
+   expect(values).to.deep.equal(['1', '1']);
+  });
+
+  it('should iterate matching frontmatter items via chained dot access and @Each', () => {
+   expect(eachEl.textContent).to.include('Olive oil');
+   expect(eachEl.textContent).to.not.include('Lightlife Original Tempeh');
+  });
+ });
+});
+describe('Stack and Flex layout rendering', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when rendering Stack with align, justify, and wrap', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    'voiceBtn = MicButton("Dictate")',
+    's = Stack([voiceBtn], "horizontal", "sm", "center", "center", true)',
+    'root = Card("Pantry", [s])',
+   ].join('\n'), {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should emit data-direction horizontal', () => {
+   expect(stackEl?.dataset['direction']).to.equal('horizontal');
+  });
+
+  it('should emit data-align center', () => {
+   expect(stackEl?.dataset['align']).to.equal('center');
+  });
+
+  it('should emit data-justify center', () => {
+   expect(stackEl?.dataset['justify']).to.equal('center');
+  });
+
+  it('should emit data-wrap wrap', () => {
+   expect(stackEl?.dataset['wrap']).to.equal('wrap');
+  });
+
+  it('should resolve sm gap token to 4px', () => {
+   expect(stackEl?.style.gap).to.equal('4px');
+  });
+ });
+
+ describe('when rendering Stack with wrap set to false', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    's = Stack([Text("a"), Text("b")], "horizontal", "md", "start", "between", false)',
+    'root = Card("Row", [s])',
+   ].join('\n'), {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should emit data-wrap nowrap', () => {
+   expect(stackEl?.dataset['wrap']).to.equal('nowrap');
+  });
+
+  it('should emit data-justify between', () => {
+   expect(stackEl?.dataset['justify']).to.equal('between');
+  });
+ });
+
+ describe('when rendering Stack without align, justify, or wrap', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Default", Stack([Text("a")]))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should omit data-align', () => {
+   expect(stackEl?.hasAttribute('data-align')).to.be.false;
+  });
+
+  it('should omit data-justify', () => {
+   expect(stackEl?.hasAttribute('data-justify')).to.be.false;
+  });
+
+  it('should omit data-wrap', () => {
+   expect(stackEl?.hasAttribute('data-wrap')).to.be.false;
+  });
+ });
+
+ describe('when rendering Flex with defaults', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Row", Flex([Button("Shop"), Button("Restocked")]))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should render the flex container', () => {
+   expect(flexEl).to.exist;
+  });
+
+  it('should default data-direction to row', () => {
+   expect(flexEl?.dataset['direction']).to.equal('row');
+  });
+
+  it('should default data-wrap to wrap', () => {
+   expect(flexEl?.dataset['wrap']).to.equal('wrap');
+  });
+
+  it('should render both child buttons', () => {
+   expect(flexEl?.querySelectorAll('button.wiki-page-app-button')).to.have.lengthOf(2);
+  });
+ });
+
+ describe('when rendering Flex with explicit alignment, justify, nowrap, and column direction', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render(
+    'root = Card("Col", Flex([Text("One"), Badge("Two")], "lg", "end", "around", false, "column"))',
+    {},
+   );
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should emit data-direction column', () => {
+   expect(flexEl?.dataset['direction']).to.equal('column');
+  });
+
+  it('should emit data-align end', () => {
+   expect(flexEl?.dataset['align']).to.equal('end');
+  });
+
+  it('should emit data-justify around', () => {
+   expect(flexEl?.dataset['justify']).to.equal('around');
+  });
+
+  it('should emit data-wrap nowrap', () => {
+   expect(flexEl?.dataset['wrap']).to.equal('nowrap');
+  });
+
+  it('should resolve lg gap token to 16px', () => {
+   expect(flexEl?.style.gap).to.equal('16px');
+  });
+ });
+
+ describe('when rendering Flex with a single non-array child', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Solo", Flex(Button("Go"), "sm", "center", "center"))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should render the single child button', () => {
+   expect(flexEl?.querySelectorAll('button.wiki-page-app-button')).to.have.lengthOf(1);
   });
  });
 });

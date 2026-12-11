@@ -6,30 +6,179 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  e2e:
+  e2e-plan-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_e2e: ${{ steps.plan.outputs.has_e2e }}
+      slice_count: ${{ steps.plan.outputs.slice_count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      
-      - name: Install Devbox
-        uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
-          enable-cache: 'false'
-      
-      - name: Run E2E tests
-        run: devbox run e2e:test
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Compute affected E2E matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="origin/${BASE_BRANCH}"
+            MATRIX=$(bun run tools/nx-plugin/cli.ts plan --base="$BASE_REF" --format=github-e2e-matrix --max-shards=8)
+            bun run tools/nx-plugin/cli.ts plan --base="$BASE_REF"
+          else
+            MATRIX=$(bun run tools/nx-plugin/cli.ts plan --all --format=github-e2e-matrix --max-shards=8)
+          fi
+          COUNT=$(echo "$MATRIX" | jq '.include | length')
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "slice_count=$COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Go modules and Bun store (static)
+        if: steps.plan.outputs.has_e2e == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-e2e-deps-${{ hashFiles('go.sum', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-e2e-deps-
+
+      - name: Cache Go build cache (rolling)
+        if: steps.plan.outputs.has_e2e == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-go-build-e2e-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-e2e-${{ hashFiles('go.sum') }}-
+            ${{ runner.os }}-go-build-
+
+      - name: Build fast E2E binary
+        if: steps.plan.outputs.has_e2e == 'true'
+        run: ./scripts/build_e2e.sh linux amd64
+
+      - name: Upload E2E binary artifact
+        if: steps.plan.outputs.has_e2e == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simple-wiki-e2e-binary
+          path: simple_wiki-linux-amd64
+          retention-days: 1
+
+  e2e-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [e2e-plan-and-build]
+    if: needs.e2e-plan-and-build.outputs.has_e2e == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.e2e-plan-and-build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Cache Bun store (static)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Download prebuilt E2E binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: simple-wiki-e2e-binary
+          path: .
+
+      - name: Install workspace JS dependencies
+        run: |
+          chmod +x simple_wiki-linux-amd64
+          bun install --frozen-lockfile --ignore-scripts
+
+      - name: Run E2E shard (${{ matrix.name }})
         env:
           CI: 'true'
+          E2E_SKIP_BUILD: 'true'
+          SLICES: ${{ join(matrix.slices, ',') }}
+        run: |
+          set -euo pipefail
+          CHROMIUM_BIN="$(./scripts/resolve_chromium.sh || true)"
+          if [ -z "$CHROMIUM_BIN" ]; then
+            ./node_modules/.bin/playwright install chromium
+          else
+            export CHROMIUM_BIN
+          fi
+          bun run tools/nx-plugin/cli.ts run-slices --slices="$SLICES" --parallel=2
 
       - name: Upload test artifacts on failure
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: e2e-test-artifacts
+          name: e2e-test-artifacts-${{ strategy.job-index }}
           path: |
             e2e/test-results/
             e2e/playwright-report/
           retention-days: 7
+
+  # Stable required-check gate matching the main branch ruleset ("e2e") and
+  # dependabot-automerge.yml. Succeeds immediately when zero E2E slices are affected.
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [e2e-plan-and-build, e2e-shard]
+    if: always()
+    steps:
+      - name: Verify E2E outcome
+        env:
+          PLAN_RESULT: ${{ needs.e2e-plan-and-build.result }}
+          HAS_E2E: ${{ needs.e2e-plan-and-build.outputs.has_e2e }}
+          SHARD_RESULT: ${{ needs.e2e-shard.result }}
+          SLICE_COUNT: ${{ needs.e2e-plan-and-build.outputs.slice_count }}
+        run: |
+          set -euo pipefail
+          if [ "$PLAN_RESULT" != "success" ]; then
+            echo "e2e-plan-and-build failed ($PLAN_RESULT)" >&2
+            exit 1
+          fi
+          if [ "$HAS_E2E" != "true" ]; then
+            echo "No E2E slices affected by this change — skipping E2E cleanly."
+            exit 0
+          fi
+          if [ "$SHARD_RESULT" != "success" ]; then
+            echo "E2E failed: e2e-shard=$SHARD_RESULT" >&2
+            exit 1
+          fi
+          echo "All $SLICE_COUNT affected E2E shard(s) passed."

@@ -519,11 +519,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
         background: rgba(255, 255, 255, 0.08);
       }
 
-      .composer textarea {
+      .composer .composer-input {
         flex: 1;
         min-width: 0;
         width: 100%;
-        resize: none;
         border: none;
         border-radius: 0;
         background: transparent;
@@ -531,13 +530,32 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
         padding: 8px 4px;
         font-size: 0.9rem;
         font-family: inherit;
+        line-height: 1.4;
         min-height: 44px;
         max-height: 120px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
         outline: none;
         box-sizing: border-box;
-        -webkit-appearance: none;
         -webkit-tap-highlight-color: transparent;
         touch-action: manipulation;
+      }
+
+      .composer .composer-input[data-empty="true"]::before {
+        content: attr(data-placeholder);
+        color: var(--color-text-muted);
+        pointer-events: none;
+      }
+
+      .composer .composer-input.disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .attachment-chip.uploading {
+        color: var(--color-text-muted);
+        font-style: italic;
       }
 
       .composer:focus-within {
@@ -737,10 +755,15 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  declare _attachUploadError: string | null;
 
  @state()
+ declare _uploadingCount: number;
+
+ @state()
  declare _dragOver: boolean;
 
  private pendingMessage: string | null = null;
  private readonly messagesById = new Map<string, ChatMessageState>();
+ private readonly pendingToolCallsByMsgId = new Map<string, ToolCallState[]>();
+ private readonly pendingPlansByMsgId = new Map<string, PlanEntryState[]>();
  private streamSubscription: AbortController | undefined;
  private statusPollTimer: ReturnType<typeof setInterval> | undefined;
  private readonly chatClient: Client<typeof ChatService>;
@@ -778,6 +801,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._pendingAttachments = [];
   this._attachMenuOpen = false;
   this._attachUploadError = null;
+  this._uploadingCount = 0;
   this._dragOver = false;
   this._hasDraftText = false;
   this.chatClient = createClient(ChatService, getGrpcWebTransport());
@@ -921,7 +945,12 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
       ${sharedStyles}
       ${this._renderFab()}
 
-      <div id="chat-panel" class="panel force-dark ${this.drawerOpen ? 'open' : ''}" ?inert=${!this.drawerOpen}>
+      <div
+        id="chat-panel"
+        class="panel force-dark ${this.drawerOpen ? 'open' : ''}"
+        ?inert=${!this.drawerOpen}
+        @paste=${this._handlePaste}
+      >
         <div class="panel-header">
           <span class="panel-title">${this.persona}</span>
           <agent-selector
@@ -1021,7 +1050,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
           @dragleave=${this._handleDragLeave}
           @drop=${this._handleDrop}
         >
-          ${this._pendingAttachments.length > 0
+          ${this._pendingAttachments.length > 0 || this._uploadingCount > 0
     ? html`<div class="attachment-chips" role="list" aria-label="Pending attachments">
                 ${this._pendingAttachments.map(
      (a, i) => html`
@@ -1039,6 +1068,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
                   </div>
                 `,
     )}
+                ${this._uploadingCount > 0
+     ? html`<div class="attachment-chip uploading" role="status">Uploading…</div>`
+     : nothing}
               </div>`
     : nothing}
           ${this._attachUploadError
@@ -1101,19 +1133,34 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
                     >
                       <i class="fa-solid fa-camera" aria-hidden="true"></i> Camera
                     </button>
+                    ${this._supportsClipboardRead()
+      ? html`<button
+                      class="attach-menu-item"
+                      role="menuitem"
+                      @click=${this._handleMenuPasteClipboard}
+                    >
+                      <i class="fa-solid fa-paste" aria-hidden="true"></i> Paste from clipboard
+                    </button>`
+      : nothing}
                   </div>`
     : nothing}
             </button>
-            <textarea
-              placeholder="${placeholder}"
-              maxlength="${MAX_INPUT_LENGTH}"
-              rows="2"
+            <div
+              class="composer-input ${!inputEnabled ? 'disabled' : ''}"
+              role="textbox"
+              aria-multiline="true"
+              aria-label="Message input"
+              aria-disabled=${!inputEnabled ? 'true' : 'false'}
+              contenteditable=${inputEnabled ? 'true' : 'false'}
+              tabindex=${inputEnabled ? '0' : '-1'}
+              data-placeholder="${placeholder}"
+              data-empty=${this._hasDraftText ? 'false' : 'true'}
               enterkeyhint="send"
-              ?disabled=${!inputEnabled}
               @keydown=${this._handleKeydown}
+              @beforeinput=${this._handleBeforeInput}
               @paste=${this._handlePaste}
               @input=${this._handleComposerInput}
-            ></textarea>
+            ></div>
            ${this._hasDraftText || this._pendingAttachments.length > 0
     ? html`<button
             class="send-button"
@@ -1162,15 +1209,79 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._fabVisible = visible;
  }
 
+ private _getComposerInput(): HTMLElement | null {
+  return this.shadowRoot?.querySelector<HTMLElement>('.composer-input') ?? null;
+ }
+
+ private _getComposerText(): string {
+  const el = this._getComposerInput();
+  if (!el) return '';
+  return (el.innerText ?? el.textContent ?? '').replaceAll('\u00A0', ' ');
+ }
+
+ private _setComposerText(text: string): void {
+  const el = this._getComposerInput();
+  if (!el) return;
+  el.textContent = text;
+  this._hasDraftText = text.trim() !== '';
+ }
+
  private _handleKeydown(e: KeyboardEvent) {
+  if (!this._chatAvailable) return;
   if (e.key === 'Enter' && !e.shiftKey) {
    e.preventDefault();
    void this.sendMessage();
   }
  }
 
- private _handleComposerInput(e: Event) {
-  this._hasDraftText = e.target instanceof HTMLTextAreaElement && e.target.value.trim() !== '';
+ private _handleBeforeInput(e: InputEvent) {
+  if (!this._chatAvailable) {
+   e.preventDefault();
+   return;
+  }
+  const files = extractClipboardFiles(e.dataTransfer);
+  if (files.length > 0) {
+   e.preventDefault();
+   void this._uploadFiles(files);
+  }
+ }
+
+ private _handleComposerInput() {
+  const el = this._getComposerInput();
+  if (!el) return;
+
+  // Android IMEs (e.g. Gboard) may insert an <img src="data:image/..."> node
+  // directly into contenteditable instead of populating ClipboardEvent.files.
+  const embeddedImages = Array.from(el.querySelectorAll('img'));
+  if (embeddedImages.length > 0) {
+   const extracted: File[] = [];
+   for (const img of embeddedImages) {
+    const src = img.getAttribute('src') ?? '';
+    const file = dataUrlToFile(src);
+    if (file) {
+     extracted.push(file);
+    }
+    img.remove();
+   }
+   if (extracted.length > 0) {
+    void this._uploadFiles(extracted);
+   }
+  }
+
+  let text = this._getComposerText();
+  if (text.length > MAX_INPUT_LENGTH) {
+   text = text.slice(0, MAX_INPUT_LENGTH);
+   el.textContent = text;
+   placeCaretAtEnd(el, this.shadowRoot);
+  }
+  if (text.trim() === '') {
+   this._hasDraftText = false;
+   if (text === '' && el.innerHTML !== '') {
+    el.innerHTML = '';
+   }
+  } else {
+   this._hasDraftText = true;
+  }
  }
 
  private _focusTextarea(e: Event) {
@@ -1192,9 +1303,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   * ("make me a pomodoro" → new page + link).
   */
  private _handleMakeAppSuggestion() {
-  const textarea = this.shadowRoot?.querySelector('textarea');
-  if (!textarea) return;
-  textarea.value = `Make an app for this page ("${this.page || 'this page'}") — attach it above this page's existing content; keep the page's prose.`;
+  if (!this._getComposerInput()) return;
+  this._setComposerText(`Make an app for this page ("${this.page || 'this page'}") — attach it above this page's existing content; keep the page's prose.`);
   void this.sendMessage();
  }
 
@@ -1417,6 +1527,37 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   input?.click();
  }
 
+ private _supportsClipboardRead(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
+ }
+
+ private async _handleMenuPasteClipboard(e: Event) {
+  e.stopPropagation();
+  this._closeAttachMenu();
+  if (!this._supportsClipboardRead()) return;
+
+  this._attachUploadError = null;
+  try {
+   const clipboardItems = await navigator.clipboard.read();
+   const files: File[] = [];
+   for (const item of clipboardItems) {
+    const imageType = item.types.find((t) => t.startsWith('image/'));
+    if (imageType) {
+     // eslint-disable-next-line no-await-in-loop -- clipboard items are read sequentially
+     const blob = await item.getType(imageType);
+     files.push(new File([blob], '', { type: imageType }));
+    }
+   }
+   if (files.length === 0) {
+    this._attachUploadError = 'No image found on clipboard';
+    return;
+   }
+   await this._uploadFiles(files);
+  } catch (err) {
+   this._attachUploadError = err instanceof Error ? err.message : 'Unable to read clipboard';
+  }
+ }
+
  private _handleFileInputChange(e: Event) {
   if (!(e.target instanceof HTMLInputElement)) return;
   const files = e.target.files;
@@ -1427,22 +1568,39 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private _handlePaste(e: ClipboardEvent) {
-  const items = e.clipboardData?.items;
-  if (!items) return;
+  if (e.defaultPrevented || !this._chatAvailable) return;
 
-  const files: File[] = [];
-  for (const item of items) {
-   if (item.kind === 'file') {
-    const file = item.getAsFile();
-    if (file) {
-     files.push(file);
-    }
-   }
-  }
-
+  const files = extractClipboardFiles(e.clipboardData);
   if (files.length > 0) {
    e.preventDefault();
    void this._uploadFiles(files);
+   return;
+  }
+
+  // Fallback for clipboards that place an inline data:image/... <img> in text/html
+  const htmlData = e.clipboardData?.getData?.('text/html') ?? '';
+  if (htmlData) {
+   const htmlImages = extractDataUrlImagesFromHtml(htmlData);
+   if (htmlImages.length > 0) {
+    e.preventDefault();
+    void this._uploadFiles(htmlImages);
+    return;
+   }
+  }
+
+  // Strip rich HTML formatting when pasting plain text into the contenteditable composer
+  const composerInput = this._getComposerInput();
+  if (composerInput && e.target instanceof Node && composerInput.contains(e.target)) {
+   const plainText = e.clipboardData?.getData?.('text/plain') ?? '';
+   if (plainText) {
+    e.preventDefault();
+    const currentLen = this._getComposerText().length;
+    const remaining = Math.max(0, MAX_INPUT_LENGTH - currentLen);
+    if (remaining > 0) {
+     insertPlainTextAtCaret(composerInput, plainText.slice(0, remaining), this.shadowRoot);
+     this._hasDraftText = this._getComposerText().trim() !== '';
+    }
+   }
   }
  }
 
@@ -1472,17 +1630,22 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
  private async _uploadFiles(files: File[]) {
   this._attachUploadError = null;
+  this._uploadingCount += files.length;
   const results: ChatAttachment[] = [];
 
-  for (const file of files) {
-   try {
-    // eslint-disable-next-line no-await-in-loop -- sequential uploads provide per-file error recovery; parallelising would change behaviour
-    const attachment = await uploadChatAttachment(file);
-    results.push(attachment);
-   } catch (err) {
-    this._attachUploadError = err instanceof Error ? err.message : 'Upload failed';
-    // Continue with successfully uploaded files
+  try {
+   for (const file of files) {
+    try {
+     // eslint-disable-next-line no-await-in-loop -- sequential uploads provide per-file error recovery; parallelising would change behaviour
+     const attachment = await uploadChatAttachment(file);
+     results.push(attachment);
+    } catch (err) {
+     this._attachUploadError = err instanceof Error ? err.message : 'Upload failed';
+     // Continue with successfully uploaded files
+    }
    }
+  } finally {
+   this._uploadingCount = Math.max(0, this._uploadingCount - files.length);
   }
 
   if (results.length > 0) {
@@ -1509,10 +1672,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private async sendMessage() {
-  const textarea = this.shadowRoot?.querySelector('textarea');
-  if (!textarea) return;
+  const composerInput = this._getComposerInput();
+  if (!composerInput) return;
 
-  const textContent = textarea.value.trim();
+  const textContent = this._getComposerText().trim();
   const attachments = this._pendingAttachments;
 
   if (!textContent && attachments.length === 0) return;
@@ -1521,7 +1684,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
   if (!content) return;
 
-  textarea.value = '';
+  composerInput.innerHTML = '';
   this._hasDraftText = false;
   const sentAttachments = this._pendingAttachments;
   this._pendingAttachments = [];
@@ -1871,6 +2034,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  private clearVisibleChat(): void {
   this.messages = [];
   this.messagesById.clear();
+  this.pendingToolCallsByMsgId.clear();
+  this.pendingPlansByMsgId.clear();
   this.waitingForAssistant = false;
   this.turnActive = false;
   this.lastTurnOutcome = '';
@@ -1879,13 +2044,16 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private async addMessage(msg: ChatMessage): Promise<void> {
+  const visibleContent = msg.content.replaceAll('\u200B', '').trim();
   let renderedHtml = '';
-  if (msg.sender === Sender.ASSISTANT) {
+  if (msg.sender === Sender.ASSISTANT && visibleContent !== '') {
    try {
     renderedHtml = await this.markdownRenderer.renderMarkdown(msg.content, this.page);
    } catch {
     // Fall back to raw content on render failure
    }
+   this.waitingForAssistant = false;
+  } else if (msg.sender === Sender.ASSISTANT) {
    this.waitingForAssistant = false;
   }
 
@@ -1893,30 +2061,55 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   const fallbackSenderName = msg.sender === Sender.ASSISTANT ? this.persona : '';
   const senderName = msg.senderName || fallbackSenderName;
 
-  const msgState: ChatMessageState = {
-   id: msg.id,
-   sender: msg.sender,
-   content: msg.content,
-   renderedHtml,
-   timestamp,
-   senderName,
-   agentDisplayName: msg.agentDisplayName,
-   systemEvent: false,
-   replyToId: msg.replyToId,
-   backgroundTask: null,
-   reactions: groupReactions(msg.reactions),
-   edited: false,
-   sequence: msg.sequence,
-   toolCalls: [],
-   plan: [],
-  };
+  const bufferedToolCalls = this.pendingToolCallsByMsgId.get(msg.id) ?? [];
+  if (bufferedToolCalls.length > 0) {
+   this.pendingToolCallsByMsgId.delete(msg.id);
+  }
+  const bufferedPlan = this.pendingPlansByMsgId.get(msg.id) ?? [];
+  if (bufferedPlan.length > 0) {
+   this.pendingPlansByMsgId.delete(msg.id);
+  }
 
   const existing = this.messagesById.get(msg.id);
   if (existing) {
-   // Update in-place for duplicate (replay) messages
-   Object.assign(existing, msgState);
+   // Update in-place for duplicate (replay) messages while preserving
+   // already-attached tool calls, plans, and background task state.
+   let mergedToolCalls = existing.toolCalls;
+   for (const tc of bufferedToolCalls) {
+    mergedToolCalls = this.upsertToolCallList(mergedToolCalls, tc);
+   }
+   Object.assign(existing, {
+    sender: msg.sender,
+    content: msg.content,
+    renderedHtml,
+    timestamp,
+    senderName,
+    agentDisplayName: msg.agentDisplayName,
+    replyToId: msg.replyToId,
+    reactions: groupReactions(msg.reactions),
+    sequence: msg.sequence,
+    toolCalls: mergedToolCalls,
+    plan: bufferedPlan.length > 0 ? bufferedPlan : existing.plan,
+   });
    this.messages = [...this.messages]; // trigger re-render
   } else {
+   const msgState: ChatMessageState = {
+    id: msg.id,
+    sender: msg.sender,
+    content: msg.content,
+    renderedHtml,
+    timestamp,
+    senderName,
+    agentDisplayName: msg.agentDisplayName,
+    systemEvent: false,
+    replyToId: msg.replyToId,
+    backgroundTask: null,
+    reactions: groupReactions(msg.reactions),
+    edited: false,
+    sequence: msg.sequence,
+    toolCalls: bufferedToolCalls,
+    plan: bufferedPlan,
+   };
    this.messagesById.set(msg.id, msgState);
    this.messages = [...this.messages, msgState];
   }
@@ -1931,8 +2124,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   const msg = this.messagesById.get(messageId);
   if (!msg) return;
 
+  const visibleContent = newContent.replaceAll('\u200B', '').trim();
   let renderedHtml = '';
-  if (msg.sender === Sender.ASSISTANT) {
+  if (msg.sender === Sender.ASSISTANT && visibleContent !== '') {
    try {
     renderedHtml = await this.markdownRenderer.renderMarkdown(newContent, this.page);
    } catch {
@@ -1957,6 +2151,26 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   }
  }
 
+ private upsertToolCallList(list: ToolCallState[], incoming: ToolCallState): ToolCallState[] {
+  const isTerminal = incoming.status === 'completed' || incoming.status === 'failed';
+  const existing = list.find((tc) => tc.toolCallId === incoming.toolCallId);
+  if (existing) {
+   // ACP tool-call updates are partial: preserve earlier non-empty fields.
+   existing.title = incoming.title || existing.title;
+   existing.status = incoming.status || existing.status;
+   existing.kind = incoming.kind || existing.kind;
+   existing.detail = incoming.detail || existing.detail;
+   if (incoming.arguments) existing.arguments = incoming.arguments;
+   if (incoming.result) existing.result = incoming.result;
+   if (incoming.errorMessage) existing.errorMessage = incoming.errorMessage;
+   if (isTerminal && existing.completedAtMs === null) {
+    existing.completedAtMs = Date.now();
+   }
+   return [...list];
+  }
+  return [...list, incoming];
+ }
+
  private async updateToolCall(
   messageId: string,
   toolCallId: string,
@@ -1968,39 +2182,29 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   result = '',
   errorMessage = '',
  ): Promise<void> {
-  const msg = this.messagesById.get(messageId);
-  if (!msg) return;
-
   const isTerminal = status === 'completed' || status === 'failed';
-  const existing = msg.toolCalls.find((tc) => tc.toolCallId === toolCallId);
-  if (existing) {
-   // ACP tool-call updates are partial: a status-only update carries empty
-   // title/kind/detail. Preserve the last non-empty values so the detail the
-   // initial notification provided doesn't vanish when the call completes.
-   existing.title = title || existing.title;
-   existing.status = status || existing.status;
-   existing.kind = kind || existing.kind;
-   existing.detail = detail || existing.detail;
-   if (toolArgs) existing.arguments = toolArgs;
-   if (result) existing.result = result;
-   if (errorMessage) existing.errorMessage = errorMessage;
-   // Preserve the original startedAtMs — do not overwrite it
-   // Record completion time when the task reaches a terminal state
-   if (isTerminal && existing.completedAtMs === null) {
-    existing.completedAtMs = Date.now();
-   }
-   msg.toolCalls = [...msg.toolCalls];
-  } else {
-   const entry: ToolCallState = {
-    toolCallId, title, status, kind, detail,
-    startedAtMs: Date.now(),
-    completedAtMs: isTerminal ? Date.now() : null,
-   };
-   if (toolArgs) entry.arguments = toolArgs;
-   if (result) entry.result = result;
-   if (errorMessage) entry.errorMessage = errorMessage;
-   msg.toolCalls = [...msg.toolCalls, entry];
+  const entry: ToolCallState = {
+   toolCallId,
+   title,
+   status,
+   kind,
+   detail,
+   startedAtMs: Date.now(),
+   completedAtMs: isTerminal ? Date.now() : null,
+  };
+  if (toolArgs) entry.arguments = toolArgs;
+  if (result) entry.result = result;
+  if (errorMessage) entry.errorMessage = errorMessage;
+
+  const msg = this.messagesById.get(messageId);
+  if (!msg) {
+   // Buffer tool calls that arrive while addMessage is still awaiting renderMarkdown.
+   const buffered = this.pendingToolCallsByMsgId.get(messageId) ?? [];
+   this.pendingToolCallsByMsgId.set(messageId, this.upsertToolCallList(buffered, entry));
+   return;
   }
+
+  msg.toolCalls = this.upsertToolCallList(msg.toolCalls, entry);
   this.messages = [...this.messages];
 
   if (!this.userHasScrolled) {
@@ -2019,7 +2223,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
  private updatePlan(messageId: string, entries: PlanEntryState[]): void {
   const msg = this.messagesById.get(messageId);
-  if (!msg) return;
+  if (!msg) {
+   this.pendingPlansByMsgId.set(messageId, entries);
+   return;
+  }
   msg.plan = entries;
   this.messages = [...this.messages];
  }
@@ -2047,9 +2254,117 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private focusInput(): void {
-  const textarea = this.shadowRoot?.querySelector('textarea');
-  textarea?.focus();
+  const composerInput = this._getComposerInput();
+  if (composerInput && this._chatAvailable) {
+   composerInput.focus();
+  }
  }
+}
+
+export function extractClipboardFiles(dt: DataTransfer | null | undefined): File[] {
+ if (!dt) return [];
+ const files: File[] = [];
+ if (dt.items) {
+  for (const item of Array.from(dt.items)) {
+   if (item.kind === 'file') {
+    const file = item.getAsFile();
+    if (file) {
+     files.push(file);
+    }
+   }
+  }
+ }
+ if (files.length === 0 && dt.files && dt.files.length > 0) {
+  return Array.from(dt.files);
+ }
+ return files;
+}
+
+export function dataUrlToFile(dataUrl: string): File | null {
+ const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+ if (!match) return null;
+ const mimeType = match[1]!.toLowerCase();
+ const base64 = match[2]!.replaceAll(/\s+/g, '');
+ try {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+   bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], '', { type: mimeType });
+ } catch {
+  return null;
+ }
+}
+
+function extractDataUrlImagesFromHtml(htmlContent: string): File[] {
+ const files: File[] = [];
+ const prefix = 'data:image/';
+ const lower = htmlContent.toLowerCase();
+ let searchFrom = 0;
+
+ while (searchFrom < lower.length) {
+  const start = lower.indexOf(prefix, searchFrom);
+  if (start === -1) break;
+  // Data URLs in HTML attributes terminate at quote, whitespace, or tag close.
+  let end = start + prefix.length;
+  while (end < htmlContent.length) {
+   const ch = htmlContent[end];
+   if (ch === '"' || ch === "'" || ch === '>' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+    break;
+   }
+   end += 1;
+  }
+  const candidate = htmlContent.slice(start, end);
+  const file = dataUrlToFile(candidate);
+  if (file) {
+   files.push(file);
+  }
+  searchFrom = end;
+ }
+
+ return files;
+}
+
+function getShadowSelection(root: ShadowRoot | null): Selection | null {
+ if (root) {
+  const getSel: unknown = Reflect.get(root, 'getSelection');
+  if (typeof getSel === 'function') {
+   const sel: unknown = Reflect.apply(getSel, root, []);
+   if (sel instanceof Selection) {
+    return sel;
+   }
+  }
+ }
+ return window.getSelection();
+}
+
+function insertPlainTextAtCaret(target: HTMLElement, text: string, root: ShadowRoot | null): void {
+ const selection = getShadowSelection(root);
+ if (selection && selection.rangeCount > 0) {
+  const range = selection.getRangeAt(0);
+  if (target.contains(range.commonAncestorContainer)) {
+   range.deleteContents();
+   const textNode = document.createTextNode(text);
+   range.insertNode(textNode);
+   range.setStartAfter(textNode);
+   range.collapse(true);
+   selection.removeAllRanges();
+   selection.addRange(range);
+   return;
+  }
+ }
+ target.appendChild(document.createTextNode(text));
+}
+
+function placeCaretAtEnd(target: HTMLElement, root: ShadowRoot | null): void {
+ const selection = getShadowSelection(root);
+ if (!selection) return;
+ const range = document.createRange();
+ range.selectNodeContents(target);
+ range.collapse(false);
+ selection.removeAllRanges();
+ selection.addRange(range);
 }
 
 function isAbortError(err: unknown): boolean {

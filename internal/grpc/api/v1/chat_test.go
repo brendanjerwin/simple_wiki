@@ -2620,6 +2620,53 @@ var _ = Describe("ChatService", func() {
 			})
 		})
 
+		When("replaying existing messages with stored tool calls and plan", func() {
+			var streamServer *mockChatStreamServer
+
+			BeforeEach(func() {
+				chatManager.messages["replay-tc-page"] = []*chatbuffer.Message{
+					{
+						ID:      "msg-hist",
+						Sender:  "assistant",
+						Content: "All set.",
+						Page:    "replay-tc-page",
+						ToolCalls: []chatbuffer.ToolCallEvent{
+							{
+								MessageID:  "msg-hist",
+								ToolCallID: "tc-hist-1",
+								Title:      "GetFrontmatter",
+								Status:     "completed",
+								Kind:       "read",
+								Detail:     "pantry_inventory",
+							},
+						},
+						Plan: []chatbuffer.PlanEntry{
+							{Content: "Update pantry", Status: "completed", Priority: "high"},
+						},
+					},
+				}
+				streamServer = &mockChatStreamServer{}
+				go func() {
+					_ = server.SubscribeChat(
+						&apiv1.SubscribeChatRequest{Page: "replay-tc-page"},
+						streamServer,
+					)
+				}()
+				Eventually(streamServer.GetEventCount, "1s", "10ms").Should(BeNumerically(">=", 3))
+				streamServer.contextDone = true
+			})
+
+			It("should replay the message, its tool calls, and its plan in order", func() {
+				events := streamServer.GetEvents()
+				Expect(events).To(HaveLen(3))
+				Expect(events[0].GetNewMessage().GetId()).To(Equal("msg-hist"))
+				Expect(events[1].GetToolCall().GetToolCallId()).To(Equal("tc-hist-1"))
+				Expect(events[1].GetToolCall().GetTitle()).To(Equal("GetFrontmatter"))
+				Expect(events[2].GetPlan().GetEntries()).To(HaveLen(1))
+				Expect(events[2].GetPlan().GetEntries()[0].GetContent()).To(Equal("Update pantry"))
+			})
+		})
+
 		When("receiving a permission request event", func() {
 			var streamServer *mockChatStreamServer
 

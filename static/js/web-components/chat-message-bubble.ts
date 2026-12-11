@@ -592,7 +592,11 @@ export class ChatMessageBubble extends LitElement {
     bubbleClass = isUser ? 'user' : 'assistant';
   }
 
-  const { reasoningHtml, bodyHtml } = this._splitReasoningFromRenderedHtml();
+  const { reasoningHtml, bodyHtml, extracted } = this._splitReasoningFromRenderedHtml();
+  const visibleContent = this.content.replaceAll('\u200B', '').trim();
+  const hasReasoning = Boolean(reasoningHtml || this.reasoning);
+  const showBodyContent = Boolean(bodyHtml) || (!extracted && visibleContent !== '');
+  const isStreamingReasoningOnly = hasReasoning && !showBodyContent;
 
   return html`
       ${this.replyToId
@@ -610,12 +614,14 @@ export class ChatMessageBubble extends LitElement {
         ${this.senderName
     ? html`<div class="sender-name">${this.senderName}</div>`
     : nothing}
-        ${this._renderReasoningChannel(reasoningHtml)}
-        <div class="content">
-          ${bodyHtml
-    ? unsafeHTML(bodyHtml)
-    : html`${this.content}`}
-        </div>
+        ${this._renderReasoningChannel(reasoningHtml, isStreamingReasoningOnly)}
+        ${showBodyContent
+    ? html`<div class="content">
+            ${bodyHtml
+       ? unsafeHTML(bodyHtml)
+       : html`${visibleContent}`}
+          </div>`
+    : nothing}
         ${this._renderAgentLabel()}
         ${this._renderToolCalls()}
         ${this._renderBackgroundTask()}
@@ -902,35 +908,37 @@ export class ChatMessageBubble extends LitElement {
    `;
   }
 
-  private _splitReasoningFromRenderedHtml(): { reasoningHtml: string; bodyHtml: string } {
-   if (!this.renderedHtml || !this.renderedHtml.includes('<details')) {
-    return { reasoningHtml: '', bodyHtml: this.renderedHtml };
+  private _splitReasoningFromRenderedHtml(): { reasoningHtml: string; bodyHtml: string; extracted: boolean } {
+   const sourceHtml = this.renderedHtml || (this.content.includes('<details') ? this.content : '');
+   if (!sourceHtml || !sourceHtml.includes('<details')) {
+    return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
    }
    try {
-    const doc = new DOMParser().parseFromString(this.renderedHtml, 'text/html');
+    const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
     const firstEl = doc.body.firstElementChild;
     if (!firstEl || firstEl.tagName.toLowerCase() !== 'details') {
-     return { reasoningHtml: '', bodyHtml: this.renderedHtml };
+     return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
     }
     const summary = firstEl.querySelector('summary');
     const summaryText = summary?.textContent?.trim().toLowerCase() ?? '';
     if (!summaryText.startsWith('thinking') && !summaryText.startsWith('reasoning')) {
-     return { reasoningHtml: '', bodyHtml: this.renderedHtml };
+     return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
     }
     summary?.remove();
     const reasoningHtml = firstEl.innerHTML.trim();
     firstEl.remove();
-    return { reasoningHtml, bodyHtml: doc.body.innerHTML.trim() };
+    return { reasoningHtml, bodyHtml: doc.body.innerHTML.trim(), extracted: true };
    } catch {
-    return { reasoningHtml: '', bodyHtml: this.renderedHtml };
+    return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
    }
   }
 
-  private _renderReasoningChannel(extractedHtml: string) {
+  private _renderReasoningChannel(extractedHtml: string, openByDefault = false) {
    if (!extractedHtml && !this.reasoning) return nothing;
+   const label = openByDefault ? '💭 Thinking…' : '💭 Reasoning';
    return html`
-      <details class="reasoning-channel">
-        <summary class="reasoning-summary">💭 Reasoning</summary>
+      <details class="reasoning-channel" ?open=${openByDefault}>
+        <summary class="reasoning-summary">${label}</summary>
         <div class="reasoning-body">
           ${extractedHtml ? unsafeHTML(extractedHtml) : html`${this.reasoning}`}
         </div>
