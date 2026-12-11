@@ -127,6 +127,33 @@ function decodeBase64Utf8(encoded: string): string {
  return new TextDecoder('utf-8').decode(bytes);
 }
 
+/** Returns true when an event originates inside a zoomable Leaflet map container. */
+function isInsideZoomableMap(event: Event): boolean {
+ return event.composedPath().some(
+  (node) => node instanceof Element
+   && (node.classList.contains('leaflet-container') || node.tagName.toLowerCase() === 'wiki-map'),
+ );
+}
+
+/** Returns true when a touchmove event represents a multi-finger or Safari pinch scale gesture. */
+function isMultiTouchZoomEvent(event: Event): boolean {
+ if (typeof TouchEvent !== 'undefined' && event instanceof TouchEvent && event.touches.length > 1) {
+  return true;
+ }
+ if ('touches' in event) {
+  const touches: unknown = Reflect.get(event, 'touches');
+  if (touches != null && typeof touches === 'object' && 'length' in touches) {
+   const len: unknown = Reflect.get(touches, 'length');
+   if (typeof len === 'number' && len > 1) return true;
+  }
+ }
+ if ('scale' in event) {
+  const scale: unknown = Reflect.get(event, 'scale');
+  if (typeof scale === 'number' && scale !== 1) return true;
+ }
+ return false;
+}
+
 
 /**
  * An page app rendered from the page's OpenUI Lang program.
@@ -141,6 +168,21 @@ export class WikiPageAppHost extends LitElement {
       }
       :host([inline]) {
         margin: 0.75rem 0;
+      }
+      :host([bare]) {
+        margin-bottom: 0;
+        touch-action: pan-x pan-y;
+        -webkit-touch-callout: none;
+      }
+      :host([bare]) button {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      :host([bare]) input,
+      :host([bare]) select,
+      :host([bare]) textarea {
+        font-size: max(16px, 1rem);
       }
       .wiki-page-app-app {
         position: relative;
@@ -232,6 +274,10 @@ export class WikiPageAppHost extends LitElement {
  @property({ type: Boolean, reflect: true })
  declare inline: boolean;
 
+ /** When true, renders in standalone bare app mode without wiki chrome or pinch-zoom gestures. */
+ @property({ type: Boolean, reflect: true })
+ declare bare: boolean;
+
  /** Optional UTF-8 base64-encoded OpenUI Lang source for inline embedded fences. */
  @property({ type: String, attribute: 'data-source-b64' })
  declare sourceB64: string;
@@ -302,11 +348,23 @@ export class WikiPageAppHost extends LitElement {
   }
   this.renderTick += 1;
  };
+ private bareZoomGuardAttached = false;
+ private readonly preventPinchGesture = (event: Event): void => {
+  if (isInsideZoomableMap(event)) return;
+  event.preventDefault();
+ };
+ private readonly preventMultiTouchZoom = (event: Event): void => {
+  if (isInsideZoomableMap(event)) return;
+  if (isMultiTouchZoomEvent(event)) {
+   event.preventDefault();
+  }
+ };
 
  constructor() {
   super();
   this.page = '';
   this.inline = false;
+  this.bare = false;
   this.sourceB64 = '';
   this.programSource = '';
   this.pageApp = null;
@@ -355,6 +413,7 @@ export class WikiPageAppHost extends LitElement {
   window.addEventListener('online', this.wakeOnline);
   document.addEventListener('visibilitychange', this.wakeVisible);
   window.addEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
+  this.syncBareZoomGuard();
   // Library templates render into this host's shadow DOM via
   // .wiki-page-app-body; the design system is included in static styles
   // below so theme variables + responsive rules apply to them.
@@ -376,6 +435,7 @@ export class WikiPageAppHost extends LitElement {
   window.removeEventListener('online', this.wakeOnline);
   document.removeEventListener('visibilitychange', this.wakeVisible);
   window.removeEventListener(PAGE_APP_STATE_SYNC_EVENT, this.handleSiblingStateSync);
+  this.detachBareZoomGuard();
   this.stopWatch?.();
   this.stopWatch = null;
   for (const unsub of this.unsubs) unsub();
@@ -390,6 +450,37 @@ export class WikiPageAppHost extends LitElement {
    window.clearTimeout(this.flushDebounceTimer);
    this.flushDebounceTimer = null;
   }
+ }
+
+ override updated(changedProperties: Map<PropertyKey, unknown>): void {
+  super.updated(changedProperties);
+  if (changedProperties.has('bare')) {
+   this.syncBareZoomGuard();
+  }
+ }
+
+ private syncBareZoomGuard(): void {
+  if (this.bare && this.isConnected) {
+   this.attachBareZoomGuard();
+  } else {
+   this.detachBareZoomGuard();
+  }
+ }
+
+ private attachBareZoomGuard(): void {
+  if (this.bareZoomGuardAttached) return;
+  this.bareZoomGuardAttached = true;
+  document.addEventListener('gesturestart', this.preventPinchGesture, { passive: false });
+  document.addEventListener('gesturechange', this.preventPinchGesture, { passive: false });
+  document.addEventListener('touchmove', this.preventMultiTouchZoom, { passive: false });
+ }
+
+ private detachBareZoomGuard(): void {
+  if (!this.bareZoomGuardAttached) return;
+  this.bareZoomGuardAttached = false;
+  document.removeEventListener('gesturestart', this.preventPinchGesture);
+  document.removeEventListener('gesturechange', this.preventPinchGesture);
+  document.removeEventListener('touchmove', this.preventMultiTouchZoom);
  }
 
  // ---------------------------------------------------------------------------
@@ -1065,7 +1156,7 @@ export class WikiPageAppHost extends LitElement {
   const rendered = this.runtime!.render(this.programSource, {});
   this.lastErrors = rendered.errors;
   this.lastDeclarations = rendered.stateDeclarations;
-  if (this.inline) {
+  if (this.inline || this.bare) {
    return html`<div class="wiki-page-app-body">${rendered.template}</div>
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;

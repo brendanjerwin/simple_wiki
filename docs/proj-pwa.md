@@ -123,7 +123,7 @@ Page apps (OpenUI Lang artifact pages) get first-class install support, **still 
 
 - `GET /<page>/bare` — bare-app URL mode: renders only the page app, no wiki chrome. 404 for pages without a page-app fence. `Cache-Control: no-store` (same staleness posture as wiki pages).
 - `GET /manifest.json?page=<identifier>` — per-app manifest: name from the page title (identifier as fallback), `start_url` = `/<page>/bare`, `scope: /<page>/`, `display: standalone`, the shared site icons. Page path scope keeps the installed app scoped to its own app surface rather than the whole wiki.
-- `<wiki-pwa-install>` (Lit) — Install button wired to `beforeinstallprompt`/`appinstalled`, per-platform "Add to Home Screen" instructions fallback, plus an "Open App" link to the bare URL on wiki pages. No service worker registration anywhere.
+- `<wiki-pwa-install>` (Lit) — On wiki pages, renders a subtle platform-labelled install link (`Install App` on Chrome, `Add to Home Screen` on iOS, `Add to Dock` on macOS Safari) to `/<page>/bare?install=1` in the compact page-app footer. On the bare page (`/<page>/bare`), renders zero install chrome during normal use and omits "Remove app"; when visited via `?install=1`, strips the query param and opens a modal dialog that drives Chrome's native `beforeinstallprompt` install dialog where supported or displays platform-specific manual steps (e.g. iOS Safari Share → Add to Home Screen). No service worker registration anywhere.
 
 **Decision:** the service worker the issue text mentions was NOT built. Manifest-only installability covers Chrome 93+/Safari 16.4+ and preserves the Zero Caching rule above; offline support remains a Future-Enhancement gate.
 

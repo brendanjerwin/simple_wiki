@@ -339,6 +339,18 @@ const MIC_GLYPH: SVGTemplateResult = svg`
   <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
 `;
 
+/** Combine speech recognition segments without gluing words together. */
+function appendSpeechSegment(accumulated: string, segment: string): string {
+ if (segment === '') return accumulated;
+ if (accumulated === '') return segment;
+ if (/\s$/.test(accumulated) || /^\s/.test(segment)) {
+  return accumulated + segment;
+ }
+ return `${accumulated} ${segment}`;
+}
+
+type MicSessionState = 'idle' | 'listening' | 'stopping';
+
 /**
  * `wiki-page-app-mic-button` — the interactive control behind the
  * `MicButton` component. Owns the full browser SpeechRecognition pipeline:
@@ -358,9 +370,16 @@ const MIC_GLYPH: SVGTemplateResult = svg`
  * absent (e.g. Firefox today): renders a visually disabled button with an
  * accessible tooltip — never throws, never blocks the rest of the app.
  *
- * Chrome caps a single recognition session at ~60 s and fires `onend`; this
- * element treats an unexpected `onend` while still nominally held as a natural
- * stop, sending whatever transcript was accumulated.
+ * iOS Safari / WebKit hardening:
+ * - Explicit SVG width/height prevents WebKit flex items from collapsing to 0×0.
+ * - Full-list rebuild in `onresult` prevents duplicate transcripts when iOS
+ *   re-emits cumulative results with `resultIndex = 0`.
+ * - Unfinalized interim text is preserved on natural stop because iOS often
+ *   fires `onend` without marking the final result `isFinal = true`.
+ * - Bounded safety stop timeout (`stopTimeoutMs`), stale-session identity
+ *   guards, synchronous `try/catch`, window pointerup capture, and
+ *   `visibilitychange`/`disconnectedCallback` cleanup ensure the button never
+ *   gets stuck in a listening state.
  */
 export class WikiPageAppMicButton extends LitElement {
  static override readonly styles = css`
@@ -371,23 +390,37 @@ export class WikiPageAppMicButton extends LitElement {
    gap: 4px;
   }
 
+  .mic-wrapper {
+   display: inline-flex;
+   flex-direction: column;
+   align-items: center;
+   gap: 4px;
+  }
+
   /* ── Square skeuomorphic button ─────────────────────────────────── */
   .mic-btn {
-   align-self: flex-start;
+   align-self: center;
    position: relative;
    width: 72px;
    height: 72px;
    padding: 0;
    border: none;
    border-radius: 14px;
-   /* Skeuomorphic gradient: brighter top-left → darker bottom-right */
+   -webkit-appearance: none;
+   appearance: none;
+   color: #ffffff;
+   /* Solid fallback before color-mix gradient for older WebKit builds */
+   background-color: var(--color-action-confirm, #007bff);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-confirm, #007bff) 85%, white),
     color-mix(in srgb, var(--color-action-confirm, #007bff) 75%, black)
    );
    cursor: pointer;
+   -webkit-user-select: none;
    user-select: none;
+   -webkit-touch-callout: none;
+   -webkit-tap-highlight-color: transparent;
    touch-action: none;
    transition: box-shadow 120ms ease, transform 100ms ease, background 120ms ease;
    font-family: inherit;
@@ -411,6 +444,7 @@ export class WikiPageAppMicButton extends LitElement {
 
   /* Hover: lifts slightly, stronger glow */
   .mic-btn:not(:disabled):hover {
+   background-color: var(--color-action-confirm-hover, #0056b3);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-confirm-hover, #0056b3) 85%, white),
@@ -445,6 +479,7 @@ export class WikiPageAppMicButton extends LitElement {
 
   /* Recording state: red gradient */
   .mic-btn[data-listening='true'] {
+   background-color: var(--color-action-danger, #dc3545);
    background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--color-action-danger, #dc3545) 85%, white),
@@ -463,30 +498,39 @@ export class WikiPageAppMicButton extends LitElement {
    width: 48px;
    height: 48px;
    border-radius: 50%;
-   background: color-mix(in srgb, white 12%, transparent);
+   background: rgba(255, 255, 255, 0.16);
    display: flex;
    align-items: center;
    justify-content: center;
-   color: color-mix(in srgb, white 95%, transparent);
+   color: #ffffff;
    box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, black 10%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
    transition: box-shadow 120ms ease;
    pointer-events: none;
+  }
+
+  /* Explicit SVG dimensions prevent iOS Safari/WebKit flex items from collapsing to 0x0. */
+  .mic-circle svg {
+   display: block;
+   width: 26px;
+   height: 26px;
+   flex-shrink: 0;
+   fill: currentColor;
   }
 
   /* ── Recording animation: pulsing ring on .mic-circle ───────────── */
   @keyframes mic-pulse {
    0%, 100% {
     box-shadow:
-     inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-     inset 0 -1px 0 color-mix(in srgb, black 10%, transparent),
-     0 0 0 0 color-mix(in srgb, var(--color-action-danger, #dc3545) 70%, transparent);
+     inset 0 1px 0 rgba(255, 255, 255, 0.22),
+     inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+     0 0 0 0 rgba(220, 53, 69, 0.7);
    }
    50% {
     box-shadow:
-     inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-     inset 0 -1px 0 color-mix(in srgb, black 10%, transparent),
+     inset 0 1px 0 rgba(255, 255, 255, 0.22),
+     inset 0 -1px 0 rgba(0, 0, 0, 0.12),
      0 0 0 10px transparent;
    }
   }
@@ -583,8 +627,15 @@ export class WikiPageAppMicButton extends LitElement {
  @property({ type: Boolean })
  declare interim: boolean;
 
+ /**
+  * Safety timeout after calling stop() before forcing cleanup when a browser
+  * (notably iOS Safari) fails to fire `onend`. Injectable for fast unit tests.
+  */
+ @property({ type: Number, attribute: 'stop-timeout-ms' })
+ declare stopTimeoutMs: number;
+
  @state()
- declare private isListening: boolean;
+ declare private sessionState: MicSessionState;
 
  @state()
  declare private interimText: string;
@@ -601,10 +652,14 @@ export class WikiPageAppMicButton extends LitElement {
  private recognition: SpeechRecognitionInstance | null = null;
  private aborted = false;
  private finalTranscript = '';
+ private latestInterimTranscript = '';
  /** True while a keyboard Space/Enter is physically held (hold mode). */
  private keyHeld = false;
+ /** Active touch/mouse pointer ID for hold mode window-level release tracking. */
+ private activePointerId: number | null = null;
  /** True after a permission-denial to prevent retry loops. */
  private permissionDenied = false;
+ private stopSafetyTimer: number | null = null;
 
  constructor() {
   super();
@@ -615,7 +670,8 @@ export class WikiPageAppMicButton extends LitElement {
   this.onResult = undefined;
   this.recognitionLang = undefined;
   this.interim = true;
-  this.isListening = false;
+  this.stopTimeoutMs = 1500;
+  this.sessionState = 'idle';
   this.interimText = '';
   this.statusMessage = undefined;
   this.statusKind = 'info';
@@ -626,22 +682,122 @@ export class WikiPageAppMicButton extends LitElement {
   return 'wiki-page-app-mic-button';
  }
 
+ private get isListening(): boolean {
+  return this.sessionState === 'listening';
+ }
+
  override connectedCallback(): void {
   super.connectedCallback();
   this.speechSupported = getSpeechRecognitionCtor() != null;
+  document.addEventListener('visibilitychange', this.onVisibilityChange);
+ }
+
+ override disconnectedCallback(): void {
+  super.disconnectedCallback();
+  document.removeEventListener('visibilitychange', this.onVisibilityChange);
+  this.detachWindowPointerListeners();
+  this.clearStopSafetyTimer();
+  this.abortAndResetSession();
+ }
+
+ private readonly onVisibilityChange = (): void => {
+  if (document.visibilityState === 'hidden' && this.recognition != null) {
+   this.abortAndResetSession();
+  }
+ };
+
+ private detachRecognition(rec: SpeechRecognitionInstance): void {
+  rec.onresult = null;
+  rec.onerror = null;
+  rec.onend = null;
+  if (this.recognition === rec) {
+   this.recognition = null;
+  }
+ }
+
+ private clearStopSafetyTimer(): void {
+  if (this.stopSafetyTimer !== null) {
+   clearTimeout(this.stopSafetyTimer);
+   this.stopSafetyTimer = null;
+  }
+ }
+
+ private scheduleStopSafetyTimer(rec: SpeechRecognitionInstance): void {
+  this.clearStopSafetyTimer();
+  const timeoutMs = Math.max(0, this.stopTimeoutMs);
+  this.stopSafetyTimer = window.setTimeout(() => {
+   this.stopSafetyTimer = null;
+   if (this.recognition !== rec) return;
+   this.detachRecognition(rec);
+   try {
+    rec.abort();
+   } catch {
+    // Ignore abort errors on already-terminated browser instances.
+   }
+   this.completeSessionCleanup();
+  }, timeoutMs);
+ }
+
+ private completeSessionCleanup(): void {
+  this.clearStopSafetyTimer();
+  this.detachWindowPointerListeners();
+  this.sessionState = 'idle';
+  this.keyHeld = false;
+  this.activePointerId = null;
+  if (!this.aborted) {
+   this.dispatchTranscript();
+  }
+  this.finalTranscript = '';
+  this.latestInterimTranscript = '';
+  this.interimText = '';
+ }
+
+ private abortAndResetSession(): void {
+  this.aborted = true;
+  this.clearStopSafetyTimer();
+  this.detachWindowPointerListeners();
+  const rec = this.recognition;
+  if (rec != null) {
+   this.detachRecognition(rec);
+   try {
+    rec.abort();
+   } catch {
+    // Ignore abort errors on teardown.
+   }
+  }
+  this.sessionState = 'idle';
+  this.keyHeld = false;
+  this.activePointerId = null;
+  this.finalTranscript = '';
+  this.latestInterimTranscript = '';
+  this.interimText = '';
  }
 
  /**
   * Start recognition synchronously — MUST be called from a live user-gesture
-  * call stack (pointerdown or keydown). Deferred calls may fail silently
-  * in browsers that require a gesture for microphone access.
+  * call stack (pointerdown, click, or keydown). Deferred calls may fail
+  * silently in browsers that require a gesture for microphone access.
   */
  private startRecognition(): void {
   const SR = getSpeechRecognitionCtor();
   if (SR == null || this.permissionDenied || this.isListening) return;
 
+  // If an earlier session is still waiting for iOS onend, flush it cleanly
+  // before starting a fresh session so its late events can never clobber us.
+  if (this.recognition != null) {
+   const previous = this.recognition;
+   this.detachRecognition(previous);
+   try {
+    previous.abort();
+   } catch {
+    // Ignore abort errors on previous instance.
+   }
+   this.completeSessionCleanup();
+  }
+
   this.aborted = false;
   this.finalTranscript = '';
+  this.latestInterimTranscript = '';
   this.interimText = '';
   this.statusMessage = undefined;
 
@@ -654,26 +810,34 @@ export class WikiPageAppMicButton extends LitElement {
   }
 
   rec.onresult = (event: SpeechRecognitionResultEvent): void => {
+   if (this.recognition !== rec) return;
+   // Rebuild across the full cumulative result list rather than appending from
+   // event.resultIndex: iOS Safari frequently resets resultIndex to 0 and
+   // re-emits refined results, which otherwise duplicates earlier words.
+   let finalAccum = '';
    let interimAccum = '';
-   for (let i = event.resultIndex; i < event.results.length; i++) {
-    const result = event.results[i];
+   for (const result of Array.from(event.results)) {
     if (result == null) continue;
     const alt = result[0];
     const transcript = alt?.transcript ?? '';
     if (result.isFinal) {
-     this.finalTranscript += transcript;
+     finalAccum = appendSpeechSegment(finalAccum, transcript);
     } else {
-     interimAccum += transcript;
+     interimAccum = appendSpeechSegment(interimAccum, transcript);
     }
    }
+   this.finalTranscript = finalAccum;
+   this.latestInterimTranscript = interimAccum;
    this.interimText = interimAccum;
   };
 
   rec.onerror = (event: SpeechRecognitionErrorEvent): void => {
+   if (this.recognition !== rec) return;
    switch (event.error) {
     case 'not-allowed':
     case 'service-not-allowed':
      this.permissionDenied = true;
+     this.aborted = true;
      this.statusMessage = 'Microphone access was blocked; allow it in your browser settings.';
      this.statusKind = 'error';
      break;
@@ -682,41 +846,70 @@ export class WikiPageAppMicButton extends LitElement {
      this.statusKind = 'info';
      break;
     case 'network':
+     this.aborted = true;
      this.statusMessage = 'Speech recognition needs a network connection.';
      this.statusKind = 'error';
      break;
+    case 'audio-capture':
+     this.aborted = true;
+     this.statusMessage = "Microphone isn't available — check if another app is using it.";
+     this.statusKind = 'error';
+     break;
+    case 'aborted':
+     this.aborted = true;
+     break;
     default:
+     this.aborted = true;
+     this.statusMessage = 'Voice input failed — try again.';
+     this.statusKind = 'error';
      break;
    }
-   this.isListening = false;
+   this.sessionState = 'stopping';
+   this.scheduleStopSafetyTimer(rec);
   };
 
   rec.onend = (): void => {
-   this.isListening = false;
-   this.recognition = null;
-   this.keyHeld = false;
-   if (!this.aborted) {
-    this.dispatchTranscript();
-   }
-   this.interimText = '';
+   if (this.recognition !== rec) return;
+   this.detachRecognition(rec);
+   this.completeSessionCleanup();
   };
 
   this.recognition = rec;
-  this.isListening = true;
-  rec.start(); // synchronous within the gesture call stack
+  this.sessionState = 'listening';
+  try {
+   rec.start(); // synchronous within the gesture call stack
+  } catch {
+   this.detachRecognition(rec);
+   this.detachWindowPointerListeners();
+   this.sessionState = 'idle';
+   this.keyHeld = false;
+   this.activePointerId = null;
+   this.statusMessage = "Couldn't start voice input — try again.";
+   this.statusKind = 'error';
+  }
  }
 
  private stopRecognition(abort: boolean): void {
   this.aborted = abort;
-  if (this.recognition != null) {
-   this.recognition.stop(); // triggers onend asynchronously
-  } else {
-   this.isListening = false;
+  this.detachWindowPointerListeners();
+  this.activePointerId = null;
+  const rec = this.recognition;
+  if (rec == null) {
+   this.sessionState = 'idle';
+   return;
+  }
+  this.sessionState = 'stopping';
+  this.scheduleStopSafetyTimer(rec);
+  try {
+   rec.stop(); // triggers onend asynchronously
+  } catch {
+   this.detachRecognition(rec);
+   this.completeSessionCleanup();
   }
  }
 
  private dispatchTranscript(): void {
-  const transcript = this.finalTranscript.trim();
+  const transcript = appendSpeechSegment(this.finalTranscript, this.latestInterimTranscript).trim();
   if (transcript === '') return; // empty/whitespace → no send
 
   const message = interpolateMicTemplate(this.template, transcript);
@@ -738,9 +931,43 @@ export class WikiPageAppMicButton extends LitElement {
 
  // --- hold-mode pointer handlers ---
 
+ private attachWindowPointerListeners(): void {
+  window.addEventListener('pointerup', this.onWindowPointerUp);
+  window.addEventListener('pointercancel', this.onWindowPointerCancel);
+ }
+
+ private detachWindowPointerListeners(): void {
+  window.removeEventListener('pointerup', this.onWindowPointerUp);
+  window.removeEventListener('pointercancel', this.onWindowPointerCancel);
+ }
+
+ private readonly onWindowPointerUp = (event: PointerEvent): void => {
+  if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+  if (this.mode === 'hold' && this.isListening) {
+   this.stopRecognition(false);
+  }
+ };
+
+ private readonly onWindowPointerCancel = (event: PointerEvent): void => {
+  if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+  if (this.mode === 'hold' && this.isListening) {
+   this.stopRecognition(true);
+  }
+ };
+
  private readonly onPointerDown = (event: PointerEvent): void => {
   if (this.disabled || this.permissionDenied || this.mode !== 'hold') return;
   event.preventDefault(); // prevent text selection / focus stealing on some browsers
+  this.activePointerId = event.pointerId;
+  const target = event.currentTarget;
+  if (target instanceof HTMLElement && typeof target.setPointerCapture === 'function') {
+   try {
+    target.setPointerCapture(event.pointerId);
+   } catch {
+    // Synthetic pointer events in tests have no active pointer to capture.
+   }
+  }
+  this.attachWindowPointerListeners();
   ensureAudioUnlocked(); // unlock audio while gesture is live for any @Beep in onResult
   this.startRecognition(); // synchronous — must stay in this call stack
  };
@@ -757,10 +984,24 @@ export class WikiPageAppMicButton extends LitElement {
   }
  };
 
- private readonly onPointerLeave = (): void => {
+ private readonly onPointerLeave = (event: PointerEvent): void => {
+  const target = event.currentTarget;
+  // When pointer capture is actively held (real touch hold on iOS), do not
+  // cut off speech just because the user's thumb drifted slightly off-button.
+  if (
+   target instanceof HTMLElement
+   && typeof target.hasPointerCapture === 'function'
+   && target.hasPointerCapture(event.pointerId)
+  ) {
+   return;
+  }
   if (this.mode === 'hold' && this.isListening) {
    this.stopRecognition(false);
   }
+ };
+
+ private readonly onContextMenu = (event: Event): void => {
+  event.preventDefault();
  };
 
  // --- tap-mode click handler ---
@@ -806,7 +1047,9 @@ export class WikiPageAppMicButton extends LitElement {
  };
 
  private readonly onBlur = (): void => {
-  if (this.isListening) {
+  // Only stop on blur in hold mode; in tap mode, tapping or scrolling
+  // elsewhere on iOS blurs the button and must not abort active dictation.
+  if (this.mode === 'hold' && this.isListening) {
    this.stopRecognition(false);
   }
   this.keyHeld = false;
@@ -815,12 +1058,13 @@ export class WikiPageAppMicButton extends LitElement {
  protected override render(): TemplateResult {
   const micGlyph = html`
    <span class="mic-circle">
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${MIC_GLYPH}</svg>
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${MIC_GLYPH}</svg>
    </span>`;
 
   if (!this.speechSupported) {
-   return html`<span>
+   return html`<div class="mic-wrapper">
     <button
+     type="button"
      class="mic-btn"
      disabled
      aria-disabled="true"
@@ -829,11 +1073,12 @@ export class WikiPageAppMicButton extends LitElement {
     >${micGlyph}</button>
     <span class="mic-label">${this.label}</span>
     <span class="mic-unsupported-label">Voice input not supported</span>
-   </span>`;
+   </div>`;
   }
 
-  return html`<div>
+  return html`<div class="mic-wrapper">
    <button
+    type="button"
     class="mic-btn"
     data-listening=${this.isListening ? 'true' : 'false'}
     aria-label=${this.label}
@@ -843,6 +1088,7 @@ export class WikiPageAppMicButton extends LitElement {
     @pointerup=${this.onPointerUp}
     @pointercancel=${this.onPointerCancel}
     @pointerleave=${this.onPointerLeave}
+    @contextmenu=${this.onContextMenu}
     @click=${this.onClickTap}
     @keydown=${this.onKeyDown}
     @keyup=${this.onKeyUp}
