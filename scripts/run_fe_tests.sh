@@ -19,6 +19,10 @@ done
 
 PROJECT_ROOT="$(pwd)"
 
+if [[ ${#processed_paths[@]} -eq 0 ]]; then
+  "$PROJECT_ROOT/scripts/print_fast_hint.sh" "Running full frontend + extension test suite. For faster scoped runs on your diff, use 'devbox run affected:test' or 'devbox run fe:test -- <path_to_test.ts>'."
+fi
+
 # Respect a caller-provided browser binary. Default to a working one — the
 # devbox/Nix chromium crashes on GLIBC_2.43/2.44 on this host (#1282).
 CHROMIUM_BIN="${CHROMIUM_BIN:-$(PROJECT_ROOT="$PROJECT_ROOT" "$PROJECT_ROOT/scripts/resolve_chromium.sh")}"

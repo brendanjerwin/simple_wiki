@@ -15,6 +15,7 @@ echo "Logging to: $LOG_FILE"
   if [[ $# -gt 0 ]]; then
     markdownlint --fix "$@"
   else
+    ./scripts/print_fast_hint.sh "Linting all Markdown files. For only changed files, use 'devbox run affected:lint' or 'devbox run lint:md -- <file.md>'."
     markdownlint --fix '**/*.md' --ignore vendor --ignore node_modules --ignore .nx --ignore 'e2e/test-data*'
   fi
 } 2>&1 | tee "$LOG_FILE"

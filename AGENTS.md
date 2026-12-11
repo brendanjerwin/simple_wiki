@@ -133,6 +133,24 @@ to a senior engineer in a code review, don't write it in a PR comment either.
 - Use either `devbox shell` (for an interactive shell) or `devbox run <command>` (for running specific commands) to work within the Devbox environment.
 - When possible, use scripts defined in `devbox.json` to run commands. Run `devbox run` to see a list of available scripts.
 
+### Fast-Path Commands (Default to Nx Affected)
+
+**Do NOT run full-suite commands (`devbox run go:test`, `devbox run fe:test`, `devbox run e2e:test`, `devbox run lint:everything`, `devbox run build`) unconditionally during iteration.** Default to the Nx affected commands below so unchanged packages and E2E slices replay from `.nx/cache` in milliseconds:
+
+| Goal | Fast Command (Use First) | Avoid Unless Full Run Needed |
+| :--- | :--- | :--- |
+| See what your diff affects | `devbox run affected:plan` | Guessing packages / specs |
+| Lint + typecheck + unit + E2E for your diff | `devbox run affected` or `./scripts/verify_before_push.sh` | `devbox run lint:everything` |
+| Lint only affected Go / FE / MD / Opengrep | `devbox run affected:lint` | `devbox run go:lint`, `devbox run fe:lint` |
+| Typecheck only affected TS projects | `devbox run affected:typecheck` | `devbox run fe:typecheck` |
+| Unit tests for affected Go + FE + extension | `devbox run affected:test` | `devbox run go:test`, `devbox run fe:test` |
+| E2E slices affected by your diff | `devbox run affected:e2e` | `devbox run e2e:test` (all 16 slices) |
+| Single E2E slice or spec file | `devbox run nx -- run simple-wiki-e2e-tests:<slice>` or `devbox run e2e:test -- tests/<spec>.spec.ts` | `devbox run e2e:test` |
+| Fast local / E2E binary build | `devbox run build:e2e` | `devbox run build` (also builds 4x `wiki-cli` + extensions) |
+| Nx-cached full coverage | `devbox run nx -- run-many -t coverage-go --parallel=4 && ./scripts/merge_go_coverage.sh` | `devbox run go:coverage` |
+
+Full-suite runner scripts automatically print a `[hint]` reminder pointing to the matching fast command when invoked directly outside CI (suppress with `SW_QUIET_HINTS=1`).
+
 ## Frontend JavaScript
 
 - All JavaScript frontend code and project files should be located under the `static/js` directory.

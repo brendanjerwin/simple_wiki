@@ -9,6 +9,7 @@ LOG_FILE="$LOG_DIR/lint_everything_$(date +%Y%m%d_%H%M%S).log"
 ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
+./scripts/print_fast_hint.sh "Running full workspace lint and tests. For faster cached/affected checks on your diff, use 'devbox run affected' or './scripts/verify_before_push.sh'."
 
 # Ensure staticcheck and golangci-lint are available
 . ./scripts/ensure_staticcheck.sh

@@ -123,6 +123,7 @@ echo "Output: ${BINARY_NAME}"
 
 # Generate frontend and protos (unless explicitly skipped)
 if [[ "$SKIP_GENERATE" != "true" ]]; then
+    ./scripts/print_fast_hint.sh "Building full release binary (extensions + frontend + 4x wiki-cli). For fast local/E2E iteration, use 'devbox run build:e2e' or 'devbox run nx -- run wiki-main:build-e2e'."
     # Only run buf generate if proto files have changed (avoids needing protoc plugins in CI)
     # Use merge-base to detect changes across the entire branch, not just the last commit
     MERGE_BASE=$(git merge-base HEAD origin/main 2>/dev/null || echo "HEAD~1")

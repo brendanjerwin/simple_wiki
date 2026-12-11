@@ -10,6 +10,7 @@ LOG_FILE="$LOG_DIR/fe_lint_$(date +%Y%m%d_%H%M%S).log"
 ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
+./scripts/print_fast_hint.sh "Running frontend lint directly (uncached). For cached/affected linting on your diff, use 'devbox run affected:lint' or 'devbox run nx -- run @simple-wiki/frontend:lint'."
 
 {
   ./scripts/ensure_bun_install.sh
