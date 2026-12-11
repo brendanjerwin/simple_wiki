@@ -20,6 +20,7 @@ import {
 import {
  WikiPageAppHost,
 } from './wiki-page-app-host.js';
+import type { ConfirmationInterlockButton } from './confirmation-interlock-button.js';
 import type { PageAppActionEventDetail } from '../openui-lang/library.js';
 import { resetAudioContextForTest } from '../openui-lang/audio.js';
 
@@ -432,6 +433,7 @@ describe('WikiPageAppHost', () => {
 
   beforeEach(async () => {
    stubs = await stubbedHost();
+   await stubs.el.updateComplete;
   });
 
   afterEach(() => {
@@ -451,9 +453,9 @@ describe('WikiPageAppHost', () => {
    expect(stubs.el.shadowRoot?.innerHTML ?? '').to.include('world');
   });
 
-  it('should show the remove-the-app affordance', async () => {
-   await stubs.el.updateComplete;
-   expect(stubs.el.shadowRoot?.querySelector('.wiki-page-app-remove')).to.exist;
+  it('should show the remove-the-app confirmation interlock', () => {
+   const interlock = stubs.el.shadowRoot?.querySelector('confirmation-interlock-button.wiki-page-app-remove');
+   expect(interlock).to.exist;
   });
  });
 
@@ -541,32 +543,177 @@ describe('WikiPageAppHost', () => {
   });
  });
 
- describe('when the remove button is clicked', () => {
-  let stubs: StubbedHost | null = null;
+ async function mountAndArmRemoveInterlock(
+  configure?: (stubs: StubbedHost) => void,
+ ): Promise<{
+  stubs: StubbedHost;
+  interlock: ConfirmationInterlockButton | null;
+  getRemovedEvent: () => Event | null;
+ }> {
   let removedEvent: Event | null = null;
+  const stubs = await stubbedHost();
+  configure?.(stubs);
+  stubs.el.addEventListener('wiki-page-app-removed', (event) => {
+   removedEvent = event;
+  });
+  await stubs.el.updateComplete;
+  const interlock = stubs.el.shadowRoot?.querySelector<ConfirmationInterlockButton>(
+   'confirmation-interlock-button.wiki-page-app-remove',
+  ) ?? null;
+  await interlock?.updateComplete;
+  interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-trigger')?.click();
+  await interlock?.updateComplete;
+  await stubs.el.updateComplete;
+  return { stubs, interlock, getRemovedEvent: () => removedEvent };
+ }
+
+ describe('when the remove trigger is clicked once', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let getRemovedEvent: () => Event | null;
 
   beforeEach(async () => {
-   stubs = await stubbedHost();
-   stubs?.el.addEventListener('wiki-page-app-removed', (event) => {
-    removedEvent = event;
-   });
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should arm the confirmation interlock', () => {
+   expect(interlock?.armed).to.be.true;
+  });
+
+  it('should not call ClearPageApp', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(0);
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+ });
+
+ describe('when removal is cancelled via the interlock', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-no')?.click();
+   await interlock?.updateComplete;
    await stubs.el.updateComplete;
-   const removeButton = stubs.el.shadowRoot?.querySelector<HTMLButtonElement>('.wiki-page-app-remove');
-   expect(removeButton).to.exist;
-   removeButton?.click();
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should disarm the confirmation interlock', () => {
+   expect(interlock?.armed).to.be.false;
+  });
+
+  it('should not call ClearPageApp', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(0);
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+ });
+
+ describe('when removal is confirmed via the interlock', () => {
+  let stubs: StubbedHost;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   let interlock: ConfirmationInterlockButton | null;
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock());
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await interlock?.updateComplete;
    await stubs.el.updateComplete;
    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
-  it('should call ClearPageApp with the page app version hash', async () => {
-   expect(stubs?.clearArtifact).to.have.been.calledOnce;
-   const request = stubs?.clearArtifact.firstCall.args[0];
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should call ClearPageApp with the page app version hash', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(1);
+   const request = stubs.clearArtifact.firstCall.args[0];
    expect(request?.page).to.equal('stub-page');
    expect(request?.expectedVersionHash).to.equal('hash-1');
   });
 
   it('should dispatch wiki-page-app-removed for the shell to reload plain markdown', () => {
-   expect(removedEvent).to.exist;
+   expect(getRemovedEvent()).to.exist;
+  });
+ });
+
+ describe('when removal is already in flight', () => {
+  let stubs: StubbedHost;
+  let interlock: ConfirmationInterlockButton | null;
+  let resolveClear: (() => void) | undefined;
+
+  beforeEach(async () => {
+   resolveClear = undefined;
+   ({ stubs, interlock } = await mountAndArmRemoveInterlock((mounted) => {
+    mounted.clearArtifact.returns(new Promise<Record<string, never>>((resolve) => {
+     resolveClear = () => resolve({});
+    }));
+   }));
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await stubs.el.updateComplete;
+   // Fire a second confirmed event while the first ClearPageApp RPC is pending.
+   interlock?.dispatchEvent(new CustomEvent('confirmed', { bubbles: true, composed: true }));
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   resolveClear?.();
+   stubs.el.remove();
+  });
+
+  it('should disable the interlock button while ClearPageApp is pending', () => {
+   expect(interlock?.disabled).to.be.true;
+  });
+
+  it('should not issue a duplicate ClearPageApp RPC', () => {
+   expect(stubs.clearArtifact.callCount).to.equal(1);
+  });
+ });
+
+ describe('when ClearPageApp fails after confirmation', () => {
+  let stubs: StubbedHost;
+  let getRemovedEvent: () => Event | null;
+
+  beforeEach(async () => {
+   let interlock: ConfirmationInterlockButton | null;
+   ({ stubs, interlock, getRemovedEvent } = await mountAndArmRemoveInterlock((mounted) => {
+    mounted.clearArtifact.rejects(new ConnectError('server error', Code.Internal));
+   }));
+   interlock?.shadowRoot?.querySelector<HTMLButtonElement>('.button-yes')?.click();
+   await interlock?.updateComplete;
+   await new Promise((resolve) => setTimeout(resolve, 10));
+   await stubs.el.updateComplete;
+  });
+
+  afterEach(() => {
+   stubs.el.remove();
+  });
+
+  it('should render an error display', () => {
+   expect(stubs.el.shadowRoot?.querySelector('error-display')).to.exist;
+  });
+
+  it('should not dispatch wiki-page-app-removed', () => {
+   expect(getRemovedEvent()).to.be.null;
+  });
+
+  it('should reset the removing state after failure', () => {
+   const hostState = stubs.el as unknown as { removing: boolean };
+   expect(hostState.removing).to.be.false;
   });
  });
 

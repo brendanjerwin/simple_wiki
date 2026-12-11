@@ -62,6 +62,7 @@ import {
 import { getGrpcWebTransport } from './grpc-transport.js';
 import { AugmentErrorService } from './augment-error-service.js';
 import './error-display.js';
+import './confirmation-interlock-button.js';
 import {
  PAGE_APP_ACTION_EVENT,
  type PageAppActionEventDetail,
@@ -136,9 +137,6 @@ export class WikiPageAppHost extends LitElement {
   css`
       :host {
         display: block;
-      }
-      :host {
-        display: block;
         margin-bottom: 12px;
       }
       :host([inline]) {
@@ -174,19 +172,32 @@ export class WikiPageAppHost extends LitElement {
       .wiki-page-app-footer:focus-within {
         opacity: 1;
       }
-      .wiki-page-app-remove {
+      .wiki-page-app-footer:has(.wiki-page-app-remove[armed]) {
+        opacity: 1;
+        transition: none;
+      }
+      .wiki-page-app-remove::part(trigger) {
         border: none;
         background: transparent;
         color: var(--color-text-muted, #71717a);
         cursor: pointer;
         font-family: inherit;
         font-size: 11px;
+        font-weight: 400;
         line-height: 1.3;
         padding: 2px 4px;
       }
-      .wiki-page-app-remove:hover {
-        color: var(--color-danger, #ef4444);
+      .wiki-page-app-remove:not([disabled])::part(trigger):hover {
+        color: var(--color-action-danger, #dc3545);
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        transform: none;
         text-decoration: underline;
+      }
+      .wiki-page-app-remove[disabled]::part(trigger) {
+        cursor: not-allowed;
+        opacity: 0.5;
       }
       .wiki-page-app-parse-errors {
         margin-top: 8px;
@@ -242,6 +253,9 @@ export class WikiPageAppHost extends LitElement {
 
  @state()
  declare private removed: boolean;
+
+ @state()
+ declare private removing: boolean;
 
  @state()
  declare private renderTick: number;
@@ -300,6 +314,7 @@ export class WikiPageAppHost extends LitElement {
   this.loadError = null;
   this.actionError = null;
   this.removed = false;
+  this.removing = false;
   this.renderTick = 0;
   this.hydrated = false;
   this.hostToast = null;
@@ -975,7 +990,13 @@ export class WikiPageAppHost extends LitElement {
   this.actionContext().setState(this.runtime.store.getSnapshot());
  }
 
+ private readonly handleRemoveConfirmed = (): void => {
+  void this.removeApp();
+ };
+
  private async removeApp(): Promise<void> {
+  if (this.removing || this.removed) return;
+  this.removing = true;
   try {
    await this.pageAppClient.clearPageApp(
     create(ClearPageAppRequestSchema, {
@@ -993,6 +1014,8 @@ export class WikiPageAppHost extends LitElement {
    this.requestUpdate();
   } catch (err) {
    this.actionError = AugmentErrorService.augmentError(err, 'removing page app');
+  } finally {
+   this.removing = false;
   }
  }
 
@@ -1050,7 +1073,16 @@ export class WikiPageAppHost extends LitElement {
   return html`<div class="wiki-page-app-body">${rendered.template}</div>
       <div class="wiki-page-app-footer">
         <wiki-pwa-install page="${this.page}"></wiki-pwa-install>
-        <button class="wiki-page-app-remove" aria-label="Remove the app" @click=${() => void this.removeApp()}>Remove app</button>
+        <confirmation-interlock-button
+          class="wiki-page-app-remove"
+          label="Remove app"
+          confirmLabel="Remove this app?"
+          yesLabel="Remove"
+          noLabel="Cancel"
+          popupPosition="right"
+          ?disabled=${this.removing}
+          @confirmed=${this.handleRemoveConfirmed}
+        ></confirmation-interlock-button>
       </div>
       ${this.renderHostToast()}
       ${this.renderParseErrors()}`;
