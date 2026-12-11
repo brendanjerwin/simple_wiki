@@ -34,6 +34,10 @@ Content under section two.
 # Regular Heading
 
 Regular heading content.
+
+##^ Section With \`Inline Code\` and [Inline Link](#regular-heading)
+
+Content under rich heading.
 `;
 
 test.describe('Collapsible Headings', () => {
@@ -271,5 +275,115 @@ test.describe('Collapsible Headings', () => {
 
     // A regular heading element must NOT itself contain a toggle button
     await expect(regularH1.locator('.ch-toggle')).not.toBeAttached();
+  });
+
+  test('clicking anywhere across the heading text expands and collapses the section', async ({ page }) => {
+    const firstCollapsible = page.locator('collapsible-heading').first();
+    await expect(firstCollapsible).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+
+    const heading = firstCollapsible.locator('[slot="heading"]').first();
+    const toggle = firstCollapsible.locator('.ch-toggle').first();
+    const content = firstCollapsible.locator('.ch-content').first();
+
+    // Measure the first and last character rects of the heading text itself so we
+    // verify the entire heading text (not just the toggle icon) is a live hitbox.
+    const charCoords = await heading.evaluate((el) => {
+      const textNode = Array.from(el.childNodes).find(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent?.trim().length ?? 0) > 0,
+      );
+      if (!textNode || !textNode.textContent) {
+        return null;
+      }
+      const trimmed = textNode.textContent.trim();
+      const startOffset = textNode.textContent.indexOf(trimmed);
+      const endOffset = startOffset + trimmed.length;
+
+      const startRange = document.createRange();
+      startRange.setStart(textNode, startOffset);
+      startRange.setEnd(textNode, startOffset + 1);
+      const startRect = startRange.getBoundingClientRect();
+
+      const endRange = document.createRange();
+      endRange.setStart(textNode, endOffset - 1);
+      endRange.setEnd(textNode, endOffset);
+      const endRect = endRange.getBoundingClientRect();
+
+      return {
+        start: { x: startRect.left + startRect.width / 2, y: startRect.top + startRect.height / 2 },
+        end: { x: endRect.left + endRect.width / 2, y: endRect.top + endRect.height / 2 },
+      };
+    });
+
+    expect(charCoords).not.toBeNull();
+    if (!charCoords) {
+      throw new Error('Expected heading text node coordinates');
+    }
+
+    // Initially collapsed
+    await expect(content).not.toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Click the start of the heading text to expand
+    await page.mouse.click(charCoords.start.x, charCoords.start.y);
+    await expect(content).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Click the end of the heading text to collapse again
+    await page.mouse.click(charCoords.end.x, charCoords.end.y);
+    await expect(content).not.toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('clicking a nested collapsible heading text expands only the nested section', async ({ page }) => {
+    const sectionOne = page.locator('collapsible-heading[heading-level="1"]').first();
+    await expect(sectionOne).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+
+    // Expand outer section by clicking its heading text
+    await sectionOne.locator('[slot="heading"]').first().click();
+    await expect(sectionOne.locator('.ch-content').first()).toBeVisible();
+
+    const nestedSection = sectionOne.locator('collapsible-heading').first();
+    const nestedHeading = nestedSection.locator('[slot="heading"]').first();
+    const nestedToggle = nestedSection.locator('.ch-toggle').first();
+    const nestedContent = nestedSection.locator('.ch-content').first();
+
+    await expect(nestedContent).not.toBeVisible();
+
+    // Expand nested section by clicking its heading text
+    await nestedHeading.click();
+
+    await expect(nestedContent).toBeVisible();
+    await expect(nestedToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(sectionOne.locator('.ch-content').first()).toBeVisible();
+  });
+
+  test('clicking inline code in a collapsible heading toggles, while clicking a link does not', async ({ page }) => {
+    const richCollapsible = page.locator('collapsible-heading', {
+      has: page.locator('[slot="heading"]', { hasText: 'Section With' }),
+    });
+    await expect(richCollapsible).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+
+    const toggle = richCollapsible.locator('.ch-toggle').first();
+    const content = richCollapsible.locator('.ch-content').first();
+    const inlineCode = richCollapsible.locator('[slot="heading"] code').first();
+    const inlineLink = richCollapsible.locator('[slot="heading"] a').first();
+
+    // Initially collapsed
+    await expect(content).not.toBeVisible();
+
+    // Clicking a link inside the heading must not toggle the section
+    await inlineLink.click();
+    await expect(content).not.toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Clicking inline code inside the heading expands the section
+    await inlineCode.click();
+    await expect(content).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Clicking inline code again collapses the section
+    await inlineCode.click();
+    await expect(content).not.toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
 });

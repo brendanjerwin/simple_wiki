@@ -6,13 +6,20 @@ import { colorCSS } from './shared-styles.js';
 const STATE_EXPANDED = 'expanded';
 const STATE_COLLAPSED = 'collapsed';
 
+// Interactive elements inside a collapsible heading handle their own clicks
+// and should not trigger a section toggle.
+const INTERACTIVE_HEADER_SELECTOR =
+  'a[href], button, input, select, textarea, summary, wiki-hashtag, wiki-image';
+
 /**
  * CollapsibleHeading — a web component that wraps a heading and its section content
  * in a collapsible container. Rendered by the Go markdown processor from `#^ Heading` syntax.
  *
- * The heading element (with `slot="heading"`) is always visible. The section content
- * (default slot) is shown or hidden based on the collapsed state. The state is persisted
- * to localStorage using a key derived from the page name and heading ID.
+ * The heading element (with `slot="heading"`) is always visible, and clicking
+ * anywhere on the heading row (excluding interactive descendants such as links
+ * or hashtags) toggles the section. The section content (default slot) is shown
+ * or hidden based on the collapsed state. The state is persisted to localStorage
+ * using a key derived from the page name and heading ID.
  *
  * @example
  * <collapsible-heading heading-level="2">
@@ -32,6 +39,14 @@ export class CollapsibleHeading extends LitElement {
       display: flex;
       align-items: center;
       gap: 0.4em;
+      cursor: pointer;
+      user-select: none;
+      border-radius: 3px;
+      transition: background-color 0.15s ease;
+    }
+
+    .ch-header:hover {
+      background-color: var(--color-hover-overlay);
     }
 
     .ch-toggle {
@@ -44,11 +59,6 @@ export class CollapsibleHeading extends LitElement {
       line-height: 1;
       flex-shrink: 0;
       border-radius: 3px;
-      transition: background-color 0.15s ease;
-    }
-
-    .ch-toggle:hover {
-      background-color: var(--color-hover-overlay);
     }
 
     .ch-toggle:focus-visible {
@@ -64,6 +74,7 @@ export class CollapsibleHeading extends LitElement {
     .ch-header ::slotted(h6) {
       margin: 0;
       flex: 1;
+      cursor: pointer;
     }
 
     .ch-content {
@@ -133,10 +144,29 @@ export class CollapsibleHeading extends LitElement {
     this._saveState();
   }
 
+  _handleHeaderClick(event: MouseEvent): void {
+    if (event.defaultPrevented || this._isClickOnInteractiveDescendant(event)) {
+      return;
+    }
+    this._handleToggle();
+  }
+
+  private _isClickOnInteractiveDescendant(event: MouseEvent): boolean {
+    for (const node of event.composedPath()) {
+      if (node === event.currentTarget) {
+        break;
+      }
+      if (node instanceof Element && node.matches(INTERACTIVE_HEADER_SELECTOR)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   override render() {
     const icon = this.collapsed ? '▶' : '▼';
     return html`
-      <div class="ch-header">
+      <div class="ch-header" part="header" @click="${this._handleHeaderClick}">
         <button
           type="button"
           class="ch-toggle"
