@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import path from 'node:path';
 import {
+  buildWebServerCommand,
   getTestDataDirName,
   getWebServerPort,
   getWebServerTlsPort,
@@ -71,7 +72,7 @@ export default defineConfig({
  /* Configure web server - this replaces the complex shell script.
  * HTTP port defaults to 8090 and TLS to HTTP + 10002; both are overridable (see below). */
  webServer: {
-  command: `cd .. && ./simple_wiki-linux-amd64 --port ${WEB_SERVER_PORT} --tls-port ${WEB_SERVER_TLS_PORT} --data e2e/${TEST_DATA_DIR_NAME} --debug --chat-persona "" --trust-test-identity-headers`,
+  command: buildWebServerCommand(WEB_SERVER_PORT, WEB_SERVER_TLS_PORT, TEST_DATA_DIR_NAME),
   url: `http://localhost:${WEB_SERVER_PORT}`,
   // Never silently reuse another worktree's server (which can run stale code or
   // pollute test data); require explicit SW_E2E_REUSE_SERVER=true to opt in.
