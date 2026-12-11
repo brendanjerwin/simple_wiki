@@ -471,4 +471,33 @@ describe('PageDataWatchBus', () => {
    });
   });
  });
+
+ describe('when publishing a local mutation versus a remote change', () => {
+  let events: { hash: string; immediate: boolean }[];
+  let unsub: () => void;
+
+  beforeEach(() => {
+   events = [];
+   const streamMock = makeControlledStream();
+   unsub = bus.subscribe(
+    'pantry_inventory',
+    (hash, immediate) => { events.push({ hash, immediate }); },
+    streamMock.factory,
+   );
+   bus.publish('pantry_inventory', 'remote-hash');
+   bus.publishLocalMutation('pantry_inventory');
+  });
+
+  afterEach(() => {
+   unsub();
+  });
+
+  it('marks remote publish events as non-immediate', () => {
+   expect(events[0]).to.deep.equal({ hash: 'remote-hash', immediate: false });
+  });
+
+  it('marks local mutation events as immediate', () => {
+   expect(events[1]).to.deep.equal({ hash: '', immediate: true });
+  });
+ });
 });

@@ -839,4 +839,92 @@ var _ = Describe("PageInventoryNormalizationJob", func() {
 			})
 		})
 	})
+
+	Describe("single-read efficiency", func() {
+		When("normalizing a page without an inventory section", func() {
+			var (
+				counting *countingNormalizerDeps
+				err      error
+			)
+
+			BeforeEach(func() {
+				counting = &countingNormalizerDeps{mockPageReaderMutator: newMockPageReaderMutator()}
+				counting.setPage("notes_page", map[string]any{
+					"identifier": "notes_page",
+					"title":      "Notes",
+				}, "# Notes")
+				n := NewInventoryNormalizer(counting, logger)
+				_, err = n.NormalizePage("notes_page")
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should avoid a redundant ReadFrontMatter call after checking the page atomically", func() {
+				Expect(counting.readFrontMatterCalls).To(Equal(0))
+			})
+
+			It("should inspect the page once via ModifyFrontMatterAndMarkdown", func() {
+				Expect(counting.modifyCalls).To(Equal(1))
+			})
+		})
+
+		When("normalizing a container page whose is_container flag is already true", func() {
+			var (
+				counting *countingNormalizerDeps
+				result   *NormalizeResult
+				err      error
+			)
+
+			BeforeEach(func() {
+				counting = &countingNormalizerDeps{mockPageReaderMutator: newMockPageReaderMutator()}
+				counting.setPage("bin_a", map[string]any{
+					"identifier": "bin_a",
+					"inventory": map[string]any{
+						"is_container": true,
+						"items":        []any{"item_missing"},
+					},
+				}, "")
+				n := NewInventoryNormalizer(counting, logger)
+				result, err = n.NormalizePage("bin_a")
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should still create the missing item page", func() {
+				Expect(result.CreatedPages).To(ConsistOf("item_missing"))
+			})
+
+			It("should not re-read the container page via ReadFrontMatter", func() {
+				Expect(counting.containerReadCalls).To(Equal(0))
+			})
+		})
+	})
 })
+
+type countingNormalizerDeps struct {
+	*mockPageReaderMutator
+	readFrontMatterCalls int
+	containerReadCalls   int
+	modifyCalls          int
+}
+
+func (c *countingNormalizerDeps) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, error) {
+	c.readFrontMatterCalls++
+	if id == "bin_a" {
+		c.containerReadCalls++
+	}
+	return c.mockPageReaderMutator.ReadFrontMatter(id)
+}
+
+func (c *countingNormalizerDeps) ModifyFrontMatterAndMarkdown(
+	id wikipage.PageIdentifier,
+	fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error),
+	identity wikipage.Identity,
+) error {
+	c.modifyCalls++
+	return c.mockPageReaderMutator.ModifyFrontMatterAndMarkdown(id, fn, identity)
+}

@@ -1,7 +1,7 @@
 package lazy
 
 import (
-	"regexp"
+	"bytes"
 	"strings"
 )
 
@@ -16,21 +16,40 @@ func (*TOMLTableSpacingMigration) SupportedTypes() []FrontmatterType {
 }
 
 func (*TOMLTableSpacingMigration) AppliesTo(content []byte) bool {
-	frontmatter := extractTOMLFrontmatter(content)
-	if frontmatter == "" {
+	fm := extractTOMLFrontmatterBytes(content)
+	if len(fm) == 0 {
 		return false
 	}
 
-	lines := strings.Split(frontmatter, newlineChar)
-	tableRegex := regexp.MustCompile(`^\[([^\]]+)\]`)
-
-	for i := range lines {
-		if tableHeaderNeedsBlankLineBefore(lines, i, tableRegex) {
+	var prevTrimmed []byte
+	lineIdx := 0
+	rest := fm
+	for len(rest) > 0 {
+		line, next := nextLineBytes(rest)
+		rest = next
+		trimmed := bytes.TrimSpace(line)
+		if tableHeaderBytesNeedsBlankLine(trimmed, prevTrimmed, lineIdx) {
 			return true
 		}
+		prevTrimmed = trimmed
+		lineIdx++
 	}
 
 	return false
+}
+
+func tableHeaderBytesNeedsBlankLine(trimmed, prevTrimmed []byte, lineIdx int) bool {
+	tableName, ok := parseTableHeaderBytes(trimmed)
+	if !ok {
+		return false
+	}
+	if lineIdx == 0 || len(prevTrimmed) == 0 {
+		return false
+	}
+	if prevTableName, prevOK := parseTableHeaderBytes(prevTrimmed); prevOK && isAncestorTablePathBytes(prevTableName, tableName) {
+		return false
+	}
+	return true
 }
 
 func (*TOMLTableSpacingMigration) Apply(content []byte) ([]byte, error) {
@@ -68,10 +87,10 @@ func needsBlankLineBefore(lines []string, i int) bool {
 // we don't insert a blank line. pelletier/go-toml/v2 marshals nested empty parent
 // tables as consecutive headers; inserting blank lines between them creates a
 // write-loop because every connector write strips them again on re-marshal.
-func tableHeaderNeedsBlankLineBefore(lines []string, i int, tableRegex *regexp.Regexp) bool {
+func tableHeaderNeedsBlankLineBefore(lines []string, i int) bool {
 	trimmed := strings.TrimSpace(lines[i])
-	matches := tableRegex.FindStringSubmatch(trimmed)
-	if matches == nil {
+	tableName, ok := parseTableHeaderBytes([]byte(trimmed))
+	if !ok {
 		return false
 	}
 	if !needsBlankLineBefore(lines, i) {
@@ -80,40 +99,18 @@ func tableHeaderNeedsBlankLineBefore(lines []string, i int, tableRegex *regexp.R
 	// If the immediately-previous line is a table header that is an ancestor of
 	// this one (parent or higher), skip the blank-line requirement.
 	prevTrimmed := strings.TrimSpace(lines[i-1])
-	prevMatches := tableRegex.FindStringSubmatch(prevTrimmed)
-	if prevMatches != nil && isAncestorTablePath(prevMatches[1], matches[1]) {
+	if prevTableName, prevOK := parseTableHeaderBytes([]byte(prevTrimmed)); prevOK && isAncestorTablePathBytes(prevTableName, tableName) {
 		return false
 	}
 	return true
 }
 
-// isAncestorTablePath reports whether ancestor is a strict ancestor of descendant
-// in TOML dotted-path semantics. Both inputs are the un-bracketed table key
-// (e.g. "wiki" and "wiki.connectors"). Array-of-tables headers ([[...]]) are
-// captured by the same regex with a leading "[" — those don't form ancestor
-// relationships with regular tables, so they fall through to the default
-// (blank-line required), which matches existing behavior.
-func isAncestorTablePath(ancestor, descendant string) bool {
-	if ancestor == "" || descendant == "" {
-		return false
-	}
-	if strings.HasPrefix(ancestor, "[") || strings.HasPrefix(descendant, "[") {
-		return false
-	}
-	if ancestor == descendant {
-		return false
-	}
-	prefix := ancestor + "."
-	return strings.HasPrefix(descendant, prefix)
-}
-
 func addBlankLinesBeforeTables(frontmatter string) string {
 	lines := strings.Split(frontmatter, newlineChar)
-	var result []string
-	tableRegex := regexp.MustCompile(`^\[([^\]]+)\]`)
+	result := make([]string, 0, len(lines))
 
 	for i, line := range lines {
-		if tableHeaderNeedsBlankLineBefore(lines, i, tableRegex) {
+		if tableHeaderNeedsBlankLineBefore(lines, i) {
 			result = append(result, "")
 		}
 		result = append(result, line)

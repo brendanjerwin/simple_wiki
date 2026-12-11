@@ -19,6 +19,11 @@ const (
 	tomlDelimiter = "+++"
 )
 
+var (
+	tomlTableHeaderRegex   = regexp.MustCompile(`^\[([^\]]+)\]`)
+	tomlDotAssignmentRegex = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)\s*=\s*(.+)`)
+)
+
 type TOMLDotNotationMigration struct{}
 
 func NewTOMLDotNotationMigration() *TOMLDotNotationMigration {
@@ -30,14 +35,13 @@ func (*TOMLDotNotationMigration) SupportedTypes() []FrontmatterType {
 }
 
 func (*TOMLDotNotationMigration) AppliesTo(content []byte) bool {
-	frontmatter := extractTOMLFrontmatter(content)
-	if frontmatter == "" {
+	fm := extractTOMLFrontmatterBytes(content)
+	if len(fm) == 0 {
 		return false
 	}
 
 	// Apply migration if any dot notation is found - we want consistent table syntax
-	dotNotationPrefixes := findDotNotationPrefixes(frontmatter)
-	return len(dotNotationPrefixes) > 0
+	return hasTOMLDotNotationBytes(fm)
 }
 
 func (*TOMLDotNotationMigration) Apply(content []byte) ([]byte, error) {
@@ -56,14 +60,6 @@ func (*TOMLDotNotationMigration) Apply(content []byte) ([]byte, error) {
 }
 
 // Helper functions
-
-func extractTOMLFrontmatter(content []byte) string {
-	parts := splitTOMLContent(content)
-	if len(parts) != tomlDelimiterLength {
-		return ""
-	}
-	return parts[1]
-}
 
 func splitTOMLContent(content []byte) []string {
 	str := string(content)
@@ -97,36 +93,6 @@ func splitTOMLContent(content []byte) []string {
 	}
 
 	return []string{tomlDelimiter, frontmatter, bodyContent}
-}
-
-func findDotNotationPrefixes(frontmatter string) []string {
-	dotRegex := regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)\s*=`)
-	lines := strings.Split(frontmatter, newlineChar)
-	prefixSet := make(map[string]bool)
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		matches := dotRegex.FindStringSubmatch(line)
-		if len(matches) > 1 {
-			dotKey := matches[1]
-			// Extract the top-level prefix (everything before the first dot)
-			parts := strings.Split(dotKey, dotSeparator)
-			if len(parts) > 1 {
-				prefix := strings.Join(parts[:len(parts)-1], dotSeparator)
-				prefixSet[prefix] = true
-			}
-		}
-	}
-
-	var prefixes []string
-	for prefix := range prefixSet {
-		prefixes = append(prefixes, prefix)
-	}
-	return prefixes
 }
 
 // tomlParseResult holds the parsed TOML structure
@@ -179,8 +145,7 @@ func parseTOMLLines(lines []string) *tomlParseResult {
 }
 
 func processTableHeader(trimmed string, currentTable *string, tableContent map[string][]string) bool {
-	tableRegex := regexp.MustCompile(`^\[([^\]]+)\]`)
-	if matches := tableRegex.FindStringSubmatch(trimmed); len(matches) > 1 {
+	if matches := tomlTableHeaderRegex.FindStringSubmatch(trimmed); len(matches) > 1 {
 		*currentTable = matches[1]
 		if tableContent[*currentTable] == nil {
 			tableContent[*currentTable] = []string{}
@@ -191,8 +156,7 @@ func processTableHeader(trimmed string, currentTable *string, tableContent map[s
 }
 
 func processDotNotationAssignment(trimmed string, dotAssignments map[string][]string) bool {
-	dotRegex := regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)\s*=\s*(.+)`)
-	matches := dotRegex.FindStringSubmatch(trimmed)
+	matches := tomlDotAssignmentRegex.FindStringSubmatch(trimmed)
 	if len(matches) <= 2 {
 		return false
 	}

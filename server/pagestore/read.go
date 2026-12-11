@@ -64,3 +64,25 @@ func (s *Store) ReadFrontMatter(identifier wikipage.PageIdentifier) (wikipage.Pa
 	}
 	return wikipage.PageIdentifier(page.Identifier), fm, nil
 }
+
+// ReadFrontMatterAndMarkdown reads both the frontmatter and markdown sections
+// of a page with a single disk read and a single TOML parse. Returns
+// os.ErrNotExist when the page does not exist.
+func (s *Store) ReadFrontMatterAndMarkdown(identifier wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error) {
+	page, err := s.ReadPage(identifier)
+	if err != nil {
+		return identifier, nil, "", fmt.Errorf("failed to open page %s: %w", identifier, err)
+	}
+	if page.IsNew() {
+		return identifier, nil, "", os.ErrNotExist
+	}
+	fm, err := page.GetFrontMatter()
+	if err != nil {
+		return wikipage.PageIdentifier(page.Identifier), nil, "", fmt.Errorf("failed to parse frontmatter for %s: %w", page.Identifier, err)
+	}
+	md, err := page.GetMarkdown()
+	if err != nil {
+		return wikipage.PageIdentifier(page.Identifier), nil, "", fmt.Errorf("failed to parse markdown for %s: %w", page.Identifier, err)
+	}
+	return wikipage.PageIdentifier(page.Identifier), fm, md, nil
+}

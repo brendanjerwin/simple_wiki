@@ -111,12 +111,12 @@ var _ = Describe("frontmatter writes racing a checklist append", func() {
 				_, _, appendErr := mutator.AddItem(ctx, string(page), "todos", checklistmutator.AddItemArgs{Text: text}, human)
 				Expect(appendErr).NotTo(HaveOccurred())
 				appendedTexts = append(appendedTexts, text)
-				store.armed.Store(true)
 			}
 			for running := true; running; {
 				select {
 				case <-store.paused:
 					appendOne()
+					store.armed.Store(true)
 					store.release <- struct{}{}
 				case <-done:
 					running = false

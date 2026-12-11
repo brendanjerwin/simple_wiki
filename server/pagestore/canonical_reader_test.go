@@ -21,6 +21,12 @@ func (uppercaseCanonicalizer) Canonicalize(content []byte) ([]byte, error) {
 	return []byte(strings.ToUpper(string(content))), nil
 }
 
+type copyIdentityCanonicalizer struct{}
+
+func (copyIdentityCanonicalizer) Canonicalize(content []byte) ([]byte, error) {
+	return append([]byte(nil), content...), nil
+}
+
 var _ = Describe("CanonicalReader", func() {
 	var (
 		tempDir string
@@ -119,6 +125,27 @@ var _ = Describe("CanonicalReader", func() {
 
 		It("should default to NoopCanonicalizer (return bytes unchanged)", func() {
 			Expect(p.Text).To(Equal("content\n"))
+		})
+	})
+
+	When("the canonicalizer returns unchanged content in a separate slice", func() {
+		var p *wikipage.Page
+
+		BeforeEach(func() {
+			writeFile("unchanged-page", "+++\nidentifier = 'unchanged_page'\n+++\n\n# Body\n")
+			reader := NewCanonicalReader(copyIdentityCanonicalizer{}, store)
+
+			var err error
+			p, err = reader.ReadPage("unchanged-page")
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("should preserve the original page text", func() {
+			Expect(p.Text).To(Equal("+++\nidentifier = 'unchanged_page'\n+++\n\n# Body\n"))
+		})
+
+		It("should leave WasLoadedFromDisk true", func() {
+			Expect(p.WasLoadedFromDisk).To(BeTrue())
 		})
 	})
 })

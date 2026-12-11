@@ -488,4 +488,49 @@ var _ = Describe("Site Page Operations", func() {
 			})
 		})
 	})
+
+	Describe("Site.ReadFrontMatterAndMarkdown", func() {
+		When("the page exists", func() {
+			var (
+				canonicalID wikipage.PageIdentifier
+				fm          wikipage.FrontMatter
+				md          wikipage.Markdown
+				err         error
+			)
+
+			BeforeEach(func() {
+				Expect(s.UpdatePageContent("combined_read_page", "+++\ntitle = \"Combined Read\"\n+++\n\nHello combined world\n")).To(Succeed())
+				waitForIndexing()
+				canonicalID, fm, md, err = s.ReadFrontMatterAndMarkdown("Combined Read Page")
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should return the requested identifier", func() {
+				Expect(canonicalID).To(Equal(wikipage.PageIdentifier("Combined Read Page")))
+			})
+
+			It("should return the parsed frontmatter", func() {
+				Expect(fm["title"]).To(Equal("Combined Read"))
+			})
+
+			It("should return the markdown body", func() {
+				Expect(string(md)).To(ContainSubstring("Hello combined world"))
+			})
+		})
+
+		When("the page does not exist", func() {
+			var err error
+
+			BeforeEach(func() {
+				_, _, _, err = s.ReadFrontMatterAndMarkdown("missing_combined_read_page")
+			})
+
+			It("should return os.ErrNotExist", func() {
+				Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
+			})
+		})
+	})
 })

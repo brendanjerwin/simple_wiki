@@ -3,7 +3,6 @@ package v1
 import (
 	"context"
 	"math"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -74,11 +73,6 @@ func (s *Server) PatchFrontmatter(ctx context.Context, req *apiv1.PatchFrontmatt
 		return nil, err
 	}
 
-	pageID := wikipage.PageIdentifier(req.GetPage())
-	if err := s.validatePatchPageAccess(ctx, pageID); err != nil {
-		return nil, err
-	}
-
 	updatedFm, err := s.executeCompiledPatches(ctx, req.GetPage(), req.GetExpectedVersionHash(), compiled)
 	if err != nil {
 		return nil, err
@@ -92,7 +86,7 @@ func (s *Server) PatchFrontmatter(ctx context.Context, req *apiv1.PatchFrontmatt
 
 	return &apiv1.PatchFrontmatterResponse{
 		Frontmatter: updatedFmStruct,
-		VersionHash: computeFrontmatterHash(updatedFm),
+		VersionHash: computeFilteredFrontmatterHash(filteredFm),
 	}, nil
 }
 
@@ -112,51 +106,24 @@ func compilePatchRequest(req *apiv1.PatchFrontmatterRequest) ([]compiledFrontmat
 	return compiled, nil
 }
 
-func (s *Server) validatePatchPageAccess(ctx context.Context, pageID wikipage.PageIdentifier) error {
-	if guardErr := requireUserMutable(s.pageReaderMutator, pageID); guardErr != nil {
-		return guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, pageID); authErr != nil {
-		return authErr
-	}
-	// Precondition check: fail with NotFound on a missing page rather than
-	// creating a new page inside ModifyFrontMatterAndMarkdown.
-	if _, _, readErr := s.pageReaderMutator.ReadFrontMatter(pageID); readErr != nil {
-		if os.IsNotExist(readErr) {
-			return status.Errorf(codes.NotFound, pageNotFoundErrFmt, string(pageID))
-		}
-		return status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, readErr)
-	}
-	return nil
-}
-
 func (s *Server) executeCompiledPatches(
 	ctx context.Context,
 	page, expectedHash string,
 	compiled []compiledFrontmatterPatch,
 ) (map[string]any, error) {
-	var (
-		updatedFm map[string]any
-		patchErr  error
-	)
-	modifyErr := s.modifyFrontmatter(ctx, page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
+	var updatedFm map[string]any
+	if err := s.modifyExistingFrontmatter(ctx, page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
 		if err := verifyFrontmatterVersionHash(page, current, expectedHash); err != nil {
-			patchErr = err
 			return nil, err
 		}
 		cloned := cloneFrontmatterMap(current)
 		if err := applyCompiledPatchList(cloned, compiled); err != nil {
-			patchErr = err
 			return nil, err
 		}
 		updatedFm = cloned
 		return wikipage.FrontMatter(cloned), nil
-	})
-	if patchErr != nil {
-		return nil, patchErr
-	}
-	if modifyErr != nil {
-		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, modifyErr)
+	}); err != nil {
+		return nil, err
 	}
 	return updatedFm, nil
 }

@@ -89,20 +89,40 @@ var (
 	repeatedNewlineRegex = regexp.MustCompile(`\s*\n\s*\n\s*\n(\s*\n)*`)
 )
 
+// frontmatterAndMarkdownReader reads both frontmatter and markdown in one pass.
+// Implemented by *server.Site and *pagestore.Store.
+type frontmatterAndMarkdownReader interface {
+	ReadFrontMatterAndMarkdown(identifier wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error)
+}
+
+func (b *Index) readPageForIndex(requestedIdentifier wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error) {
+	if combined, ok := b.pageReader.(frontmatterAndMarkdownReader); ok {
+		id, fm, md, err := combined.ReadFrontMatterAndMarkdown(requestedIdentifier)
+		if err != nil {
+			return id, nil, "", fmt.Errorf("bleve indexer failed to read page %q: %w", requestedIdentifier, err)
+		}
+		return id, fm, md, nil
+	}
+	identifier, markdown, err := b.pageReader.ReadMarkdown(requestedIdentifier)
+	if err != nil {
+		return identifier, nil, "", fmt.Errorf("bleve indexer failed to read markdown for page %q: %w", requestedIdentifier, err)
+	}
+	_, pageFrontmatter, err := b.pageReader.ReadFrontMatter(identifier)
+	if err != nil {
+		return identifier, nil, "", fmt.Errorf("bleve indexer failed to read frontmatter for page %q: %w", requestedIdentifier, err)
+	}
+	return identifier, pageFrontmatter, markdown, nil
+}
+
 // AddPageToIndex adds a page to the Bleve index.
 func (b *Index) AddPageToIndex(requestedIdentifier wikipage.PageIdentifier) error {
 	mungedIdentifier, err := wikiidentifiers.MungeIdentifier(string(requestedIdentifier))
 	if err != nil {
 		return fmt.Errorf("invalid identifier %q: %w", requestedIdentifier, err)
 	}
-	identifier, markdown, err := b.pageReader.ReadMarkdown(requestedIdentifier)
+	identifier, pageFrontmatter, markdown, err := b.readPageForIndex(requestedIdentifier)
 	if err != nil {
-		return fmt.Errorf("bleve indexer failed to read markdown for page %q: %w", requestedIdentifier, err)
-	}
-
-	_, pageFrontmatter, err := b.pageReader.ReadFrontMatter(identifier)
-	if err != nil {
-		return fmt.Errorf("bleve indexer failed to read frontmatter for page %q: %w", requestedIdentifier, err)
+		return err
 	}
 
 	renderedBytes, err := templating.ExecuteTemplate(string(markdown), pageFrontmatter, b.pageReader, b.frontmatterQueryer)

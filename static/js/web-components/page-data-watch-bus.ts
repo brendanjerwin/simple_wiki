@@ -15,7 +15,7 @@ import {
  type WatchSiteChangesResponse,
 } from '../gen/api/v1/page_app_pb.js';
 
-export type PageDataChangeListener = (dataVersionHash: string) => void;
+export type PageDataChangeListener = (dataVersionHash: string, immediate: boolean) => void;
 export type PageStateChangeListener = (snapshot: Record<string, unknown>, stateVersionHash: string) => void;
 export type SiteChangeListener = (changedPage: string) => void;
 
@@ -296,10 +296,21 @@ export class PageDataWatchBus {
  /**
   * Broadcast a page-data change notification to every listener watching `page`
   * (and to any site-wide index query listeners).
-  * Called both when a WatchPageApp stream emits data changes and immediately
-  * after a local page mutation succeeds.
+  * Called when a WatchPageApp stream emits data changes.
   */
  publish(page: string, dataVersionHash = ''): void {
+  this.notifyPageListeners(page, dataVersionHash, false);
+ }
+
+ /**
+  * Broadcast an immediate page-data change notification after a local page
+  * mutation succeeds so active queries refresh without debounce delay.
+  */
+ publishLocalMutation(page: string): void {
+  this.notifyPageListeners(page, '', true);
+ }
+
+ private notifyPageListeners(page: string, dataVersionHash: string, immediate: boolean): void {
   const key = canonicalizeWatchPageKey(page);
   const channel = this.channels.get(key);
   if (channel) {
@@ -307,7 +318,7 @@ export class PageDataWatchBus {
     channel.lastDataVersionHash = dataVersionHash;
    }
    for (const listener of new Set(channel.listeners)) {
-    listener(dataVersionHash);
+    listener(dataVersionHash, immediate);
    }
   }
   this.publishSiteChange(page);

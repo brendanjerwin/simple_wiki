@@ -1986,6 +1986,84 @@ describe('WikiPageAppHost Query() auto-refresh on DATA_CHANGED (Issue #1625)', (
    expect(el.shadowRoot?.textContent).to.include('Count: 2');
   });
  });
+
+ describe('when a local @Call(PatchFrontmatter) mutates a page with an active Query()', () => {
+  let clock: SinonFakeTimers;
+  let el: WikiPageAppHost;
+  let getFrontmatterStub: SinonStub;
+  let patchFrontmatterStub: SinonStub;
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   clock = useFakeTimers();
+   const program = [
+    'fm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { qty: 0 } })',
+    'btn = Button("+1", @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "qty", increment: 1 }))',
+    'root = Card("Counter", Stack([Text("Qty: " + fm.frontmatter.qty), btn]))',
+   ].join('\n');
+
+   bus = new PageDataWatchBus();
+   let calls = 0;
+   getFrontmatterStub = stub().callsFake(() => {
+    calls += 1;
+    return Promise.resolve(create(GetFrontmatterResponseSchema, {
+     frontmatter: { qty: calls === 1 ? 1 : 2 },
+    }));
+   });
+   patchFrontmatterStub = stub().resolves(create(PatchFrontmatterResponseSchema, {
+    frontmatter: { qty: 2 },
+   }));
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => (async function* () {
+    yield create(WatchPageAppResponseSchema, {
+     kind: WatchPageAppResponse_Kind.INITIAL,
+     source: program,
+     dataVersionHash: 'h-1',
+    });
+    await new Promise<void>((resolve) => {
+     opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+    });
+   })());
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 's-1'));
+   internal.frontmatterClient['getFrontmatter'] = getFrontmatterStub;
+   internal.frontmatterClient['patchFrontmatter'] = patchFrontmatterStub;
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+
+   const btn = el.shadowRoot?.querySelector<HTMLButtonElement>('button.wiki-page-app-button');
+   btn?.click();
+   // Flush microtasks WITHOUT advancing fake timers — local mutation should
+   // trigger the Query refetch immediately rather than waiting 100ms.
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+   clock.restore();
+  });
+
+  it('refetches the active Query immediately without waiting for the debounce timer', () => {
+   expect(getFrontmatterStub.callCount).to.equal(2);
+  });
+
+  it('renders the refreshed value immediately', () => {
+   expect(el.shadowRoot?.textContent).to.include('Qty: 2');
+  });
+ });
 });
 
 describe('WikiPageAppHost bare mode', () => {

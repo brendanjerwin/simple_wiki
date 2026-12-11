@@ -157,9 +157,15 @@ func (m *mockPageReaderMutator) ModifyMarkdown(id wikipage.PageIdentifier, modif
 }
 
 func (m *mockPageReaderMutator) ModifyFrontMatterAndMarkdown(id wikipage.PageIdentifier, fn func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), _ wikipage.Identity) error {
+	if m.readFrontMatterErr != nil && !os.IsNotExist(m.readFrontMatterErr) {
+		return m.readFrontMatterErr
+	}
 	var currentFM wikipage.FrontMatter
 	var currentMD wikipage.Markdown
 	if page, ok := m.pages[string(id)]; ok {
+		if page.readErr != nil && !os.IsNotExist(page.readErr) {
+			return page.readErr
+		}
 		currentFM = page.frontmatter
 		currentMD = wikipage.Markdown(page.markdown)
 	}
