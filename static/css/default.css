@@ -452,6 +452,26 @@ wiki-hashtag:defined {
   border-radius: 0;
 }
 
+/*
+ * Collapsible heading sections: move GitHub Markdown heading vertical margins
+ * off the slotted heading onto the shadow header part so the clickable hitbox
+ * and hover highlight hug the heading line tightly without bleeding into the
+ * surrounding margins.
+ */
+.markdown-body collapsible-heading > [slot="heading"] {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.markdown-body collapsible-heading::part(header) {
+  margin-top: 24px;
+  margin-bottom: 16px;
+}
+
+.markdown-body > collapsible-heading:first-child::part(header) {
+  margin-top: 0;
+}
+
 
 /* ==========================================================================
    Dark mode overrides for GitHub Markdown (vendor/css/github-markdown.css)
