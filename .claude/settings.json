@@ -8,7 +8,6 @@
       "Bash(devbox update:*)",
       "Bash(devbox info:*)",
       "Bash(devbox list:*)",
-      "Bash(devbox shell -- go:*)",
       "Bash(go doc:*)",
       "Bash(go list:*)",
       "Bash(go version:*)"

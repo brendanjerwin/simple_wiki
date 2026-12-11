@@ -36,7 +36,11 @@ echo "Logging to: $LOG_FILE"
   fi
 
   go mod tidy
-  markdownlint --fix '**/*.md' --ignore vendor --ignore 'e2e/test-data*' --ignore node_modules --ignore .nx
+  md_globs=('**/*.md')
+  if [[ -d .agents ]]; then
+    md_globs+=('.agents/**/*.md')
+  fi
+  markdownlint --fix "${md_globs[@]}" --ignore vendor --ignore 'e2e/test-data*' --ignore node_modules --ignore .nx
 
   # Run all Go lint + Go tests + Opengrep + Nx plugin + FE + Extension + E2E unit
   # checks in parallel with full Nx computation caching.

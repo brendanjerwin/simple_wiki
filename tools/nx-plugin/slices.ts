@@ -47,7 +47,6 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     ],
     goPatterns: [
       'internal/grpc/api/v1/page_app.go',
-      'internal/syspage/**',
     ],
     e2eHelperPatterns: [
       'e2e/tests/page-app-helpers.ts',
@@ -393,7 +392,8 @@ export const E2E_SLICES: readonly E2ESlice[] = [
     goPatterns: [
       'utils/goldmarkrenderer/**',
       'templating/**',
-      'internal/syspage/**',
+      'internal/syspage/*.go',
+      'internal/syspage/embedded/profile_template.md',
     ],
     e2eHelperPatterns: [],
   },
@@ -496,14 +496,19 @@ export const GLOBAL_E2E_PATTERNS: readonly string[] = [
   'e2e/tests/constants.ts',
   'e2e/tests/helpers/frontmatter.ts',
   'scripts/build_e2e.sh',
+  'scripts/pick_free_port.sh',
   'scripts/resolve_chromium.sh',
+  'scripts/run_e2e_slice.sh',
+  'scripts/run_e2e_test.sh',
   '.github/workflows/e2e.yml',
 ];
 
 /**
  * Paths proven NOT to affect Playwright web E2E tests.
- * Note: `internal/syspage/embedded/*.md` is intentionally NOT matched here
- * because system pages are embedded into the server runtime.
+ * Note: `internal/syspage/*.go` and `internal/syspage/embedded/profile_template.md`
+ * are intentionally NOT matched here because they affect server startup/profile
+ * behavior (mapped to `e2e-core-a`). Embedded help prose (`help.md`, `help_*.md`)
+ * is verified by `internal/syspage` unit tests and has no E2E assertions.
  */
 export const NON_E2E_PATTERNS: readonly string[] = [
   '*.md',
@@ -513,30 +518,40 @@ export const NON_E2E_PATTERNS: readonly string[] = [
   'cmd/**',
   'eval/**',
   'extensions/**',
+  'generate.go',
   'internal/caldav/**',
   'internal/connectors/**',
   'internal/design/**',
+  'internal/syspage/embedded/help.md',
+  'internal/syspage/embedded/help_*.md',
   'static/js/eslint-rules/**',
   'static/js/.storybook/**',
   'static/js/.eslintrc.js',
   'static/js/web-test-runner.config.mjs',
   'static/js/setup.js',
   'static/js/global.d.ts',
+  'static/js/devbox.lock',
   'static/js/**/*.test.ts',
   'static/js/**/*.test.js',
   'static/js/**/*.stories.ts',
   'static/js/**/*.stories.js',
+  '**/.gitkeep',
   'static/text/**',
   '**/*_test.go',
   'e2e/**/*.test.ts',
   'e2e/README.md',
   'e2e/.gitignore',
   'tools/**',
+  '.agents/**',
+  '.claude/**',
+  '.codex/**',
+  '.cursor/**',
+  '.windsurf/**',
   '.semgrep/**',
   '.devcontainer/**',
   '.vscode/**',
   '.idea/**',
-  '.claude/**',
+  '.ignore',
   '.gitignore',
   '.gitattributes',
   '.golangci.yml',
@@ -567,6 +582,7 @@ export const NON_E2E_PATTERNS: readonly string[] = [
   '.github/workflows/go.yml',
   '.github/workflows/release.yml',
   '.github/workflows/sonarcloud.yml',
+  'scripts/build.sh',
   'scripts/check_lint_suppressions.sh',
   'scripts/deploy.sh',
   'scripts/ensure_*.sh',
@@ -574,6 +590,7 @@ export const NON_E2E_PATTERNS: readonly string[] = [
   'scripts/nx_parallel.sh',
   'scripts/print_fast_hint.sh',
   'scripts/run_buf_generate.sh',
+  'scripts/run_e2e_test_headed.sh',
   'scripts/run_eval.sh',
   'scripts/run_fe_*.sh',
   'scripts/run_go_*.sh',

@@ -130,7 +130,7 @@ to a senior engineer in a code review, don't write it in a PR comment either.
 
 - Use [Devbox](https://www.jetpack.io/devbox/) by Jetify to create isolated, reproducible development environments.
 - Add new dependencies via `devbox add <package>`. This ensures the `devbox.json` and `devbox.lock` files are updated correctly.
-- Use either `devbox shell` (for an interactive shell) or `devbox run <command>` (for running specific commands) to work within the Devbox environment.
+- Use `devbox run <script>` for defined scripts, `devbox run -- <command> [args...]` for ad-hoc commands inside Devbox, or `devbox shell` for an interactive terminal session only.
 - When possible, use scripts defined in `devbox.json` to run commands. Run `devbox run` to see a list of available scripts.
 
 ### Fast-Path Commands (Default to Nx Affected)
@@ -150,6 +150,20 @@ to a senior engineer in a code review, don't write it in a PR comment either.
 | Nx-cached full coverage | `devbox run nx -- run-many -t coverage-go --parallel=4 && ./scripts/merge_go_coverage.sh` | `devbox run go:coverage` |
 
 Full-suite runner scripts automatically print a `[hint]` reminder pointing to the matching fast command when invoked directly outside CI (suppress with `SW_QUIET_HINTS=1`).
+
+### Tool Invocation Rules (Devbox CLI Gotchas)
+
+- **Start with `affected:plan` / `affected` — do not manually chain unrelated full-suite commands.** Let Nx decide which linters, unit tests, and E2E slices your diff touches instead of invoking `go:test`, `fe:lint`, `fe:typecheck`, `lint:md`, or `opengrep:lint` across unaffected areas.
+- **Never run `devbox shell -- <cmd>`.** `devbox shell` is interactive-only and fails with `unknown command`. Always run ad-hoc tools inside Devbox with **`devbox run -- <cmd> [args...]`** (e.g., `devbox run -- markdownlint AGENTS.md`, `devbox run -- bun test tools/nx-plugin/`).
+- **Always pass `--` before script arguments.** Omitting `--` (e.g., `devbox run go:test ./internal/syspage/...` or `devbox run affected:plan --json`) causes Devbox to drop or misparse arguments and silently run the **entire** suite. Always use `--`:
+
+  ```bash
+  devbox run go:test -- ./internal/syspage/...
+  devbox run fe:test -- web-components/error-display.test.ts
+  devbox run e2e:test -- tests/page-chat-panel.spec.ts
+  devbox run lint:md -- AGENTS.md
+  devbox run affected:plan -- --json
+  ```
 
 ## Frontend JavaScript
 

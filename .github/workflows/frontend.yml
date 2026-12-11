@@ -130,7 +130,7 @@ jobs:
             FE_ESLINT_RULES=$(echo "$PLAN" | jq -r '.feEslintRuleTests')
             EXT=$(echo "$PLAN" | jq -r '.extensionAffected')
             E2E_UNIT=$(echo "$PLAN" | jq -r '.e2eUnitTestsNeeded')
-            NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or startswith("e2e/tests/"))] | length > 0')
+            NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or startswith("e2e/tests/") or . == ".markdownlintignore")] | length > 0')
           else
             FE_TESTS_JSON='"all"'
             FE_ESLINT_RULES="true"

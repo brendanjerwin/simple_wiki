@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import fs from 'node:fs';
 import path from 'node:path';
 import {
+  MARKDOWNLINT_IGNORED_PREFIXES,
   buildBalancedE2EShards,
   planAffected,
   type AffectedPlan,
@@ -247,6 +249,104 @@ describe('planAffected', () => {
 
     it('should conservatively trigger all E2E slices', () => {
       expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+    });
+  });
+
+  describe('when agent skills, docs, rules, and embedded help docs change together', () => {
+    let plan: AffectedPlan;
+
+    beforeEach(() => {
+      plan = planAffected(
+        [
+          '.agents/skills/testing-conventions/SKILL.md',
+          '.claude/hookify.require-code-review-before-commit.local.md',
+          '.github/copilot-instructions.md',
+          '.semgrep/rules.yml',
+          'AGENTS.md',
+          'CLAUDE.md',
+          'CONVENTIONS.md',
+          'docs/TEST_FILE_CHECKLIST.md',
+          'internal/syspage/embedded/help_system_pages.md',
+          'static/js/eslint-rules/no-string-error-on-litelement.js',
+        ],
+        REAL_CONTEXT,
+      );
+    });
+
+    it('should select zero E2E slices', () => {
+      expect(plan.e2eSlices).toEqual([]);
+    });
+
+    it('should test only internal/syspage without running Go linters', () => {
+      expect(plan.goPackages).toEqual(['internal/syspage']);
+      expect(plan.goLintPackages).toEqual([]);
+    });
+
+    it('should run FE lint and ESLint rule tests without typecheck, build, or WTR tests', () => {
+      expect(plan.feLintNeeded).toBe(true);
+      expect(plan.feEslintRuleTests).toBe(true);
+      expect(plan.feTypecheckNeeded).toBe(false);
+      expect(plan.feBuildNeeded).toBe(false);
+      expect(plan.feTestFiles).toEqual([]);
+    });
+
+    it('should run opengrep for .semgrep/rules.yml and eslint rule JS changes', () => {
+      expect(plan.opengrepNeeded).toBe(true);
+    });
+
+    it('should lint .agents skills and docs while excluding markdownlint-ignored paths', () => {
+      expect(plan.markdownFiles).toContain('.agents/skills/testing-conventions/SKILL.md');
+      expect(plan.markdownFiles).toContain('AGENTS.md');
+      expect(plan.markdownFiles).not.toContain('.claude/hookify.require-code-review-before-commit.local.md');
+      expect(plan.markdownFiles).not.toContain('internal/syspage/embedded/help_system_pages.md');
+    });
+  });
+
+  describe('when embedded syspage files change', () => {
+    it('should run only internal/syspage tests and zero E2E or Go lint for help docs', () => {
+      const plan = planAffected(['internal/syspage/embedded/help_system_pages.md'], REAL_CONTEXT);
+      expect(plan.goPackages).toEqual(['internal/syspage']);
+      expect(plan.goLintPackages).toEqual([]);
+      expect(plan.e2eSlices).toEqual([]);
+      expect(plan.markdownFiles).toEqual([]);
+    });
+
+    it('should run e2e-core-a and transitive Go tests without Go lint for profile_template.md', () => {
+      const plan = planAffected(['internal/syspage/embedded/profile_template.md'], REAL_CONTEXT);
+      expect(plan.goPackages).toContain('internal/syspage');
+      expect(plan.goPackages).toContain('.');
+      expect(plan.goLintPackages).toEqual([]);
+      expect(plan.e2eSlices).toEqual(['e2e-core-a']);
+    });
+
+    it('should run e2e-core-a and Go lint for internal/syspage/loader.go', () => {
+      const plan = planAffected(['internal/syspage/loader.go'], REAL_CONTEXT);
+      expect(plan.goPackages).toContain('internal/syspage');
+      expect(plan.goLintPackages).toContain('internal/syspage');
+      expect(plan.e2eSlices).toEqual(['e2e-core-a']);
+    });
+  });
+
+  describe('when non-Go static assets change', () => {
+    it('should not trigger Go linters for CSS edits', () => {
+      const plan = planAffected(['static/css/default.css'], REAL_CONTEXT);
+      expect(plan.goLintPackages).toEqual([]);
+      expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+    });
+  });
+
+  describe('MARKDOWNLINT_IGNORED_PREFIXES parity with .markdownlintignore', () => {
+    it('should cover every entry listed in .markdownlintignore', () => {
+      const raw = fs.readFileSync(path.join(WORKSPACE_ROOT, '.markdownlintignore'), 'utf8');
+      const entries = raw
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('#'));
+
+      for (const entry of entries) {
+        const covered = MARKDOWNLINT_IGNORED_PREFIXES.some((prefix) => entry.startsWith(prefix));
+        expect(covered).toBe(true);
+      }
     });
   });
 

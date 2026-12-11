@@ -273,6 +273,7 @@ export function formatHumanPlan(plan: AffectedPlan): string {
     lines.push(`  ... and ${plan.changedFiles.length - 20} more`);
   }
   const goDesc = describeSelection(plan.goPackages);
+  const goLintDesc = describeSelection(plan.goLintPackages);
   const feTestDesc = describeSelection(plan.feTestFiles, (f) => f.replace(/^static\/js\//, ''));
   const e2eDesc = plan.e2eSlices.length > 0 ? plan.e2eSlices.join(', ') : 'none';
 
@@ -280,10 +281,11 @@ export function formatHumanPlan(plan: AffectedPlan): string {
     '',
     'Affected Plan:',
     `  Go packages:       ${goDesc}`,
+    `  Go lint packages:  ${goLintDesc}`,
     `  Go build needed:   ${plan.goBuildNeeded}`,
     `  Wiki CLI affected: ${plan.wikiCliAffected}`,
     `  FE tests:          ${feTestDesc}`,
-    `  FE lint/typecheck: lint=${plan.feLintNeeded}, typecheck=${plan.feTypecheckNeeded}, build=${plan.feBuildNeeded}`,
+    `  FE lint/typecheck: lint=${plan.feLintNeeded}, eslintRules=${plan.feEslintRuleTests}, typecheck=${plan.feTypecheckNeeded}, build=${plan.feBuildNeeded}`,
     `  Extension:         ${plan.extensionAffected}`,
     `  Opengrep:          ${plan.opengrepNeeded}`,
     `  E2E unit tests:    ${plan.e2eUnitTestsNeeded}`,
@@ -472,7 +474,12 @@ function addAuxProjectFastChecks(ctx: FastCheckBuilderContext): void {
 
   const nxPluginTouched =
     plan.changedFiles.includes('<all>') ||
-    plan.changedFiles.some((f) => f.startsWith('tools/nx-plugin/') || f.startsWith('e2e/tests/'));
+    plan.changedFiles.some(
+      (f) =>
+        f.startsWith('tools/nx-plugin/') ||
+        f.startsWith('e2e/tests/') ||
+        f === '.markdownlintignore',
+    );
   const nxPluginTargets: string[] = [];
   if (ctx.wantTypecheck && nxPluginTouched) {
     nxPluginTargets.push('typecheck');
