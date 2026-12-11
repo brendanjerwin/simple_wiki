@@ -2,15 +2,36 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
+	"github.com/pelletier/go-toml/v2"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
+
+// computeFrontmatterHash returns a canonical sha256 hash over user-visible
+// frontmatter using the same TOML serialization as disk persistence (excluding
+// identifier and reserved top-level namespaces so wiki.page_app_state writes
+// never invalidate frontmatter OCC handles, and nil keys match TOML round-trips).
+func computeFrontmatterHash(fm map[string]any) string {
+	filtered := filterIdentifierKey(fm)
+	if len(filtered) == 0 {
+		filtered = map[string]any{}
+	}
+	encoded, err := toml.Marshal(filtered)
+	if err != nil {
+		encoded = fmt.Appendf(nil, "%v", filtered)
+	}
+	sum := sha256.Sum256(encoded)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // filterIdentifierKey returns a copy of fm with the identifier key and
 // every reserved top-level key removed. Reserved subtrees are owned by
@@ -182,6 +203,7 @@ func (s *Server) GetFrontmatter(ctx context.Context, req *apiv1.GetFrontmatterRe
 
 	return &apiv1.GetFrontmatterResponse{
 		Frontmatter: structFm,
+		VersionHash: computeFrontmatterHash(fm),
 	}, nil
 }
 

@@ -11,7 +11,7 @@ import {
 } from './toolProvider.js';
 
 describe('WIKI_TOOL_ALLOWLIST', () => {
- it('should pin the allowlist to the qualified state + read-only ids', () => {
+ it('should pin the allowlist to the qualified state, safe self-page mutations, and read-only ids', () => {
   expect([...WIKI_TOOL_ALLOWLIST]).to.deep.equal([
    // PageAppStateService — all unary methods (host-page-pinned)
    'api_v1_PageAppStateService_GetPageAppState',
@@ -20,20 +20,43 @@ describe('WIKI_TOOL_ALLOWLIST', () => {
    // Frontmatter — safe self-page-pinned mutations
    'api_v1_Frontmatter_MergeFrontmatter',
    'api_v1_Frontmatter_PatchFrontmatter',
-   // Read-only page app/page reads
+   // ChecklistService — safe self-page-pinned item mutations
+   'api_v1_ChecklistService_AddItem',
+   'api_v1_ChecklistService_UpdateItem',
+   'api_v1_ChecklistService_ToggleItem',
+   'api_v1_ChecklistService_DeleteItem',
+   'api_v1_ChecklistService_ReorderItem',
+   // SurveyService — safe self-page-pinned response submission
+   'api_v1_SurveyService_SubmitResponse',
+   // MapService — safe self-page-pinned marker mutations
+   'api_v1_MapService_AddMarker',
+   'api_v1_MapService_UpdateMarker',
+   'api_v1_MapService_MoveMarker',
+   'api_v1_MapService_DeleteMarker',
+   // Read-only page app / page / index reads
    'api_v1_PageAppService_GetPageApp',
    'api_v1_PageHistoryService_ListPageVersions',
    'api_v1_SearchService_SearchContent',
+   'api_v1_SearchService_ListPagesByFrontmatter',
    'api_v1_PageManagementService_ReadPageOutline',
+   'api_v1_PageManagementService_ReadPageSection',
    'api_v1_Frontmatter_GetFrontmatter',
    'api_v1_MapService_ListMapElements',
+   'api_v1_MapService_GetMap',
    'api_v1_ChecklistService_ListItems',
+   'api_v1_ChecklistService_GetChecklists',
    'api_v1_SurveyService_GetSurvey',
+   'api_v1_SurveyService_ListResponses',
+   'api_v1_InventoryManagementService_ListContainerContents',
+   'api_v1_InventoryManagementService_FindItemLocation',
   ]);
  });
 
  it('should not include streaming watch surfaces', () => {
   expect([...WIKI_TOOL_ALLOWLIST]).to.not.include('WatchPageAppState');
+  expect([...WIKI_TOOL_ALLOWLIST]).to.not.include('WatchPageApp');
+  expect([...WIKI_TOOL_ALLOWLIST]).to.not.include('WatchSiteChanges');
+  expect([...WIKI_TOOL_ALLOWLIST]).to.not.include('WatchList');
   expect([...WIKI_TOOL_ALLOWLIST]).to.not.include('WatchArtifact');
  });
 });
@@ -41,7 +64,15 @@ describe('WIKI_TOOL_ALLOWLIST', () => {
 describe('qualifyToolName', () => {
  it('should map short names to qualified ids', () => {
   expect(qualifyToolName('ReadPageOutline')).to.equal('api_v1_PageManagementService_ReadPageOutline');
+  expect(qualifyToolName('ReadPageSection')).to.equal('api_v1_PageManagementService_ReadPageSection');
   expect(qualifyToolName('ListItems')).to.equal('api_v1_ChecklistService_ListItems');
+  expect(qualifyToolName('AddItem')).to.equal('api_v1_ChecklistService_AddItem');
+  expect(qualifyToolName('ToggleItem')).to.equal('api_v1_ChecklistService_ToggleItem');
+  expect(qualifyToolName('SubmitResponse')).to.equal('api_v1_SurveyService_SubmitResponse');
+  expect(qualifyToolName('AddMarker')).to.equal('api_v1_MapService_AddMarker');
+  expect(qualifyToolName('ListPagesByFrontmatter')).to.equal('api_v1_SearchService_ListPagesByFrontmatter');
+  expect(qualifyToolName('ListContainerContents')).to.equal('api_v1_InventoryManagementService_ListContainerContents');
+  expect(qualifyToolName('FindItemLocation')).to.equal('api_v1_InventoryManagementService_FindItemLocation');
   expect(qualifyToolName('MergeFrontmatter')).to.equal('api_v1_Frontmatter_MergeFrontmatter');
   expect(qualifyToolName('PatchFrontmatter')).to.equal('api_v1_Frontmatter_PatchFrontmatter');
  });
@@ -58,10 +89,15 @@ describe('isToolAllowed', () => {
    expect(isToolAllowed(name), name).to.equal(true);
   }
   expect(isToolAllowed('SearchContent')).to.equal(true);
+  expect(isToolAllowed('ListPagesByFrontmatter')).to.equal(true);
   expect(isToolAllowed('ReadPageOutline')).to.equal(true);
+  expect(isToolAllowed('AddItem')).to.equal(true);
+  expect(isToolAllowed('DeleteItem')).to.equal(true);
+  expect(isToolAllowed('SubmitResponse')).to.equal(true);
+  expect(isToolAllowed('AddMarker')).to.equal(true);
  });
 
- it('should block mutating wiki RPCs and unknown names', () => {
+ it('should block destructive, admin, cross-page, and streaming wiki RPCs and unknown names', () => {
   for (const name of [
    'SetPageApp',
    'ClearPageApp',
@@ -70,10 +106,20 @@ describe('isToolAllowed', () => {
    'api_v1_Frontmatter_ReplaceFrontmatter',
    'RemoveKeyAtPath',
    'api_v1_Frontmatter_RemoveKeyAtPath',
-   'DeleteItem',
-   'SubmitResponse',
+   'DeleteItems',
+   'RenameChecklist',
+   'UpsertSurvey',
+   'RemoveField',
+   'DeleteResponse',
+   'DeleteMap',
+   'ReplaceMarkers',
+   'CreateInventoryItem',
+   'MoveInventoryItem',
    'DeletePage',
+   'WatchPageApp',
    'WatchPageAppState',
+   'WatchSiteChanges',
+   'WatchList',
    'WatchArtifact',
    '',
    'Nonexistent',

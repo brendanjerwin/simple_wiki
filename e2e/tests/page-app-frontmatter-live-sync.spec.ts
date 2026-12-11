@@ -13,6 +13,9 @@ import { callAPI, setupPage } from './page-app-helpers';
 
 const TEST_PAGE = 'e2e_page_app_pantry_live_sync';
 const OTHER_PAGE = 'e2e_page_app_pantry_other';
+const CRUD_PAGE = 'e2e_page_app_crud_and_sync';
+const INDEX_DASHBOARD_PAGE = 'e2e_page_app_index_dashboard';
+const INDEX_ITEM_PAGE = 'e2e_page_app_index_recipe_item';
 const PAGE_LOAD_TIMEOUT_MS = 15000;
 
 const TOP_APP_PROGRAM = [
@@ -78,6 +81,9 @@ test.describe.serial('Page app deterministic frontmatter mutations and live Quer
  test.beforeAll(async ({ request }) => {
   await callAPI(request, 'PageManagementService', 'DeletePage', { page: TEST_PAGE });
   await callAPI(request, 'PageManagementService', 'DeletePage', { page: OTHER_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: CRUD_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: INDEX_DASHBOARD_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: INDEX_ITEM_PAGE });
   await setupPage(request, TEST_PAGE, PAGE_BODY);
   const fmResp = await callAPI(request, 'Frontmatter', 'MergeFrontmatter', {
    page: TEST_PAGE,
@@ -95,8 +101,12 @@ test.describe.serial('Page app deterministic frontmatter mutations and live Quer
 
  test.afterAll(async ({ request }) => {
   await callAPI(request, 'PageAppStateService', 'DeletePageAppState', { page: TEST_PAGE });
+  await callAPI(request, 'PageAppStateService', 'DeletePageAppState', { page: CRUD_PAGE });
   await callAPI(request, 'PageManagementService', 'DeletePage', { page: TEST_PAGE });
   await callAPI(request, 'PageManagementService', 'DeletePage', { page: OTHER_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: CRUD_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: INDEX_DASHBOARD_PAGE });
+  await callAPI(request, 'PageManagementService', 'DeletePage', { page: INDEX_ITEM_PAGE });
  });
 
  test('flips frontmatter deterministically via @Call and live-updates top-level and inline widgets without reload', async ({ page, request }) => {
@@ -234,5 +244,151 @@ test.describe.serial('Page app deterministic frontmatter mutations and live Quer
   // Reserved wiki.* write must be rejected and surface error-display.
   await host.locator('button.wiki-page-app-button', { hasText: 'Try Reserved' }).click();
   await expect(host.locator('error-display')).toBeVisible({ timeout: PAGE_LOAD_TIMEOUT_MS });
+ });
+
+ test('supports PatchFrontmatter CRUD (append, increment+min, remove), $value in @Call, @Search, and ChecklistService live mutations', async ({ page, request }) => {
+  const crudProgram = [
+   '$q = ""',
+   'fm = Query("api_v1_Frontmatter_GetFrontmatter", {}, { frontmatter: { pantry: { items: [] } } })',
+   'cl = Query("api_v1_ChecklistService_ListItems", { listName: "shopping" }, { checklist: { items: [] } })',
+   'filtered = @Search(fm.frontmatter.pantry.items, $q, ["name", "category"])',
+   'itemRows = @Each(filtered, "item", Flex([',
+   '  Text(item.name + " qty=" + item.qty + " [" + item.status + "]"),',
+   '  Select("Status " + item.name, item.status, @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, merge: { status: $value } }), ["in_stock", "low", "out"]),',
+   '  Button("Inc " + item.name, @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, field: "qty", increment: 1 }), "secondary"),',
+   '  Button("Dec " + item.name, @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, field: "qty", increment: -5, min: 0 }), "secondary"),',
+   '  Button("Remove " + item.name, @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, remove: true }), "danger"),',
+   '], "sm", "center", "between"))',
+   'shopRows = @Each(cl.checklist.items, "ci", Flex([',
+   '  Text("Shop: " + ci.text + " checked=" + ci.checked),',
+   '  Button("Toggle " + ci.text, @Call("api_v1_ChecklistService_ToggleItem", { listName: "shopping", uid: ci.uid }), "secondary"),',
+   '], "sm", "center", "between"))',
+   'root = Card("Empowered Pantry", Stack([',
+   '  Input("Search items", $q, @Set($q, $value)),',
+   '  Button("Add Butter", @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", append: { name: "Butter", category: "Dairy", status: "in_stock", qty: 1 } }), "primary"),',
+   '  Stack(itemRows, "vertical", "sm"),',
+   '  Divider(),',
+   '  Button("Add Milk To Shopping", @Call("api_v1_ChecklistService_AddItem", { listName: "shopping", text: "Oat Milk" }), "secondary"),',
+   '  Stack(shopRows, "vertical", "sm"),',
+   '], "vertical", "sm"))',
+  ].join('\n');
+
+  await setupPage(request, CRUD_PAGE, '# Empowered Pantry\n');
+  const setResp = await callAPI(request, 'PageAppService', 'SetPageApp', { page: CRUD_PAGE, source: crudProgram });
+  expect(setResp.status, setResp.text).toBe(200);
+  const fmResp = await callAPI(request, 'Frontmatter', 'MergeFrontmatter', {
+   page: CRUD_PAGE,
+   frontmatter: {
+    pantry: {
+     items: [{ name: 'Olive Oil', category: 'Oils', status: 'in_stock', qty: 2 }],
+    },
+   },
+  });
+  expect(fmResp.status, fmResp.text).toBe(200);
+
+  await page.goto(`/${CRUD_PAGE}/bare`);
+  const host = page.locator('wiki-page-app-host');
+  await expect(host).toContainText('Olive Oil qty=2 [in_stock]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 1. Append Butter atomically via PatchFrontmatter append.
+  await host.locator('button.wiki-page-app-button', { hasText: 'Add Butter' }).click();
+  await expect(host).toContainText('Butter qty=1 [in_stock]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 2. Increment Butter qty -> 2, then decrement by 5 with min: 0 -> clamps at 0.
+  await host.locator('button.wiki-page-app-button', { hasText: 'Inc Butter' }).click();
+  await expect(host).toContainText('Butter qty=2 [in_stock]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+  await host.locator('button.wiki-page-app-button', { hasText: 'Dec Butter' }).click();
+  await expect(host).toContainText('Butter qty=0 [in_stock]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 3. Change Select status using live $value inside @Call(PatchFrontmatter).
+  const butterSelect = host.locator('select.wiki-page-app-select').nth(1);
+  await butterSelect.selectOption('out');
+  await expect(host).toContainText('Butter qty=0 [out]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 4. Case-insensitive @Search filter.
+  const searchInput = host.locator('input.wiki-page-app-input');
+  await searchInput.fill('dairy');
+  await searchInput.dispatchEvent('change');
+  await expect(host).toContainText('Butter qty=0 [out]', { timeout: PAGE_LOAD_TIMEOUT_MS });
+  await expect(host).not.toContainText('Olive Oil qty=2');
+  await searchInput.fill('');
+  await searchInput.dispatchEvent('change');
+  await expect(host).toContainText('Olive Oil qty=2', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 5. Remove Butter atomically via PatchFrontmatter remove.
+  await host.locator('button.wiki-page-app-button', { hasText: 'Remove Butter' }).click();
+  await expect(host).not.toContainText('Butter qty=0', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // 6. Self-page ChecklistService AddItem + ToggleItem live sync.
+  await host.locator('button.wiki-page-app-button', { hasText: 'Add Milk To Shopping' }).click();
+  await expect(host).toContainText('Shop: Oat Milk checked=false', { timeout: PAGE_LOAD_TIMEOUT_MS });
+  await host.locator('button.wiki-page-app-button', { hasText: 'Toggle Oat Milk' }).click();
+  await expect(host).toContainText('Shop: Oat Milk checked=true', { timeout: PAGE_LOAD_TIMEOUT_MS });
+ });
+
+ test('syncs $state live across two open browser tabs via WatchPageApp STATE_CHANGED', async ({ browser, request }) => {
+  const syncProgram = [
+   '$tab = "All"',
+   'root = Card("Live Tabs", Stack([',
+   '  Text("Current Tab: " + $tab),',
+   '  Button("Switch To Proteins", @Set($tab, "Proteins")),',
+   ']))',
+  ].join('\n');
+
+  const setResp = await callAPI(request, 'PageAppService', 'SetPageApp', { page: CRUD_PAGE, source: syncProgram });
+  expect(setResp.status, setResp.text).toBe(200);
+  await callAPI(request, 'PageAppStateService', 'DeletePageAppState', { page: CRUD_PAGE });
+
+  const context1 = await browser.newContext();
+  const context2 = await browser.newContext();
+  try {
+   const tab1 = await context1.newPage();
+   const tab2 = await context2.newPage();
+   await tab1.goto(`/${CRUD_PAGE}/bare`);
+   await tab2.goto(`/${CRUD_PAGE}/bare`);
+
+   await expect(tab1.locator('wiki-page-app-host')).toContainText('Current Tab: All', { timeout: PAGE_LOAD_TIMEOUT_MS });
+   await expect(tab2.locator('wiki-page-app-host')).toContainText('Current Tab: All', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+   await tab1.locator('wiki-page-app-host button.wiki-page-app-button', { hasText: 'Switch To Proteins' }).click();
+   await expect(tab1.locator('wiki-page-app-host')).toContainText('Current Tab: Proteins', { timeout: PAGE_LOAD_TIMEOUT_MS });
+   await expect(tab2.locator('wiki-page-app-host')).toContainText('Current Tab: Proteins', { timeout: PAGE_LOAD_TIMEOUT_MS });
+  } finally {
+   await context1.close();
+   await context2.close();
+  }
+ });
+
+ test('auto-refreshes multi-page ListPagesByFrontmatter Query() via WatchSiteChanges when another page changes', async ({ page, request }) => {
+  const indexProgram = [
+   'recipes = Query("api_v1_SearchService_ListPagesByFrontmatter", { matchKey: "e2e_recipe_tag", matchValue: "dinner_sync_test", sortByKey: "title", frontmatterKeysToReturn: ["title"] }, { results: [] })',
+   'recipeRows = @Each(recipes.results, "r", Text("Recipe: " + r.identifier))',
+   'root = Card("Recipe Index", Stack([',
+   '  Stat("Matching Recipes", @Count(recipes.results)),',
+   '  Stack(recipeRows, "vertical", "sm"),',
+   ']))',
+  ].join('\n');
+
+  await setupPage(request, INDEX_DASHBOARD_PAGE, '# Recipe Index\n');
+  const setResp = await callAPI(request, 'PageAppService', 'SetPageApp', {
+   page: INDEX_DASHBOARD_PAGE,
+   source: indexProgram,
+  });
+  expect(setResp.status, setResp.text).toBe(200);
+
+  await page.goto(`/${INDEX_DASHBOARD_PAGE}/bare`);
+  const host = page.locator('wiki-page-app-host');
+  await expect(host.locator('.wiki-page-app-stat-value')).toHaveText('0', { timeout: PAGE_LOAD_TIMEOUT_MS });
+
+  // Create and tag a completely separate page — WatchSiteChanges pushes the change to the dashboard!
+  await setupPage(request, INDEX_ITEM_PAGE, '# Weeknight Tacos\n');
+  const tagResp = await callAPI(request, 'Frontmatter', 'MergeFrontmatter', {
+   page: INDEX_ITEM_PAGE,
+   frontmatter: { title: 'Weeknight Tacos', e2e_recipe_tag: 'dinner_sync_test' },
+  });
+  expect(tagResp.status, tagResp.text).toBe(200);
+
+  await expect(host.locator('.wiki-page-app-stat-value')).toHaveText('1', { timeout: PAGE_LOAD_TIMEOUT_MS });
+  await expect(host).toContainText(`Recipe: ${INDEX_ITEM_PAGE}`, { timeout: PAGE_LOAD_TIMEOUT_MS });
  });
 });

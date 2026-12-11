@@ -15,9 +15,14 @@ import {
  MergePageAppStateResponseSchema,
  WatchPageAppResponseSchema,
  WatchPageAppResponse_Kind,
+ WatchSiteChangesResponseSchema,
  type GetPageAppResponse,
  type WatchPageAppResponse,
+ type WatchSiteChangesResponse,
 } from '../gen/api/v1/page_app_pb.js';
+import {
+ ListPagesByFrontmatterResponseSchema,
+} from '../gen/api/v1/search_pb.js';
 import {
  GetFrontmatterResponseSchema,
  MergeFrontmatterResponseSchema,
@@ -1696,6 +1701,289 @@ describe('WikiPageAppHost Query() auto-refresh on DATA_CHANGED (Issue #1625)', (
   it('refetches the inline Query binding automatically', () => {
    expect(getFrontmatterStub.callCount).to.equal(2);
    expect(inlineEl.shadowRoot?.textContent).to.include('Stock: empty');
+  });
+ });
+
+ describe('when using $value inside @Call, @Notify, and @Navigate actions', () => {
+  let el: WikiPageAppHost;
+  let patchStub: SinonStub;
+  let navigatedPaths: string[];
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   bus = new PageDataWatchBus();
+   navigatedPaths = [];
+   patchStub = stub().resolves(create(PatchFrontmatterResponseSchema, { frontmatter: {} }));
+
+   const program = [
+    'root = Card("Controls", Stack([',
+    '  Select("Status", "in_stock", Action([@Call("PatchFrontmatter", { path: "pantry.items[0].status", value: $value }), @Notify("Set to " + $value, "success")]), ["in_stock", "low", "out"]),',
+    '  Button("Go View", @Navigate("grocery_list")),',
+    '  Button("Go Bare", @Navigate("pomodoro", true)),',
+    '  Button("Bad Nav", @Navigate("../etc/passwd")),',
+    ']))',
+   ].join('\n');
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    frontmatterClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+    navigateToPath: (path: string) => void;
+   };
+   internal.dataWatchBus = bus;
+   internal.navigateToPath = (path: string) => { navigatedPaths.push(path); };
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().returns(openWatchStream({
+    kind: WatchPageAppResponse_Kind.INITIAL,
+    source: program,
+   }));
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 's-1'));
+   internal.frontmatterClient['patchFrontmatter'] = patchStub;
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+  });
+
+  describe('when Select changes value', () => {
+   beforeEach(async () => {
+    const select = el.shadowRoot?.querySelector<HTMLSelectElement>('select.wiki-page-app-select');
+    if (select) {
+     select.value = 'out';
+     select.dispatchEvent(new Event('change'));
+    }
+    await flushAsyncMicrotasks();
+    await el.updateComplete;
+   });
+
+   it('passes the live selected $value into @Call PatchFrontmatter', () => {
+    expect(patchStub.callCount).to.equal(1);
+    const req = patchStub.firstCall.args[0] as { page: string; path: string; value?: { kind?: { case?: string; value?: unknown } } };
+    expect(req.page).to.equal('pantry_inventory');
+    expect(req.path).to.equal('pantry.items[0].status');
+    expect(req.value?.kind?.value).to.equal('out');
+   });
+
+   it('interpolates $value into @Notify toast message', () => {
+    expect(el.shadowRoot?.querySelector('.wiki-page-app-toast-message')?.textContent).to.equal('Set to out');
+   });
+  });
+
+  describe('when @Navigate buttons are clicked', () => {
+   beforeEach(async () => {
+    const buttons = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>('button.wiki-page-app-button') ?? []);
+    buttons[0]?.click();
+    buttons[1]?.click();
+    await el.updateComplete;
+   });
+
+   it('navigates to /view and /bare routes safely', () => {
+    expect(navigatedPaths).to.deep.equal(['/grocery_list/view', '/pomodoro/bare']);
+   });
+  });
+
+  describe('when @Navigate receives an unsafe page identifier', () => {
+   beforeEach(async () => {
+    const buttons = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>('button.wiki-page-app-button') ?? []);
+    buttons[2]?.click();
+    await el.updateComplete;
+   });
+
+   it('surfaces an action error without navigating', () => {
+    expect(navigatedPaths).to.deep.equal([]);
+    expect(el.shadowRoot?.querySelector('error-display')).to.exist;
+   });
+  });
+ });
+
+ describe('when WatchPageApp delivers remote STATE_CHANGED events', () => {
+  let el: WikiPageAppHost;
+  let pushEvent: (evt: WatchPageAppResponse) => void;
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   bus = new PageDataWatchBus();
+   const program = [
+    '$tab = "All"',
+    'root = Card("Synced", Text("Active Tab: " + $tab))',
+   ].join('\n');
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'pantry_inventory';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => {
+    const queue: WatchPageAppResponse[] = [];
+    let wake: (() => void) | null = null;
+    pushEvent = (evt: WatchPageAppResponse) => {
+     queue.push(evt);
+     wake?.();
+     wake = null;
+    };
+    return (async function* () {
+     yield create(WatchPageAppResponseSchema, {
+      kind: WatchPageAppResponse_Kind.INITIAL,
+      source: program,
+      dataVersionHash: 'd-1',
+      stateVersionHash: 's-1',
+     });
+     while (!opts?.signal?.aborted) {
+      while (queue.length > 0) {
+       const next = queue.shift();
+       if (next !== undefined) yield next;
+      }
+      await new Promise<void>((resolve) => {
+       wake = resolve;
+       opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+     }
+    })();
+   });
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({ $tab: 'All' }, 's-1'));
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+
+   pushEvent(create(WatchPageAppResponseSchema, {
+    kind: WatchPageAppResponse_Kind.STATE_CHANGED,
+    stateVersionHash: 's-2',
+    state: { $tab: 'Proteins' },
+   }));
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+  });
+
+  it('hydrates remote $state changes into the rendered DOM live', () => {
+   expect(el.shadowRoot?.textContent).to.include('Active Tab: Proteins');
+  });
+
+  describe('when DeletePageAppState broadcasts an empty STATE_CHANGED', () => {
+   beforeEach(async () => {
+    pushEvent(create(WatchPageAppResponseSchema, {
+     kind: WatchPageAppResponse_Kind.STATE_CHANGED,
+     stateVersionHash: 's-empty',
+     state: {},
+    }));
+    await flushAsyncMicrotasks();
+    await el.updateComplete;
+   });
+
+   it('resets $variables back to declared defaults', () => {
+    expect(el.shadowRoot?.textContent).to.include('Active Tab: All');
+   });
+  });
+ });
+
+ describe('when a host runs a site-wide ListPagesByFrontmatter Query()', () => {
+  let clock: SinonFakeTimers;
+  let el: WikiPageAppHost;
+  let listPagesStub: SinonStub;
+  let watchSiteStub: SinonStub;
+  let pushSiteEvent: (evt: WatchSiteChangesResponse) => void;
+  let bus: PageDataWatchBus;
+
+  beforeEach(async () => {
+   clock = useFakeTimers();
+   bus = new PageDataWatchBus();
+   let calls = 0;
+   listPagesStub = stub().callsFake(() => {
+    calls += 1;
+    return Promise.resolve(create(ListPagesByFrontmatterResponseSchema, {
+     results: calls === 1
+      ? [{ identifier: 'pasta', frontmatterValues: { title: 'Pasta' }, contentExcerpt: '' }]
+      : [
+       { identifier: 'pasta', frontmatterValues: { title: 'Pasta' }, contentExcerpt: '' },
+       { identifier: 'tacos', frontmatterValues: { title: 'Tacos' }, contentExcerpt: '' },
+      ],
+    }));
+   });
+
+   watchSiteStub = stub().callsFake((_req: unknown, opts?: { signal?: AbortSignal }) => {
+    const queue: WatchSiteChangesResponse[] = [];
+    let wake: (() => void) | null = null;
+    pushSiteEvent = (evt: WatchSiteChangesResponse) => {
+     queue.push(evt);
+     wake?.();
+     wake = null;
+    };
+    return (async function* () {
+     yield create(WatchSiteChangesResponseSchema, { page: '', sequence: 0n });
+     while (!opts?.signal?.aborted) {
+      while (queue.length > 0) {
+       const next = queue.shift();
+       if (next !== undefined) yield next;
+      }
+      await new Promise<void>((resolve) => {
+       wake = resolve;
+       opts?.signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+     }
+    })();
+   });
+
+   const program = [
+    'recipes = Query("ListPagesByFrontmatter", { matchKey: "type", matchValue: "recipe" }, { results: [] })',
+    'root = Card("Recipes", Text("Count: " + @Count(recipes.results)))',
+   ].join('\n');
+
+   el = document.createElement('wiki-page-app-host') as WikiPageAppHost;
+   el.page = 'recipe_dashboard';
+   const internal = el as unknown as {
+    pageAppClient: Record<string, unknown>;
+    stateClient: Record<string, unknown>;
+    searchClient: Record<string, unknown>;
+    dataWatchBus: PageDataWatchBus;
+   };
+   internal.dataWatchBus = bus;
+   internal.pageAppClient['getPageApp'] = stub().resolves(pageAppResponse(program));
+   internal.pageAppClient['watchPageApp'] = stub().returns(openWatchStream({
+    kind: WatchPageAppResponse_Kind.INITIAL,
+    source: program,
+   }));
+   internal.pageAppClient['watchSiteChanges'] = watchSiteStub;
+   internal.stateClient['getPageAppState'] = stub().resolves(stateResponse({}, 's-1'));
+   internal.searchClient['listPagesByFrontmatter'] = listPagesStub;
+
+   document.body.appendChild(el);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+
+   pushSiteEvent(create(WatchSiteChangesResponseSchema, { page: 'tacos', sequence: 1n }));
+   await flushAsyncMicrotasks();
+   await clock.tickAsync(350);
+   await flushAsyncMicrotasks();
+   await el.updateComplete;
+  });
+
+  afterEach(() => {
+   el.remove();
+   bus.reset();
+   clock.restore();
+  });
+
+  it('subscribes to WatchSiteChanges once and refetches the index query automatically', () => {
+   expect(watchSiteStub.callCount).to.equal(1);
+   expect(listPagesStub.callCount).to.equal(2);
+   expect(el.shadowRoot?.textContent).to.include('Count: 2');
   });
  });
 });

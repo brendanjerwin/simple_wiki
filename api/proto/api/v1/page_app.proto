@@ -61,12 +61,24 @@ service PageAppService {
   // WatchPageApp — see (api.v1.description).
   rpc WatchPageApp(WatchPageAppRequest) returns (stream WatchPageAppResponse) {
     option (api.v1.description) =
-        "Server-streaming watch on a page's page-app program. Emits the "
-        "current program and hashes on subscribe, then a new event on every "
-        "accepted SetPageApp/ClearPageApp — drives the in-page renderer's "
-        "hot-swap without a page reload. Not exposed as an MCP tool (the "
-        "request/response tool model has no representation for an open "
-        "stream); it remains available on the gRPC and Connect surfaces.";
+        "Server-streaming watch on a page's page-app program, underlying page "
+        "data, and persisted app state. Emits the current program and hashes "
+        "on subscribe, then UPDATED/CLEARED on SetPageApp/ClearPageApp, "
+        "DATA_CHANGED when underlying page data changes, and STATE_CHANGED "
+        "when wiki.page_app_state changes via MergePageAppState/DeletePageAppState. "
+        "Not exposed as an MCP tool (streaming); available on gRPC and Connect.";
+  }
+
+  // WatchSiteChanges — see (api.v1.description).
+  rpc WatchSiteChanges(WatchSiteChangesRequest) returns (stream WatchSiteChangesResponse) {
+    option (api.v1.description) =
+        "Server-streaming watch emitting the canonical page identifier whenever "
+        "any authorized page's persisted content or frontmatter changes "
+        "(excluding wiki.page_app_state writes). Drives live auto-refresh for "
+        "multi-page index queries (ListPagesByFrontmatter, SearchContent, "
+        "FindItemLocation). Not exposed as an MCP tool (streaming); available "
+        "on gRPC and Connect.";
+    option (api.v1.read_only) = true;
   }
 }
 
@@ -204,9 +216,13 @@ message WatchPageAppResponse {
     // markdown content) changed — clients should refresh active Query()
     // bindings for this page.
     DATA_CHANGED = 4;
+    // Persisted page app state ($variables in wiki.page_app_state) changed
+    // via MergePageAppState or DeletePageAppState — clients should hydrate
+    // the updated state live across tabs and devices.
+    STATE_CHANGED = 5;
   }
   Kind kind = 1;
-  // The program source after the change (empty for CLEARED and DATA_CHANGED).
+  // The program source after the change (empty for CLEARED, DATA_CHANGED, and STATE_CHANGED).
   string source = 2;
   // The program's version after the change.
   int64 version = 3;
@@ -216,6 +232,26 @@ message WatchPageAppResponse {
   // INITIAL, UPDATED, and DATA_CHANGED events so clients can detect and
   // deduplicate underlying page data mutations.
   string data_version_hash = 5;
+  // Persisted page app state hash (wiki.page_app_state). Populated on INITIAL
+  // and STATE_CHANGED events so clients can deduplicate own write echoes and
+  // hydrate remote changes cleanly.
+  string state_version_hash = 6;
+  // Full persisted page app state struct. Populated on STATE_CHANGED events
+  // (empty struct after DeletePageAppState).
+  google.protobuf.Struct state = 7;
+}
+
+// Request to watch site-wide page data changes.
+message WatchSiteChangesRequest {}
+
+// A site-wide page data change event.
+message WatchSiteChangesResponse {
+  // Canonical identifier of the page whose data changed. Empty on the initial
+  // baseline event emitted immediately on subscribe.
+  string page = 1;
+  // Monotonically increasing sequence number for this stream (0 on the initial
+  // baseline event).
+  int64 sequence = 2;
 }
 
 // Request to read page app state.

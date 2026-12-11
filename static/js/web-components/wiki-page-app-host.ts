@@ -14,18 +14,17 @@
 import { html, css, LitElement, nothing, type CSSResultArray, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { createClient, ConnectError, Code, type Client } from '@connectrpc/connect';
-import { create, fromJson, type JsonObject, type JsonValue } from '@bufbuild/protobuf';
-import { ValueSchema } from '@bufbuild/protobuf/wkt';
+import { create } from '@bufbuild/protobuf';
 import {
  PageAppService,
  PageAppStateService,
  ClearPageAppRequestSchema,
- DeletePageAppStateRequestSchema,
  GetPageAppRequestSchema,
  GetPageAppStateRequestSchema,
  MergePageAppStateRequestSchema,
  WatchPageAppRequestSchema,
  WatchPageAppResponse_Kind,
+ WatchSiteChangesRequestSchema,
  type GetPageAppResponse,
  type WatchPageAppResponse,
 } from '../gen/api/v1/page_app_pb.js';
@@ -33,53 +32,32 @@ import {
  ChatService,
  SendChatMessageRequestSchema,
 } from '../gen/api/v1/chat_pb.js';
-import {
- PageHistoryService,
- ListPageVersionsRequestSchema,
-} from '../gen/api/v1/history_pb.js';
-import {
- SearchService,
- SearchContentRequestSchema,
-} from '../gen/api/v1/search_pb.js';
-import {
- PageManagementService,
- ReadPageOutlineRequestSchema,
-} from '../gen/api/v1/page_management_pb.js';
-import {
- Frontmatter as FrontmatterService,
- FrontmatterPatchSchema,
- GetFrontmatterRequestSchema,
- MergeFrontmatterRequestSchema,
- PatchFrontmatterRequestSchema,
- type FrontmatterPatch,
- type PatchFrontmatterRequest,
-} from '../gen/api/v1/frontmatter_pb.js';
-import {
- MapService,
- ListMapElementsRequestSchema,
-} from '../gen/api/v1/map_pb.js';
-import {
- ChecklistService,
- ListItemsRequestSchema,
-} from '../gen/api/v1/checklist_pb.js';
-import {
- SurveyService,
- GetSurveyRequestSchema,
-} from '../gen/api/v1/survey_pb.js';
+import { PageHistoryService } from '../gen/api/v1/history_pb.js';
+import { SearchService } from '../gen/api/v1/search_pb.js';
+import { PageManagementService } from '../gen/api/v1/page_management_pb.js';
+import { Frontmatter as FrontmatterService } from '../gen/api/v1/frontmatter_pb.js';
+import { MapService } from '../gen/api/v1/map_pb.js';
+import { ChecklistService } from '../gen/api/v1/checklist_pb.js';
+import { SurveyService } from '../gen/api/v1/survey_pb.js';
+import { InventoryManagementService } from '../gen/api/v1/inventory_pb.js';
 import { getGrpcWebTransport } from './grpc-transport.js';
 import { AugmentErrorService } from './augment-error-service.js';
 import './error-display.js';
 import './confirmation-interlock-button.js';
 import {
  PAGE_APP_ACTION_EVENT,
+ SAFE_WIKI_PAGE_RE,
  type PageAppActionEventDetail,
 } from '../openui-lang/library.js';
 import type { PlanStep } from '../openui-lang/narrow.js';
 import {
+ ACTION_VALUE_SENTINEL,
  generateWikiPageAppRenderer,
+ stripActionValueSentinel,
+ substituteActionValue,
  type WikiPageAppRuntime,
 } from '../openui-lang/renderer.js';
-import { createToolProvider, qualifyToolName } from '../openui-lang/toolProvider.js';
+import { createToolProvider } from '../openui-lang/toolProvider.js';
 import { ensureAudioUnlocked, playBeepSound } from '../openui-lang/audio.js';
 import { copyToClipboard, speakText } from '../openui-lang/effects.js';
 import {
@@ -93,118 +71,30 @@ import {
  watchBackoffDelayMs,
  type PageDataWatchBus,
 } from './page-data-watch-bus.js';
+import {
+ dispatchWikiPageAppTool,
+ isPlainRecord,
+ isSiteWideIndexQuery,
+ plainToJsonObject,
+ queryTargetPage,
+} from './wiki-page-app-tool-dispatch.js';
 
-/** Read the page name from a tool args record, defaulting to this page. */
-function argPage(args: Record<string, unknown>, fallbackPage: string): string {
- const page = args['page'];
- return typeof page === 'string' && page !== '' ? page : fallbackPage;
+function sanitizeStateSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+ const cleaned: Record<string, unknown> = {};
+ for (const [key, val] of Object.entries(snapshot)) {
+  if (key === '$value' && (val == null || val === ACTION_VALUE_SENTINEL)) continue;
+  const scrubbed = stripActionValueSentinel(val);
+  if (scrubbed !== undefined) {
+   cleaned[key] = scrubbed;
+  }
+ }
+ return cleaned;
 }
 
-/** Read a required string tool arg. Programs follow the taught contract
- * (camelCase, matching the proto JSON names); snake_case is accepted as a
- * fallback since it appears in Go-side docs. */
-function argString(args: Record<string, unknown>, camel: string, snake?: string): string {
- const direct = args[camel];
- if (typeof direct === 'string' && direct !== '') return direct;
- if (snake !== undefined) {
-  const alt = args[snake];
-  if (typeof alt === 'string' && alt !== '') return alt;
- }
+function coerceActionText(value: unknown): string {
+ if (typeof value === 'string') return value;
+ if (typeof value === 'number' || typeof value === 'boolean') return String(value);
  return '';
-}
-
-function argBoolean(args: Record<string, unknown>, camel: string, snake?: string): boolean {
- const direct = args[camel];
- if (typeof direct === 'boolean') return direct;
- if (snake !== undefined) {
-  const alt = args[snake];
-  if (typeof alt === 'boolean') return alt;
- }
- return false;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
- return value != null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function toOptionalJsonObject(raw: unknown): JsonObject | undefined {
- return isPlainRecord(raw) ? plainToJsonObject(raw) : undefined;
-}
-
-function requireOptionalPlainRecord(raw: Record<string, unknown>, fieldName: string): JsonObject | undefined {
- if (!Object.hasOwn(raw, fieldName) || raw[fieldName] === undefined) {
-  return undefined;
- }
- if (!isPlainRecord(raw[fieldName])) {
-  throw new Error(`PatchFrontmatter "${fieldName}" must be an object`);
- }
- return plainToJsonObject(raw[fieldName]);
-}
-
-function hasShorthandPatchFields(args: Record<string, unknown>): boolean {
- const shorthandKeys = ['path', 'match', 'value', 'merge', 'field', 'matchAll', 'match_all'];
- return shorthandKeys.some((key) => Object.hasOwn(args, key) && args[key] !== undefined);
-}
-
-function extractPatchFields(raw: Record<string, unknown>) {
- const match = requireOptionalPlainRecord(raw, 'match');
- const merge = requireOptionalPlainRecord(raw, 'merge');
- const hasValue = Object.hasOwn(raw, 'value') && raw['value'] !== undefined;
- return {
-  path: argString(raw, 'path'),
-  ...(match !== undefined ? { match } : {}),
-  ...(hasValue ? { value: fromJson(ValueSchema, jsonValueToPlain(raw['value'], new Set())) } : {}),
-  ...(merge !== undefined ? { merge } : {}),
-  field: argString(raw, 'field'),
-  matchAll: argBoolean(raw, 'matchAll', 'match_all'),
- };
-}
-
-function buildFrontmatterPatch(raw: Record<string, unknown>): FrontmatterPatch {
- return create(FrontmatterPatchSchema, extractPatchFields(raw));
-}
-
-/**
- * Build a PatchFrontmatterRequest ALWAYS pinned to `hostPage` (ignoring any
- * `page` key supplied in program args). Rejects malformed non-object `match`,
- * `merge`, or `patches` entries instead of coercing/dropping them.
- */
-function buildPatchFrontmatterRequest(hostPage: string, args: Record<string, unknown>): PatchFrontmatterRequest {
- const hasPatches = Object.hasOwn(args, 'patches') && args['patches'] !== undefined;
- if (hasPatches) {
-  const rawPatches = args['patches'];
-  if (!Array.isArray(rawPatches) || rawPatches.length === 0) {
-   throw new Error('PatchFrontmatter "patches" must be a non-empty array');
-  }
-  if (hasShorthandPatchFields(args)) {
-   throw new Error('PatchFrontmatter cannot combine "patches" with shorthand patch fields');
-  }
-  const patches: FrontmatterPatch[] = [];
-  for (let i = 0; i < rawPatches.length; i += 1) {
-   const item: unknown = rawPatches[i];
-   if (!isPlainRecord(item)) {
-    throw new Error(`PatchFrontmatter patches[${i}] must be an object`);
-   }
-   patches.push(buildFrontmatterPatch(item));
-  }
-  return create(PatchFrontmatterRequestSchema, {
-   page: hostPage,
-   patches,
-  });
- }
- return create(PatchFrontmatterRequestSchema, {
-  page: hostPage,
-  ...extractPatchFields(args),
- });
-}
-
-/** Resolve which page a read Query() targets so change events invalidate only matching queries. */
-function queryTargetPage(toolName: string, args: Record<string, unknown>, hostPage: string): string {
- const qualified = qualifyToolName(toolName);
- if (qualified === 'api_v1_PageAppStateService_GetPageAppState') {
-  return hostPage;
- }
- return argPage(args, hostPage);
 }
 
 const PAGE_APP_STATE_SYNC_EVENT = 'wiki-page-app-state-sync';
@@ -428,15 +318,20 @@ export class WikiPageAppHost extends LitElement {
  private readonly mapClient: Client<typeof MapService>;
  private readonly checklistClient: Client<typeof ChecklistService>;
  private readonly surveyClient: Client<typeof SurveyService>;
+ private readonly inventoryClient: Client<typeof InventoryManagementService>;
 
  private stopWatch: (() => void) | null = null;
  private unregisterHostStream: (() => void) | null = null;
+ private unsubInlineState: (() => void) | null = null;
+ private unsubSiteWatch: (() => void) | null = null;
  private readonly hostStreamId = Symbol('wiki-page-app-host-stream');
  private readonly dataWatchBus: PageDataWatchBus = sharedPageDataWatchBus;
  private readonly queryPageUnsubs = new Map<string, () => void>();
  private readonly pendingRefreshQueryIds = new Set<string>();
  private queryRefreshDebounceTimer: number | null = null;
+ private siteRefreshDebounceTimer: number | null = null;
  private static readonly QUERY_REFRESH_DEBOUNCE_MS = 100;
+ private static readonly SITE_REFRESH_DEBOUNCE_MS = 300;
  private unsubs: (() => void)[] = [];
  private runtime: WikiPageAppRuntime | null = null;
  /** Exponential-backoff retry machinery for transient load/watch failures. */
@@ -446,6 +341,8 @@ export class WikiPageAppHost extends LitElement {
  private lastDataVersionHash: string | null = null;
  /** Debounce timer for live-typing state flushes (Input / Combobox `@input`). */
  private flushDebounceTimer: number | null = null;
+ /** Count of in-flight MergePageAppState RPCs to guard against own-write STATE_CHANGED echoes. */
+ private inflightStateFlushes = 0;
  /** True while a reconnect is pending — renders "reconnecting" instead of an error. */
  @state()
  declare private reconnecting: boolean;
@@ -511,6 +408,12 @@ export class WikiPageAppHost extends LitElement {
   this.mapClient = createClient(MapService, transport);
   this.checklistClient = createClient(ChecklistService, transport);
   this.surveyClient = createClient(SurveyService, transport);
+  this.inventoryClient = createClient(InventoryManagementService, transport);
+ }
+
+ /** Test seam: navigate the current window to an in-app wiki path. */
+ protected navigateToPath(path: string): void {
+  globalThis.location.assign(path);
  }
 
  /** Test seam: which service descriptors the clients use. */
@@ -564,6 +467,8 @@ export class WikiPageAppHost extends LitElement {
   this.stopWatch = null;
   this.unregisterHostStream?.();
   this.unregisterHostStream = null;
+  this.unsubInlineState?.();
+  this.unsubInlineState = null;
   this.lastDataVersionHash = null;
   this.clearWatchedQueryPages();
   this.clearQueryRefreshDebounce();
@@ -579,6 +484,10 @@ export class WikiPageAppHost extends LitElement {
    window.clearTimeout(this.queryRefreshDebounceTimer);
    this.queryRefreshDebounceTimer = null;
   }
+  if (this.siteRefreshDebounceTimer !== null) {
+   window.clearTimeout(this.siteRefreshDebounceTimer);
+   this.siteRefreshDebounceTimer = null;
+  }
   this.pendingRefreshQueryIds.clear();
  }
 
@@ -587,18 +496,27 @@ export class WikiPageAppHost extends LitElement {
    unsub();
   }
   this.queryPageUnsubs.clear();
+  this.unsubSiteWatch?.();
+  this.unsubSiteWatch = null;
  }
 
  private syncWatchedQueryPages(): void {
   if (this.runtime == null || !this.isConnected) return;
   const desiredPages = new Map<string, string>();
+  let needsSiteWatch = false;
   for (const query of this.runtime.getActiveQueries()) {
+   if (isSiteWideIndexQuery(query.toolName)) {
+    needsSiteWatch = true;
+    continue;
+   }
    const targetPage = queryTargetPage(query.toolName, query.args, this.page);
    const key = canonicalizeWatchPageKey(targetPage);
    if (key !== '' && !desiredPages.has(key)) {
     desiredPages.set(key, targetPage);
    }
   }
+
+  this.syncSiteWatchSubscription(needsSiteWatch);
 
   for (const [key, unsub] of this.queryPageUnsubs.entries()) {
    if (!desiredPages.has(key)) {
@@ -621,10 +539,44 @@ export class WikiPageAppHost extends LitElement {
   }
  }
 
+ private syncSiteWatchSubscription(needsSiteWatch: boolean): void {
+  if (!needsSiteWatch) {
+   this.unsubSiteWatch?.();
+   this.unsubSiteWatch = null;
+   return;
+  }
+  if (this.unsubSiteWatch !== null) return;
+  this.unsubSiteWatch = this.dataWatchBus.subscribeSiteChanges(
+   () => { this.scheduleSiteIndexRefresh(); },
+   (signal) => this.pageAppClient.watchSiteChanges(
+    create(WatchSiteChangesRequestSchema, {}),
+    { signal },
+   ),
+  );
+ }
+
+ private scheduleSiteIndexRefresh(): void {
+  if (this.runtime == null || !this.isConnected) return;
+  if (this.siteRefreshDebounceTimer !== null) {
+   window.clearTimeout(this.siteRefreshDebounceTimer);
+  }
+  this.siteRefreshDebounceTimer = window.setTimeout(() => {
+   this.siteRefreshDebounceTimer = null;
+   if (this.runtime == null || !this.isConnected) return;
+   const siteIds = this.runtime.getActiveQueries()
+    .filter((q) => isSiteWideIndexQuery(q.toolName))
+    .map((q) => q.statementId);
+   if (siteIds.length > 0) {
+    this.runtime.refetch(siteIds);
+   }
+  }, WikiPageAppHost.SITE_REFRESH_DEBOUNCE_MS);
+ }
+
  private scheduleQueryRefreshForPage(changedPageKey: string): void {
   if (this.runtime == null || !this.isConnected) return;
   let matched = false;
   for (const query of this.runtime.getActiveQueries()) {
+   if (isSiteWideIndexQuery(query.toolName)) continue;
    const targetKey = canonicalizeWatchPageKey(queryTargetPage(query.toolName, query.args, this.page));
    if (targetKey === changedPageKey) {
     this.pendingRefreshQueryIds.add(query.statementId);
@@ -832,6 +784,15 @@ export class WikiPageAppHost extends LitElement {
     runtime.store.subscribe(() => { this.renderTick += 1; }),
    ];
   }
+  this.unsubInlineState?.();
+  this.unsubInlineState = this.dataWatchBus.subscribeState(
+   this.page,
+   (snapshot, hash) => { this.applyRemoteStateUpdate(snapshot, hash); },
+   (watchPage, signal) => this.pageAppClient.watchPageApp(
+    create(WatchPageAppRequestSchema, { page: watchPage }),
+    { signal },
+   ),
+  );
   this.renderTick += 1;
  }
 
@@ -959,6 +920,44 @@ export class WikiPageAppHost extends LitElement {
   }
  }
 
+ private applyRemoteStateUpdate(snapshot: Record<string, unknown>, nextStateHash: string): void {
+  if (nextStateHash !== '' && nextStateHash === this.stateVersionHash) {
+   return;
+  }
+  if (this.inflightStateFlushes > 0 || this.flushDebounceTimer !== null) {
+   // Defer to our own in-flight/debounced flush; CAS (Aborted) reconciles real conflicts.
+   return;
+  }
+  this.stateVersionHash = nextStateHash;
+  if (this.runtime != null) {
+   if (Object.keys(snapshot).length === 0) {
+    for (const [key, defaultValue] of Object.entries(this.lastDeclarations ?? {})) {
+     this.runtime.store.set(key, defaultValue, { pristine: true });
+    }
+   } else {
+    for (const [key, value] of Object.entries(snapshot)) {
+     this.runtime.store.set(key, value);
+    }
+   }
+  }
+  this.renderTick += 1;
+ }
+
+ private handleInitialStateHash(initialStateHash: string): void {
+  if (initialStateHash === '') return;
+  if (this.stateVersionHash === '') {
+   this.stateVersionHash = initialStateHash;
+   return;
+  }
+  if (
+   initialStateHash !== this.stateVersionHash
+   && this.inflightStateFlushes === 0
+   && this.flushDebounceTimer === null
+  ) {
+   void this.hydrateState().then(() => { this.renderTick += 1; });
+  }
+ }
+
  private handleWatchEvent(evt: WatchPageAppResponse): void {
   switch (evt.kind) {
    case WatchPageAppResponse_Kind.INITIAL:
@@ -966,6 +965,7 @@ export class WikiPageAppHost extends LitElement {
      this.programSource = evt.source;
      this.renderTick += 1;
     }
+    this.handleInitialStateHash(evt.stateVersionHash);
     this.recordWatchDataHash(evt.dataVersionHash, false);
     break;
    case WatchPageAppResponse_Kind.UPDATED:
@@ -985,97 +985,36 @@ export class WikiPageAppHost extends LitElement {
     this.lastDataVersionHash = evt.dataVersionHash;
     this.dataWatchBus.publish(this.page, evt.dataVersionHash);
     break;
+   case WatchPageAppResponse_Kind.STATE_CHANGED: {
+    const snapshot = evt.state ?? {};
+    this.applyRemoteStateUpdate(snapshot, evt.stateVersionHash);
+    this.dataWatchBus.publishState(this.page, snapshot, evt.stateVersionHash);
+    break;
+   }
    default:
     break;
   }
  }
 
  private toolProvider() {
-  return createToolProvider(async (qualifiedToolId, args) => {
-   const page = argPage(args, this.page);
-   switch (qualifiedToolId) {
-    case 'api_v1_PageAppService_GetPageApp':
-     return this.pageAppClient.getPageApp(create(GetPageAppRequestSchema, { page }));
-
-    // INVARIANT: page app state is own-page-only. A Lang program must not
-    // address another page's state, so all three PageAppStateService RPCs
-    // pin `page` to this host's page and ignore args.page entirely.
-    case 'api_v1_PageAppStateService_GetPageAppState':
-     return this.stateClient.getPageAppState(
-      create(GetPageAppStateRequestSchema, { page: this.page }),
-     );
-    case 'api_v1_PageAppStateService_MergePageAppState':
-     return this.stateClient.mergePageAppState(
-      create(MergePageAppStateRequestSchema, {
-       page: this.page,
-       state: toOptionalJsonObject(args['state']) ?? {},
-       stateExpectedVersionHash: argString(args, 'stateExpectedVersionHash'),
-      }),
-     );
-    case 'api_v1_PageAppStateService_DeletePageAppState':
-     return this.stateClient.deletePageAppState(
-      create(DeletePageAppStateRequestSchema, {
-       page: this.page,
-       stateExpectedVersionHash: argString(args, 'stateExpectedVersionHash'),
-      }),
-     );
-    case 'api_v1_PageHistoryService_ListPageVersions':
-     return this.historyClient.listPageVersions(
-      create(ListPageVersionsRequestSchema, { page }),
-     );
-    case 'api_v1_SearchService_SearchContent':
-     return this.searchClient.searchContent(
-      create(SearchContentRequestSchema, { query: argString(args, 'query') }),
-     );
-    case 'api_v1_PageManagementService_ReadPageOutline':
-     return this.pageManagementClient.readPageOutline(
-      create(ReadPageOutlineRequestSchema, { page }),
-     );
-    case 'api_v1_Frontmatter_GetFrontmatter':
-     return this.frontmatterClient.getFrontmatter(
-      create(GetFrontmatterRequestSchema, { page }),
-     );
-    // INVARIANT: frontmatter writes from page apps are strictly own-page-only.
-    // Any `page` argument in program args is ignored; reserved top-level
-    // namespaces (wiki.*, agent.*, maps.*, surveys.*) and identifier are
-    // rejected server-side.
-    case 'api_v1_Frontmatter_MergeFrontmatter': {
-     const frontmatter = toOptionalJsonObject(args['frontmatter']);
-     if (frontmatter === undefined) {
-      throw new Error('MergeFrontmatter requires a "frontmatter" object');
-     }
-     const resp = await this.frontmatterClient.mergeFrontmatter(
-      create(MergeFrontmatterRequestSchema, { page: this.page, frontmatter }),
-     );
-     this.dataWatchBus.publish(this.page);
-     return resp;
-    }
-    case 'api_v1_Frontmatter_PatchFrontmatter': {
-     const resp = await this.frontmatterClient.patchFrontmatter(
-      buildPatchFrontmatterRequest(this.page, args),
-     );
-     this.dataWatchBus.publish(this.page);
-     return resp;
-    }
-    case 'api_v1_MapService_ListMapElements':
-     return this.mapClient.listMapElements(
-      create(ListMapElementsRequestSchema, { page, mapName: argString(args, 'mapName', 'map_name') }),
-     );
-    case 'api_v1_ChecklistService_ListItems':
-     return this.checklistClient.listItems(
-      create(ListItemsRequestSchema, {
-       page,
-       listName: argString(args, 'listName', 'list_name'),
-      }),
-     );
-    case 'api_v1_SurveyService_GetSurvey':
-     return this.surveyClient.getSurvey(
-      create(GetSurveyRequestSchema, { page, name: argString(args, 'name') }),
-     );
-    default:
-     throw new Error(`no rpc wired for allowlisted tool: ${qualifiedToolId}`);
-   }
-  });
+  return createToolProvider((qualifiedToolId, args) => dispatchWikiPageAppTool(
+   {
+    pageAppClient: this.pageAppClient,
+    stateClient: this.stateClient,
+    historyClient: this.historyClient,
+    searchClient: this.searchClient,
+    pageManagementClient: this.pageManagementClient,
+    frontmatterClient: this.frontmatterClient,
+    mapClient: this.mapClient,
+    checklistClient: this.checklistClient,
+    surveyClient: this.surveyClient,
+    inventoryClient: this.inventoryClient,
+   },
+   this.page,
+   qualifiedToolId,
+   args,
+   (mutatedPage) => { this.dataWatchBus.publish(mutatedPage); },
+  ));
  }
 
  /**
@@ -1086,6 +1025,15 @@ export class WikiPageAppHost extends LitElement {
   * surfaces as an action error.
   */
  private async mergeStateWithRetry(snapshot: Record<string, unknown>): Promise<void> {
+  this.inflightStateFlushes += 1;
+  try {
+   await this.executeMergeStateWithRetry(snapshot);
+  } finally {
+   this.inflightStateFlushes = Math.max(0, this.inflightStateFlushes - 1);
+  }
+ }
+
+ private async executeMergeStateWithRetry(snapshot: Record<string, unknown>): Promise<void> {
   const attempt = async (): Promise<void> => {
    const response = await this.stateClient.mergePageAppState(
     create(MergePageAppStateRequestSchema, {
@@ -1111,7 +1059,6 @@ export class WikiPageAppHost extends LitElement {
    await attempt();
   } catch (err) {
    if (err instanceof ConnectError && err.code === Code.Aborted) {
-    // Conflict: refetch the hash only, then re-merge the live snapshot.
     const fresh = await this.stateClient.getPageAppState(
      create(GetPageAppStateRequestSchema, { page: this.page }),
     );
@@ -1203,40 +1150,61 @@ export class WikiPageAppHost extends LitElement {
   runtime.store.set(step.target, value);
  }
 
- private runToAssistantStep(step: PlanStep): void {
-  if (step.message != null) this.actionContext().toAssistant(step.message);
+ private runToAssistantStep(step: PlanStep, inputValue: unknown): void {
+  if (step.message == null) return;
+  const resolved = coerceActionText(substituteActionValue(step.message, inputValue));
+  if (resolved !== '') this.actionContext().toAssistant(resolved);
  }
 
- private runOpenUrlStep(step: PlanStep): void {
-  if (step.url != null) this.actionContext().openUrl(step.url);
+ private runOpenUrlStep(step: PlanStep, inputValue: unknown): void {
+  if (step.url == null) return;
+  const resolved = coerceActionText(substituteActionValue(step.url, inputValue));
+  if (resolved !== '') this.actionContext().openUrl(resolved);
  }
 
- /** Library action steps: @Beep, @Copy, @Speak, @Notify; anything else surfaces an action error. */
- private runCustomActionStep(step: PlanStep): void {
+ private runNotifyAction(params: Record<string, unknown>): void {
+  const message = coerceActionText(params['message']);
+  if (message === '') return;
+  const rawKind = params['kind'];
+  const kind = rawKind === 'success' || rawKind === 'warning' || rawKind === 'error' ? rawKind : 'info';
+  this.showHostToast(message, kind);
+ }
+
+ private runNavigateAction(params: Record<string, unknown>): void {
+  const rawPage = coerceActionText(params['page']).trim();
+  if (!SAFE_WIKI_PAGE_RE.test(rawPage)) {
+   this.actionError = AugmentErrorService.augmentError(
+    new Error(`@Navigate: invalid wiki page identifier ${JSON.stringify(rawPage)}`),
+    'navigating from page app',
+   );
+   return;
+  }
+  const mode = params['bare'] === true ? 'bare' : 'view';
+  this.navigateToPath(`/${encodeURIComponent(rawPage)}/${mode}`);
+ }
+
+ /** Library action steps: @Beep, @Copy, @Speak, @Notify, @Navigate; anything else surfaces an action error. */
+ private runCustomActionStep(step: PlanStep, inputValue: unknown): void {
+  const resolvedParams = isPlainRecord(step.params)
+   ? substituteActionValue(step.params, inputValue)
+   : undefined;
+  const params = isPlainRecord(resolvedParams) ? resolvedParams : {};
   switch (step.name) {
    case 'Beep':
-    playBeepSound(typeof step.params?.['kind'] === 'string' ? step.params['kind'] : 'beep');
+    playBeepSound(typeof params['kind'] === 'string' ? params['kind'] : 'beep');
     return;
-   case 'Copy': {
-    const text = typeof step.params?.['text'] === 'string' ? step.params['text'] : '';
-    void copyToClipboard(text);
+   case 'Copy':
+    void copyToClipboard(coerceActionText(params['text']));
     return;
-   }
-   case 'Speak': {
-    const text = typeof step.params?.['text'] === 'string' ? step.params['text'] : '';
-    const rate = typeof step.params?.['rate'] === 'number' ? step.params['rate'] : undefined;
-    speakText(text, rate);
+   case 'Speak':
+    speakText(coerceActionText(params['text']), typeof params['rate'] === 'number' ? params['rate'] : undefined);
     return;
-   }
-   case 'Notify': {
-    const message = typeof step.params?.['message'] === 'string' ? step.params['message'] : '';
-    const rawKind = step.params?.['kind'];
-    const kind = rawKind === 'success' || rawKind === 'warning' || rawKind === 'error' ? rawKind : 'info';
-    if (message !== '') {
-     this.showHostToast(message, kind);
-    }
+   case 'Notify':
+    this.runNotifyAction(params);
     return;
-   }
+   case 'Navigate':
+    this.runNavigateAction(params);
+    return;
    default:
     this.actionError = new Error(`Unknown page app action: ${step.name ?? '(unnamed)'}`);
   }
@@ -1273,15 +1241,18 @@ export class WikiPageAppHost extends LitElement {
   if (runtime != null && step.statementId != null) runtime.refetch([step.statementId]);
  }
 
- private async runMutationStep(step: PlanStep): Promise<boolean> {
+ private async runMutationStep(step: PlanStep, inputValue: unknown): Promise<boolean> {
   const runtime = this.runtime;
   if (runtime == null || step.statementId == null) return false;
-  return runtime.fireMutation(step.statementId);
+  return runtime.fireMutation(step.statementId, inputValue);
  }
 
- private async runCallActionStep(step: PlanStep): Promise<boolean> {
-  const tool = typeof step.params?.['tool'] === 'string' ? step.params['tool'] : '';
-  const rawArgs = step.params?.['args'];
+ private async runCallActionStep(step: PlanStep, inputValue: unknown): Promise<boolean> {
+  const resolvedTool = substituteActionValue(step.params?.['tool'], inputValue);
+  const tool = typeof resolvedTool === 'string' ? resolvedTool : '';
+  const rawArgs = step.params?.['args'] !== undefined
+   ? substituteActionValue(step.params['args'], inputValue)
+   : undefined;
   if (rawArgs !== undefined && !isPlainRecord(rawArgs)) {
    this.actionError = AugmentErrorService.augmentError(
     new Error(`@Call("${tool || '(unnamed)'}") args must be an object`),
@@ -1301,11 +1272,11 @@ export class WikiPageAppHost extends LitElement {
   }
  }
 
- private async runSingleAsyncStep(step: PlanStep): Promise<boolean> {
+ private async runSingleAsyncStep(step: PlanStep, inputValue: unknown): Promise<boolean> {
   if (step.type === 'run' && step.refType === 'mutation') {
-   return this.runMutationStep(step);
+   return this.runMutationStep(step, inputValue);
   }
-  return this.runCallActionStep(step);
+  return this.runCallActionStep(step, inputValue);
  }
 
  private static isAsyncStep(step: PlanStep): boolean {
@@ -1319,17 +1290,17 @@ export class WikiPageAppHost extends LitElement {
    set: (st, value) => this.applySetStep(st, value),
    reset: (st) => this.applyResetStep(st),
   };
-  const sideEffects: Record<string, (step: PlanStep) => void> = {
-   continue_conversation: (st) => this.runToAssistantStep(st),
-   open_url: (st) => this.runOpenUrlStep(st),
+  const sideEffects: Record<string, (step: PlanStep, value: unknown) => void> = {
+   continue_conversation: (st, value) => this.runToAssistantStep(st, value),
+   open_url: (st, value) => this.runOpenUrlStep(st, value),
    run: (st) => this.runRefetchStep(st),
-   custom_action: (st) => this.runCustomActionStep(st),
+   custom_action: (st, value) => this.runCustomActionStep(st, value),
   };
   // Unknown step types are inert by design; registered library actions
   // (custom_action) route by name.
   const mutator = mutators[step.type];
   if (mutator != null) mutator(step, inputValue);
-  sideEffects[step.type]?.(step);
+  sideEffects[step.type]?.(step, inputValue);
  }
 
  private flushStoreSnapshot(debounceFlush: boolean): void {
@@ -1343,7 +1314,7 @@ export class WikiPageAppHost extends LitElement {
    this.flushDebounceTimer = window.setTimeout(() => {
     this.flushDebounceTimer = null;
     if (this.runtime != null) {
-     this.actionContext().setState(this.runtime.store.getSnapshot());
+     this.actionContext().setState(sanitizeStateSnapshot(this.runtime.store.getSnapshot()));
     }
    }, 250);
    return;
@@ -1351,7 +1322,7 @@ export class WikiPageAppHost extends LitElement {
   // Immediate flush (button clicks, blur/change, option selects): cancel any
   // queued debounced flush and persist the live snapshot right away.
   this.clearFlushDebounce();
-  this.actionContext().setState(this.runtime.store.getSnapshot());
+  this.actionContext().setState(sanitizeStateSnapshot(this.runtime.store.getSnapshot()));
  }
 
  /**
@@ -1364,20 +1335,22 @@ export class WikiPageAppHost extends LitElement {
   let stateMutated = false;
   for (const step of steps) {
    if (!this.isConnected) return;
-   if (WikiPageAppHost.isAsyncStep(step)) {
-    const ok = await this.runSingleAsyncStep(step);
-    if (!this.isConnected) return;
-    if (!ok) break;
-    continue;
-   }
-   this.executePlanStep(step, inputValue);
-   if (step.type === 'set' || step.type === 'reset') {
-    stateMutated = true;
-   }
+   const outcome = await this.executePlanStepAsync(step, inputValue);
+   if (outcome === 'halt') break;
+   if (outcome === 'mutated') stateMutated = true;
   }
   if (stateMutated && this.isConnected) {
    this.flushStoreSnapshot(debounceFlush);
   }
+ }
+
+ private async executePlanStepAsync(step: PlanStep, inputValue: unknown): Promise<'continue' | 'mutated' | 'halt'> {
+  if (WikiPageAppHost.isAsyncStep(step)) {
+   const ok = await this.runSingleAsyncStep(step, inputValue);
+   return ok && this.isConnected ? 'continue' : 'halt';
+  }
+  this.executePlanStep(step, inputValue);
+  return step.type === 'set' || step.type === 'reset' ? 'mutated' : 'continue';
  }
 
  private handlePageAppAction(event: CustomEvent<PageAppActionEventDetail>): void {
@@ -1513,48 +1486,6 @@ export class WikiPageAppHost extends LitElement {
       ${this.lastErrors.map((err) => html`<div>${err.message}</div>`)}
     </div>`;
  }
-}
-
-/** Convert a plain Record to a strict JsonObject, recursively (keeps
- * nested objects/arrays — the state service deep-merges both). */
-function plainToJsonObject(value: Record<string, unknown>): JsonObject {
- const out = jsonValueToPlain(value, new Set());
- if (out != null && typeof out === 'object' && !Array.isArray(out)) {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsonValueToPlain guarantees an object result for object input
-  return out as JsonObject;
- }
- return {};
-}
-
-const MAX_JSON_DEPTH = 16;
-
-function jsonValueToPlain(value: unknown, seen: Set<object>): JsonValue {
- if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
- if (typeof value === 'number') return Number.isFinite(value) ? value : null;
- if (Array.isArray(value)) {
-  if (seen.has(value) || seen.size >= MAX_JSON_DEPTH) return null;
-  seen.add(value);
-  try {
-   return value.map((v) => jsonValueToPlain(v, seen));
-  } finally {
-   seen.delete(value);
-  }
- }
- if (typeof value === 'object') {
-  if (seen.has(value) || seen.size >= MAX_JSON_DEPTH) return null;
-  seen.add(value);
-  try {
-   const out: JsonObject = {};
-   for (const [key, entry] of Object.entries(value)) {
-    out[key] = jsonValueToPlain(entry, seen);
-   }
-   return out;
-  } finally {
-   seen.delete(value);
-  }
- }
- // Functions, symbols, undefined: not JSON — drop.
- return null;
 }
 
 customElements.define('wiki-page-app-host', WikiPageAppHost);

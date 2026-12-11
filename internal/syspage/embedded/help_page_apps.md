@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables — including fences interpolated inside or emitted by Go `text/template` loops like `{{ range .Map.pantry.items }}`). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@9`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables — including fences interpolated inside or emitted by Go `text/template` loops). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@10`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService` and syncs live across tabs and devices via `WatchPageApp`.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -19,14 +19,15 @@ Use `PageAppService` and `PageAppStateService` for authoring and state. Both are
 - **Children are an array argument**: `Stack([Text("hello"), Button("press")])`.
 - **Reactive state is a `$name` declaration**: `$completed = 0`. References interpolate by **string concatenation** — `"sessions: " + $completed` (there is no `{expr}` string interpolation).
 - **Unknown components and invalid statements are dropped, never fatal** — the rest renders. Errors come back structured (`{code, component, statementId, message}`) so you can self-correct.
-- **Missing a component?** If an app needs a component that isn't in `wiki-core@9`, do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Flex`, `Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@9`.)
+- **Missing a component?** If an app needs a component that isn't in `wiki-core@10`, do **not** fake it with nested `Stack` hacks or drop the feature silently. Build the best program you can **without** the component, tell the user which component is missing and what app it blocked, and **open a feature-request issue on the SimpleWiki GitHub project** (`github.com/brendanjerwin/simple_wiki/issues`) naming the component and the real app it would enable — components get built based on demand from actual apps, so a concrete request with a real use case is the fastest path to getting it. (`Flex`, `Grid`, `Card` variants, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, and `MicButton` exist as of `wiki-core@10`.)
 
 ## Expressions, conditionals & live aggregations
 
-OpenUI Lang supports reactive expressions and built-in array functions directly inside programs — prefer these over hardcoding computed totals or duplicating layouts:
+OpenUI Lang supports reactive expressions and built-in array/date/string functions directly inside programs — prefer these over hardcoding computed totals or duplicating layouts:
 
 - **Conditionals & comparisons**: ternary `cond ? thenExpr : elseExpr` with `==`, `!=`, `<`, `>`, `<=`, `>=` — great for rendering the active wizard step (`$step == 1 ? step1 : step2`) or toggling reactive `disabled` states (`Button("Submit", @Set($done, true), "primary", $name == "")`).
-- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, `@Pluck(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
+- **Live query & collection builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, `@Pluck(arr, "field")`, `@Search(arr, query, fields?)` (case-insensitive substring match across dot-paths or all scalar fields), `@Unique(arr, field?)`, `@GroupBy(arr, field)` (`[{ key, items, count }]`), `@Find(arr, field, value)`, `@Slice(arr, start, end?)`, `@Join(arr, sep?)`, `@Concat(a, b)`, `@Includes(haystack, needle)`, `@Each(arr, "item", Component(item.field))`.
+- **Date & string builtins**: `@Today()` (local `YYYY-MM-DD`), `@Now()` (UTC ISO-8601), `@Lower(text)`, `@Upper(text)`, `@Trim(text)`.
 - **Important `@Each` rule**: inline the template expression inside `@Each(...)` (the loop variable is only in scope inside `@Each`, never in an outer assignment).
 
 ```
@@ -69,13 +70,14 @@ root = Card("Hamstring routine", Stack([
 
 Each timer's fourth positional argument binds its `$running` gate. Completing a hold tallies, beeps, and sets the gate false, so the next `@Set(..., true)` is a genuine false→true edge and the timer restarts from 30 — press the next button when you're actually ready for that hold.
 
-### Audio, speech, clipboard, toast & tool actions: `@Beep`, `@Speak`, `@Copy`, `@Notify`, `@Call`
+### Audio, speech, clipboard, toast, navigation & tool actions: `@Beep`, `@Speak`, `@Copy`, `@Notify`, `@Navigate`, `@Call`
 
 - **`@Beep(kind?)`** plays a short synthesized tone — no external audio files, no agent round-trip. Kinds: `@Beep()` (880 Hz), `@Beep("double")`, `@Beep("low")` (440 Hz).
 - **`@Speak(text, rate?)`** speaks a short cue aloud via the browser's Web Speech Synthesis API (`rate` clamped to `0.5`–`2.0`, default `1.0`) — ideal for eyes-free routines (`@Speak("Switch to right leg")`). Degrades silently when unsupported.
 - **`@Copy(text)`** copies text directly to the system clipboard (or use `CopyButton(label, text, variant?)` for built-in `"Copied!"` confirmation).
 - **`@Notify(message, kind?)`** displays a self-dismissing toast notification (`kind`: `"info"` | `"success"` | `"warning"` | `"error"`) without wiring manual `$toastVisible` state.
-- **`@Call(tool, args?)`** invokes an allowlisted wiki tool directly from an action without an LLM round-trip (e.g. deterministic frontmatter flips like `PatchFrontmatter`). Subsequent steps in `Action([@Call(...), @Notify(...)])` or `Action([@Call(...), @ToAssistant(...)])` run only if `@Call` succeeds (halt on failure).
+- **`@Navigate(page, bare?)`** navigates in-app to `/<page>/view` (or `/<page>/bare` when `bare` is `true`) without opening a new tab; unsafe identifiers are rejected. Great for composing `Action([@Call(...), @Navigate("next_page")])`.
+- **`@Call(tool, args?)`** invokes an allowlisted wiki tool directly from an action without an LLM round-trip (e.g. deterministic `PatchFrontmatter`, `ChecklistService` item ops, `SurveyService_SubmitResponse`, `MapService` marker ops). Live `$value` from emitting controls (`Select`, `Switch`, `Checkbox`, `Stepper`, `Rating`, `Input`, `DatePicker`, etc.) works directly inside `@Call`, `Mutation`, `@Notify`, `@Copy`, `@Speak`, `@Navigate`, and `@ToAssistant`! Subsequent steps in `Action([@Call(...), @Notify(...)])` or `Action([@Call(...), @ToAssistant(...)])` halt on failure.
 
 Autoplay policy: the user's first interaction with the page (e.g. pressing the start button) unlocks audio; a `Countdown` or `IntervalTimer` the user started with that click then beeps/speaks on completion.
 
@@ -568,7 +570,7 @@ The single write door. Program source goes in `source`; OCC via `expected_versio
 - Iterating: **send the full updated program** via `SetPageApp` with the hash you read (`GetPageApp`/`WatchPageApp`). (The browser host merges streamed patches itself; your reliable agent loop is read→modify→write with OCC.)
 - Conflict (`Aborted`): the page app changed since you read it. Re-run `GetPageApp`, re-apply your change, retry.
 - Server validation is **conservative** (structural: non-empty, has `root =`, size cap 64 KiB, must not contain a ``` fence terminator — the wiki wraps the source itself). It cannot fully parse the language — that happens in the browser. Gross violations reject with `InvalidArgument`; partial-but-renderable programs accept.
-- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@9"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
+- **Stamps are server-managed**: `lang = "openui-lang"`, `version`, `version_hash`, `library = "wiki-core@10"`, `updated_at`/`updated_by`/`automated`. Never hand-write them via frontmatter tools — the `wiki.*` namespace rejects generic frontmatter writes and names the right service.
 
 ### Reading the current app: `api_v1_PageAppService_GetPageApp`
 
@@ -646,34 +648,56 @@ root = Card("Pomodoro", Stack([
 
 ### Tool availability inside apps (the allowlist)
 
-Apps can call only these tools from the rendered program — **fully-qualified ids, camelCase args** (short bare names like `GetPageApp` or `PatchFrontmatter` also resolve, but write the qualified form):
+Apps can call only these tools from the rendered program — **fully-qualified ids, camelCase args** (short bare names like `GetPageApp`, `PatchFrontmatter`, `AddItem`, or `ListPagesByFrontmatter` also resolve, but write the qualified form):
 
-- **All `PageAppStateService` methods**: `api_v1_PageAppStateService_GetPageAppState`, `MergePageAppState`, `DeletePageAppState` — these are **pinned to the app's own page**: any `page` in the call args is ignored, and a state call always acts on the page hosting the app.
-- **Self-page frontmatter mutations**: `api_v1_Frontmatter_MergeFrontmatter`, `api_v1_Frontmatter_PatchFrontmatter` — **pinned to the app's own page** (any `page` argument is ignored) and guarded by the server's reserved-namespace rules (`wiki.*`, `agent.*`, `maps.*`, `surveys.*`, and `identifier` are rejected). Use `PatchFrontmatter` for deterministic array-item / path updates (`path` + `match` + `merge`/`value`, or inline `pantry.items[name=Olive Oil].status`) without constructing the full array or invoking the LLM.
-- **Read-only discovery**: `api_v1_PageAppService_GetPageApp`, `api_v1_PageHistoryService_ListPageVersions`, `api_v1_SearchService_SearchContent`, `api_v1_PageManagementService_ReadPageOutline`, `api_v1_Frontmatter_GetFrontmatter`, `api_v1_MapService_ListMapElements`, `api_v1_ChecklistService_ListItems`, `api_v1_SurveyService_GetSurvey`
+- **All `PageAppStateService` methods**: `api_v1_PageAppStateService_GetPageAppState`, `MergePageAppState`, `DeletePageAppState` — **pinned to the app's own page**; updates sync live across open tabs and devices via `WatchPageApp` (`STATE_CHANGED`).
+- **Self-page frontmatter CRUD**: `api_v1_Frontmatter_MergeFrontmatter`, `api_v1_Frontmatter_PatchFrontmatter` — **pinned to the app's own page** (any `page` argument is ignored) and guarded by reserved-namespace rules (`wiki.*`, `agent.*`, `maps.*`, `surveys.*`, `identifier` rejected). `PatchFrontmatter` supports atomic `value`, `merge`, `append`, `remove`, `increment` (with optional `min`/`max` clamps), `upsert`, batch `patches`, and optional `expectedVersionHash` OCC.
+- **Self-page checklist item mutations**: `api_v1_ChecklistService_AddItem`, `UpdateItem`, `ToggleItem`, `DeleteItem`, `ReorderItem` — **pinned to the app's own page** with full wiki attribution, tombstones, and CalDAV `sync_token` advancement.
+- **Self-page survey submission**: `api_v1_SurveyService_SubmitResponse` — **pinned to the app's own page**.
+- **Self-page map marker mutations**: `api_v1_MapService_AddMarker`, `UpdateMarker`, `MoveMarker`, `DeleteMarker` — **pinned to the app's own page** (accepts either nested `marker`/`position` or flat `{ label, lat, lon, color }`).
+- **Read-only discovery & multi-page queries**: `api_v1_PageAppService_GetPageApp`, `api_v1_PageHistoryService_ListPageVersions`, `api_v1_SearchService_SearchContent` (with optional include/exclude/return frontmatter filters), `api_v1_SearchService_ListPagesByFrontmatter`, `api_v1_PageManagementService_ReadPageOutline`, `api_v1_PageManagementService_ReadPageSection`, `api_v1_Frontmatter_GetFrontmatter`, `api_v1_MapService_ListMapElements`, `api_v1_MapService_GetMap`, `api_v1_ChecklistService_ListItems`, `api_v1_ChecklistService_GetChecklists`, `api_v1_SurveyService_GetSurvey`, `api_v1_SurveyService_ListResponses`, `api_v1_InventoryManagementService_ListContainerContents`, `api_v1_InventoryManagementService_FindItemLocation`.
 
-Everything else — cross-page mutations, `ReplaceFrontmatter`, `RemoveKeyAtPath`, checklist/map/survey/connector mutations — is **excluded**: a program literally cannot mutate another page or reserved data; a non-allowlisted call fails with `tool-not-found` and the rest of the program still renders.
+Everything else — cross-page mutations, `ReplaceFrontmatter`, `RemoveKeyAtPath`, `DeletePage`, `UpdatePageContent`, `SetPageApp`, `ClearPageApp`, `RenameChecklist`, `DeleteItems`, `UpsertSurvey`, `RemoveField`, `DeleteResponse`, `DeleteMap`, `ReplaceMarkers`, `CreateInventoryItem`, `MoveInventoryItem`, and streaming RPCs — is **excluded**: a program literally cannot mutate another page or reserved data; a non-allowlisted call fails with `tool-not-found` and the rest of the program still renders.
 
-#### Live `Query(...)` auto-refresh (no manual Refresh button needed)
+#### Live `Query(...)` and `$state` auto-refresh (no manual Refresh button needed)
 
-Active `Query(...)` bindings in top-level apps (including `/<page>/bare`) and inline `openui` widgets **automatically invalidate and re-fetch in place** whenever the underlying referenced page mutates (via chat, an inline action, a deterministic `@Call`/`Mutation`, or another tab/device). You do **not** need a manual Refresh button, though `@Run(queryName)` still works for explicit refetches:
+Active `Query(...)` bindings in top-level apps (including `/<page>/bare`) and inline `openui` widgets **automatically invalidate and re-fetch in place** whenever underlying data mutates:
+
+- **Per-page queries** (`GetFrontmatter`, `ListItems`, `GetChecklists`, `GetSurvey`, `ListResponses`, `GetMap`, `ListMapElements`, `ReadPageOutline`, `ReadPageSection`, `ListContainerContents`) watch their referenced page via a shared `WatchPageApp` stream.
+- **Multi-page index queries** (`ListPagesByFrontmatter`, `SearchContent`, `FindItemLocation`) watch site-wide authorized page data changes via a shared `WatchSiteChanges` stream (debounced at 300ms; `wiki.page_app_state` writes never trigger spurious refetches).
+- **Live `$state` sync**: `MergePageAppState` and `DeletePageAppState` push `STATE_CHANGED` over the existing `WatchPageApp` stream so `$variables` update live across open tabs and devices without reload.
+
+You do **not** need a manual Refresh button, though `@Run(queryName)` still works for explicit refetches:
 
 ```
+$search = ""
 fm = Query("api_v1_Frontmatter_GetFrontmatter", {})
-items = fm.frontmatter.pantry.items
+items = @Search(fm.frontmatter.pantry.items, $search, ["name", "category"])
 rows = @Each(items, "item", Flex([
-  Text(item.name),
-  Badge(item.status),
-  Button("Mark Out", Action([
-    @Call("api_v1_Frontmatter_PatchFrontmatter", {
-      path: "pantry.items",
-      match: { name: item.name },
-      merge: { status: "out" },
-    }),
-    @Notify("Marked " + item.name + " out", "success"),
-  ]), "secondary"),
+  Text(item.name + " (" + item.qty + ")"),
+  Select("Status", item.status, @Call("api_v1_Frontmatter_PatchFrontmatter", {
+    path: "pantry.items",
+    match: { name: item.name },
+    merge: { status: $value },
+  }), ["in_stock", "low", "out"]),
+  Button("+1", @Call("api_v1_Frontmatter_PatchFrontmatter", {
+    path: "pantry.items",
+    match: { name: item.name },
+    field: "qty",
+    increment: 1,
+  }), "secondary"),
+  Button("−1", @Call("api_v1_Frontmatter_PatchFrontmatter", {
+    path: "pantry.items",
+    match: { name: item.name },
+    field: "qty",
+    increment: -1,
+    min: 0,
+  }), "secondary"),
 ], "sm", "center", "between"))
-root = Card("Pantry", Stack(rows, "vertical", "sm"))
+root = Card("Pantry", Stack([
+  Input("Filter items", $search, @Set($search, $value)),
+  Stack(rows, "vertical", "sm"),
+], "vertical", "sm"))
 ```
 
 You can also compose `@Call(...)` with `@ToAssistant(...)` in `Action([@Call(...), @ToAssistant(...)])` when you want the assistant informed after a deterministic write succeeds, or declare `Mutation("api_v1_Frontmatter_PatchFrontmatter", { ... })` + `@Run(mutationRef)` when you want reactive `mut.status` / `mut.error` bindings.
@@ -710,11 +734,11 @@ rows = Query("api_v1_ChecklistService_ListItems", { listName: "todo" })
 root = Card("Todo", Table(["text"], rows.items))
 ```
 
-**Editing wiki data (self-page frontmatter vs cross-page agent handoff)** — a program can mutate its own page app state (`@Set`/`@Reset` -> `PageAppStateService`) and its own page's non-reserved frontmatter (`@Call` or `Mutation` -> `PatchFrontmatter` / `MergeFrontmatter`, always pinned to the host page):
+**Editing wiki data (self-page mutations vs cross-page agent handoff)** — a program can mutate its own page app state (`@Set`/`@Reset` -> `PageAppStateService`), its own page's non-reserved frontmatter (`PatchFrontmatter` / `MergeFrontmatter`), and its own page's checklist items (`AddItem`, `UpdateItem`, `ToggleItem`, `DeleteItem`, `ReorderItem`), survey responses (`SubmitResponse`), and map markers (`AddMarker`, `UpdateMarker`, `MoveMarker`, `DeleteMarker`) — all unconditionally pinned to the host page:
 
-- `@Set`/`@Reset` on `$variables` → host auto-flushes the state store silently (fast, no agent involved).
-- `@Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: "Milk" }, merge: { status: "out" } })` → deterministic ~50 ms self-page frontmatter update, automatically refreshing active `Query(...)` bindings across top-level, `/bare`, and inline widgets.
-- Anything touching **other pages, prose, or reserved namespaces** is excluded on purpose. Use `@ToAssistant` to hand the request to the agent, which has confirmed/attributed mutation tools:
+- `@Set`/`@Reset` on `$variables` → host auto-flushes the state store silently (fast, no agent involved) and pushes live updates to other open tabs/devices via `STATE_CHANGED`.
+- `@Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: "Milk" }, merge: { status: "out" } })` (and `append`, `remove`, `increment`+`min`/`max`, `upsert`, or Checklist/Survey/Map self-page tools) → deterministic ~50 ms self-page write, automatically refreshing active `Query(...)` bindings across top-level, `/bare`, and inline widgets.
+- Anything touching **other pages, prose, or destructive/admin operations** is excluded on purpose. Use `@ToAssistant` to hand the request to the agent, which has confirmed/attributed mutation tools:
 
 ```
 $note = ""
@@ -739,7 +763,7 @@ mic = MicButton("Record", "Log: {{transcript}}", "hold", false, @Beep())
 root = Card("Voice log", mic)
 ```
 
-**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@9` doesn't have, don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@9` includes `Flex`, `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, `MicButton`, and actions `@Beep`, `@Speak`, `@Copy`, `@Notify`, `@Call`.)
+**Component request when nothing fits** — if the app you're writing genuinely needs a component `wiki-core@10` doesn't have, don't degrade it into a confusing `Stack`-of-buttons. Tell the user what's missing, ship the best app you can **without** it, then **open a feature-request issue on this project** so the component eventually gets built: `Button("request a pipedream component", @OpenUrl("https://github.com/brendanjerwin/simple_wiki/issues"))` renders the one-tap link for the user; you create the issue text in the same turn. (`wiki-core@10` includes `Flex`, `Grid`/`Span`, `Divider`, `SectionHeader`, `ActionBar`, `Stat`, `Sparkline`, `StreakCalendar`, `Callout`, `KeyValue`, `EmptyState`, `Avatar`, `Badge`, `Icon`, `Skeleton`, `List`, `Image`, Card `variant`s, `Tooltip`, `Tabs`, `Accordion`, `Switch`, `Checkbox`, `Radio`, `Select`, `SegmentedControl`, `Rating`, `Stepper`, `ChipSelect`, `Slider`, `NumberInput`, `Textarea`, `DatePicker`, `Stopwatch`, `IntervalTimer`, `WikiLink`, `CopyButton`, `Dialog`, `Toast`, `Drawer`, `MicButton`, functions `@Pluck`, `@Search`, `@Unique`, `@GroupBy`, `@Find`, `@Slice`, `@Join`, `@Concat`, `@Includes`, `@Today`, `@Now`, `@Lower`, `@Upper`, `@Trim`, and actions `@Beep`, `@Speak`, `@Copy`, `@Notify`, `@Navigate`, `@Call`.)
 
 ## See Also
 

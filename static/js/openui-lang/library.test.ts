@@ -32,8 +32,8 @@ import type {
 } from './library.js';
 
 describe('wikiLibrary', () => {
- it('should export the wiki-core@9 version id', () => {
-  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@9');
+ it('should export the wiki-core@10 version id', () => {
+  expect(WIKI_LIBRARY_VERSION).to.equal('wiki-core@10');
   expect(wikiLibrary.id).to.equal(WIKI_LIBRARY_VERSION);
  });
 
@@ -825,11 +825,16 @@ describe('wiki library prompt', () => {
  });
 
  it('should derive its tools from a pinned allowlist', () => {
-  expect(WIKI_TOOLS).to.have.lengthOf(13);
+  expect(WIKI_TOOLS).to.have.lengthOf(30);
   expect(WIKI_TOOLS).to.include('api_v1_PageManagementService_ReadPageOutline');
   expect(WIKI_TOOLS).to.include('api_v1_PageAppStateService_MergePageAppState');
   expect(WIKI_TOOLS).to.include('api_v1_Frontmatter_MergeFrontmatter');
   expect(WIKI_TOOLS).to.include('api_v1_Frontmatter_PatchFrontmatter');
+  expect(WIKI_TOOLS).to.include('api_v1_ChecklistService_AddItem');
+  expect(WIKI_TOOLS).to.include('api_v1_SurveyService_SubmitResponse');
+  expect(WIKI_TOOLS).to.include('api_v1_MapService_AddMarker');
+  expect(WIKI_TOOLS).to.include('api_v1_SearchService_ListPagesByFrontmatter');
+  expect(WIKI_TOOLS).to.include('api_v1_InventoryManagementService_ListContainerContents');
  });
 });
 
@@ -2303,6 +2308,73 @@ describe('wiki-core@8 flexbox layout (Stack alignment/justify/wrap and Flex)', (
 
   it('should report a type-mismatch error', () => {
    expect(errorCodes).to.include('type-mismatch');
+  });
+ });
+});
+
+describe('wiki-core@10 @Navigate action and pure functions', () => {
+ let parser: Parser;
+
+ beforeEach(() => {
+  parser = createParser(wikiLibrary.toJSONSchema(), WIKI_ROOT_COMPONENT);
+ });
+
+ describe('when parsing @Navigate action calls', () => {
+  let viewResult: ReturnType<Parser['parse']>;
+  let bareResult: ReturnType<Parser['parse']>;
+
+  beforeEach(() => {
+   viewResult = parser.parse('root = Card("t", [b])\nb = Button("Open", @Navigate("grocery_list"))');
+   bareResult = parser.parse('root = Card("t", [b])\nb = Button("Focus", @Navigate("pomodoro", true))');
+  });
+
+  it('should parse @Navigate(page) with zero errors', () => {
+   expect(viewResult.meta.errors).to.deep.equal([]);
+  });
+
+  it('should parse @Navigate(page, true) with zero errors', () => {
+   expect(bareResult.meta.errors).to.deep.equal([]);
+  });
+ });
+
+ describe('when parsing all newly registered pure functions', () => {
+  let result: ReturnType<Parser['parse']>;
+
+  beforeEach(() => {
+   result = parser.parse([
+    '$q = "oil"',
+    'items = [{ name: "Olive Oil", cat: "Oils" }, { name: "Eggs", cat: "Proteins" }]',
+    'matched = @Search(items, $q, ["name", "cat"])',
+    'cats = @Concat(["All"], @Unique(items, "cat"))',
+    'groups = @GroupBy(items, "cat")',
+    'found = @Find(items, "name", "Eggs")',
+    'top = @Slice(items, 0, 1)',
+    'summary = @Join(@Pluck(matched, "name"), ", ")',
+    'hasOils = @Includes(cats, "Oils")',
+    'today = @Today()',
+    'now = @Now()',
+    'norm = @Lower(@Trim(@Upper("  Hi  ")))',
+    'root = Card("Fns", [Text(summary), Text(today), Text(now), Text(norm), Text(found.name), Text(hasOils), Text(groups[0].count), Text(top[0].name)])',
+   ].join('\n'));
+  });
+
+  it('should parse with zero errors', () => {
+   expect(result.meta.errors).to.deep.equal([]);
+  });
+ });
+
+ describe('when generating the system prompt', () => {
+  let prompt: string;
+
+  beforeEach(() => {
+   prompt = generateWikiSystemPrompt();
+  });
+
+  it('should advertise @Navigate and the new pure functions', () => {
+   expect(prompt).to.include('Navigate(');
+   expect(prompt).to.include('@Search');
+   expect(prompt).to.include('@GroupBy');
+   expect(prompt).to.include('@Today');
   });
  });
 });

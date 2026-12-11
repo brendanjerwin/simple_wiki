@@ -8,10 +8,12 @@ import {
  type Parser,
 } from '@openuidev/lang-core';
 import {
+ ACTION_VALUE_SENTINEL,
  generateWikiPageAppRenderer,
  PAGE_APP_ACTION_EVENT,
  renderNode,
  mergePageAppPatch,
+ substituteActionValue,
  type PageAppActionContext,
  type WikiPageAppRuntime,
 } from './renderer.js';
@@ -2019,6 +2021,123 @@ describe('renderer Mutation execution and active query inspection', () => {
      args: { page: 'groceries', listName: 'weekly' },
     },
    ]);
+  });
+ });
+
+ describe('when using $value inside @Call and Mutation()', () => {
+  let dispatchedPlan: PageAppActionEventDetail | undefined;
+  let toolCalls: Array<[string, Record<string, unknown>]>;
+  let runtime: WikiPageAppRuntime;
+
+  beforeEach(async () => {
+   toolCalls = [];
+   runtime = generateWikiPageAppRenderer({
+    async callTool(toolName, args) {
+     toolCalls.push([toolName, args]);
+     return { ok: true };
+    },
+   }, noopActions);
+
+   const rendered = runtime.render([
+    'saveStatus = Mutation("PatchFrontmatter", { path: "pantry.items[0].status", value: $value })',
+    'root = Card("Pantry", [',
+    '  Select("Status", "in_stock", @Call("PatchFrontmatter", { path: "pantry.items[0].status", value: $value, note: "Set to " + $value }), ["in_stock", "low", "out"]),',
+    '])',
+   ].join('\n'), {});
+
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, (ev) => {
+    dispatchedPlan = (ev as CustomEvent<PageAppActionEventDetail>).detail;
+   });
+   const select = el.querySelector<HTMLSelectElement>('select.wiki-page-app-select');
+   if (select) {
+    select.value = 'out';
+    select.dispatchEvent(new Event('change'));
+   }
+   await runtime.fireMutation('saveStatus', 'low');
+  });
+
+  it('should embed ACTION_VALUE_SENTINEL for $value in evaluated @Call args and preserve live control value on substitution', () => {
+   expect(dispatchedPlan?.value).to.equal('out');
+   const step = dispatchedPlan?.plan?.steps[0] as { type: string; params?: Record<string, unknown> } | undefined;
+   expect(step?.type).to.equal('custom_action');
+   const rawArgs = step?.params?.['args'];
+   expect(rawArgs).to.deep.equal({
+    path: 'pantry.items[0].status',
+    value: ACTION_VALUE_SENTINEL,
+    note: `Set to ${ACTION_VALUE_SENTINEL}`,
+   });
+   expect(substituteActionValue(rawArgs, dispatchedPlan?.value)).to.deep.equal({
+    path: 'pantry.items[0].status',
+    value: 'out',
+    note: 'Set to out',
+   });
+  });
+
+  it('should preserve boolean, number, array, and undefined types via substituteActionValue', () => {
+   expect(substituteActionValue({ done: ACTION_VALUE_SENTINEL }, true)).to.deep.equal({ done: true });
+   expect(substituteActionValue({ qty: ACTION_VALUE_SENTINEL }, 7)).to.deep.equal({ qty: 7 });
+   expect(substituteActionValue({ tags: ACTION_VALUE_SENTINEL }, ['a', 'b'])).to.deep.equal({ tags: ['a', 'b'] });
+   expect(substituteActionValue({ missing: ACTION_VALUE_SENTINEL }, undefined)).to.deep.equal({ missing: undefined });
+   expect(substituteActionValue(`num=${ACTION_VALUE_SENTINEL}`, 42)).to.equal('num=42');
+   expect(substituteActionValue(`nil=${ACTION_VALUE_SENTINEL}`, null)).to.equal('nil=');
+   expect(substituteActionValue(`obj=${ACTION_VALUE_SENTINEL}`, { a: 1 })).to.equal('obj={"a":1}');
+  });
+
+  it('should bind $value when firing a Mutation with inputValue', () => {
+   expect(toolCalls).to.deep.equal([[
+    'PatchFrontmatter',
+    { path: 'pantry.items[0].status', value: 'low' },
+   ]]);
+  });
+
+  it('should never leak ACTION_VALUE_SENTINEL into rendered Text or Input display props', async () => {
+   const rendered = runtime.render([
+    'root = Card("Guard", [',
+    '  Text("Raw: " + $value),',
+    '  Input("Field", $value),',
+    '])',
+   ].join('\n'), {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   expect(el.textContent).to.not.include(ACTION_VALUE_SENTINEL);
+   const input = el.querySelector<HTMLInputElement>('input.wiki-page-app-input');
+   expect(input?.value ?? '').to.not.include(ACTION_VALUE_SENTINEL);
+  });
+ });
+
+ describe('when rendering pure functions in openui-lang expressions', () => {
+  let renderedText: string;
+
+  beforeEach(async () => {
+   const runtime = generateWikiPageAppRenderer(null, noopActions);
+   const rendered = runtime.render([
+    '$q = "oil"',
+    'items = [{ name: "Olive Oil", category: "Oils" }, { name: "Eggs", category: "Proteins" }, { name: "Sesame Oil", category: "Oils" }]',
+    'matched = @Search(items, $q, ["name"])',
+    'cats = @Concat(["All"], @Unique(items, "category"))',
+    'groups = @GroupBy(items, "category")',
+    'found = @Find(items, "name", "Eggs")',
+    'root = Card("Fns", [',
+    '  Text("Found: " + @Join(@Pluck(matched, "name"), " / ")),',
+    '  Text("Cats: " + @Join(cats, ", ")),',
+    '  Text("Groups: " + groups[0].key + "=" + groups[0].count),',
+    '  Text("EggCat: " + found.category),',
+    '  Text("HasOils: " + @Includes(cats, "Oils")),',
+    '  Text("Norm: " + @Lower(@Trim("  HI  "))),',
+    '])',
+   ].join('\n'), {});
+   expect(rendered.errors).to.deep.equal([]);
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   renderedText = el.textContent ?? '';
+  });
+
+  it('should evaluate @Search, @Concat, @Unique, @GroupBy, @Find, @Join, @Includes, @Lower, and @Trim', () => {
+   expect(renderedText).to.include('Found: Olive Oil / Sesame Oil');
+   expect(renderedText).to.include('Cats: All, Oils, Proteins');
+   expect(renderedText).to.include('Groups: Oils=2');
+   expect(renderedText).to.include('EggCat: Proteins');
+   expect(renderedText).to.include('HasOils: true');
+   expect(renderedText).to.include('Norm: hi');
   });
  });
 });

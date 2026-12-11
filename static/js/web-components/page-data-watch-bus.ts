@@ -12,14 +12,21 @@ import { ConnectError, Code } from '@connectrpc/connect';
 import {
  WatchPageAppResponse_Kind,
  type WatchPageAppResponse,
+ type WatchSiteChangesResponse,
 } from '../gen/api/v1/page_app_pb.js';
 
 export type PageDataChangeListener = (dataVersionHash: string) => void;
+export type PageStateChangeListener = (snapshot: Record<string, unknown>, stateVersionHash: string) => void;
+export type SiteChangeListener = (changedPage: string) => void;
 
 export type PageWatchStreamFactory = (
  page: string,
  signal: AbortSignal,
 ) => AsyncIterable<WatchPageAppResponse>;
+
+export type SiteWatchStreamFactory = (
+ signal: AbortSignal,
+) => AsyncIterable<WatchSiteChangesResponse>;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -83,6 +90,7 @@ export function canonicalizeWatchPageKey(page: string): string {
 interface PageWatchChannel {
  rawPage: string;
  listeners: Set<PageDataChangeListener>;
+ stateListeners: Set<PageStateChangeListener>;
  hostStreamIds: Set<symbol>;
  streamFactory: PageWatchStreamFactory | null;
  stopBusStream: (() => void) | null;
@@ -90,6 +98,33 @@ interface PageWatchChannel {
  retryAttempt: number;
  terminalError: boolean;
  lastDataVersionHash: string | undefined;
+ lastStateVersionHash: string | undefined;
+}
+
+interface SiteWatchChannel {
+ listeners: Set<SiteChangeListener>;
+ streamFactory: SiteWatchStreamFactory | null;
+ stopStream: (() => void) | null;
+ retryTimerId: ReturnType<typeof globalThis.setTimeout> | null;
+ retryAttempt: number;
+ terminalError: boolean;
+ hasConnectedOnce: boolean;
+}
+
+function createEmptySiteWatchChannel(): SiteWatchChannel {
+ return {
+  listeners: new Set(),
+  streamFactory: null,
+  stopStream: null,
+  retryTimerId: null,
+  retryAttempt: 0,
+  terminalError: false,
+  hasConnectedOnce: false,
+ };
+}
+
+function hasPageChannelListeners(channel: PageWatchChannel): boolean {
+ return channel.listeners.size > 0 || channel.stateListeners.size > 0;
 }
 
 export const WATCH_RETRY_MAX_ATTEMPTS = 6;
@@ -121,6 +156,7 @@ export function watchBackoffDelayMs(attempt: number): number {
  */
 export class PageDataWatchBus {
  private readonly channels = new Map<string, PageWatchChannel>();
+ private readonly siteChannel: SiteWatchChannel = createEmptySiteWatchChannel();
 
  /**
   * Declare that a top-level host is actively maintaining its own WatchPageApp
@@ -178,20 +214,103 @@ export class PageDataWatchBus {
  }
 
  /**
-  * Broadcast a page-data change notification to every listener watching `page`.
+  * Subscribe a listener to persisted page-app state change events (`STATE_CHANGED`)
+  * for `page`. Reuses the exact same per-page WatchPageApp stream (or active
+  * top-level host stream) with zero extra connections.
+  */
+ subscribeState(
+  page: string,
+  listener: PageStateChangeListener,
+  streamFactory: PageWatchStreamFactory,
+ ): () => void {
+  const key = canonicalizeWatchPageKey(page);
+  if (key === '') return () => {};
+
+  const channel = this.getOrCreateChannel(key, page);
+  channel.stateListeners.add(listener);
+  channel.streamFactory = streamFactory;
+  if (!channel.terminalError && channel.retryAttempt >= WATCH_RETRY_MAX_ATTEMPTS) {
+   channel.retryAttempt = 0;
+  }
+  this.reconcileChannel(key, channel);
+
+  let unsubscribed = false;
+  return () => {
+   if (unsubscribed) return;
+   unsubscribed = true;
+   channel.stateListeners.delete(listener);
+   this.reconcileChannel(key, channel);
+  };
+ }
+
+ /**
+  * Broadcast a remote/local persisted `$state` snapshot to all state listeners
+  * watching `page`.
+  */
+ publishState(page: string, snapshot: Record<string, unknown>, stateVersionHash: string): void {
+  const key = canonicalizeWatchPageKey(page);
+  const channel = this.channels.get(key);
+  if (!channel) return;
+  if (stateVersionHash !== '') {
+   channel.lastStateVersionHash = stateVersionHash;
+  }
+  for (const listener of new Set(channel.stateListeners)) {
+   listener(snapshot, stateVersionHash);
+  }
+ }
+
+ /**
+  * Subscribe to site-wide page data changes (for multi-page index queries like
+  * ListPagesByFrontmatter, SearchContent, FindItemLocation). Opens at most ONE
+  * shared WatchSiteChanges stream per browser tab.
+  */
+ subscribeSiteChanges(
+  listener: SiteChangeListener,
+  streamFactory: SiteWatchStreamFactory,
+ ): () => void {
+  this.siteChannel.listeners.add(listener);
+  this.siteChannel.streamFactory = streamFactory;
+  if (!this.siteChannel.terminalError && this.siteChannel.retryAttempt >= WATCH_RETRY_MAX_ATTEMPTS) {
+   this.siteChannel.retryAttempt = 0;
+  }
+  this.reconcileSiteChannel();
+
+  let unsubscribed = false;
+  return () => {
+   if (unsubscribed) return;
+   unsubscribed = true;
+   this.siteChannel.listeners.delete(listener);
+   this.reconcileSiteChannel();
+  };
+ }
+
+ /** Notify site-wide listeners that `page` changed (or `'*'` on reconnect catch-up). */
+ publishSiteChange(page: string): void {
+  const key = page === '*' ? '*' : canonicalizeWatchPageKey(page);
+  if (key === '' || this.siteChannel.listeners.size === 0) return;
+  for (const listener of new Set(this.siteChannel.listeners)) {
+   listener(key);
+  }
+ }
+
+ /**
+  * Broadcast a page-data change notification to every listener watching `page`
+  * (and to any site-wide index query listeners).
   * Called both when a WatchPageApp stream emits data changes and immediately
-  * after a local frontmatter write succeeds.
+  * after a local page mutation succeeds.
   */
  publish(page: string, dataVersionHash = ''): void {
   const key = canonicalizeWatchPageKey(page);
   const channel = this.channels.get(key);
-  if (!channel) return;
-  if (dataVersionHash !== '') {
-   channel.lastDataVersionHash = dataVersionHash;
+  if (channel) {
+   if (dataVersionHash !== '') {
+    channel.lastDataVersionHash = dataVersionHash;
+   }
+   for (const listener of new Set(channel.listeners)) {
+    listener(dataVersionHash);
+   }
   }
-  for (const listener of new Set(channel.listeners)) {
-   listener(dataVersionHash);
-  }
+  this.publishSiteChange(page);
  }
 
  /** Wake any degraded/backed-off bus streams when connectivity or visibility returns. */
@@ -199,7 +318,7 @@ export class PageDataWatchBus {
   for (const [key, channel] of this.channels.entries()) {
    if (
     !channel.terminalError
-    && channel.listeners.size > 0
+    && hasPageChannelListeners(channel)
     && channel.hostStreamIds.size === 0
     && channel.stopBusStream === null
    ) {
@@ -208,6 +327,15 @@ export class PageDataWatchBus {
     this.reconcileChannel(key, channel);
    }
   }
+  if (
+   !this.siteChannel.terminalError
+   && this.siteChannel.listeners.size > 0
+   && this.siteChannel.stopStream === null
+  ) {
+   this.clearSiteRetry();
+   this.siteChannel.retryAttempt = 0;
+   this.reconcileSiteChannel();
+  }
  }
 
  /** Clear all channels and abort active streams (intended for test cleanup). */
@@ -215,9 +343,15 @@ export class PageDataWatchBus {
   for (const channel of this.channels.values()) {
    this.stopChannelBusStream(channel);
    channel.listeners.clear();
+   channel.stateListeners.clear();
    channel.hostStreamIds.clear();
   }
   this.channels.clear();
+  this.stopSiteStream();
+  this.siteChannel.listeners.clear();
+  this.siteChannel.streamFactory = null;
+  this.siteChannel.terminalError = false;
+  this.siteChannel.hasConnectedOnce = false;
  }
 
  private getOrCreateChannel(key: string, rawPage: string): PageWatchChannel {
@@ -226,6 +360,7 @@ export class PageDataWatchBus {
    channel = {
     rawPage,
     listeners: new Set(),
+    stateListeners: new Set(),
     hostStreamIds: new Set(),
     streamFactory: null,
     stopBusStream: null,
@@ -233,6 +368,7 @@ export class PageDataWatchBus {
     retryAttempt: 0,
     terminalError: false,
     lastDataVersionHash: undefined,
+    lastStateVersionHash: undefined,
    };
    this.channels.set(key, channel);
   }
@@ -240,12 +376,13 @@ export class PageDataWatchBus {
  }
 
  private reconcileChannel(key: string, channel: PageWatchChannel): void {
-  if (channel.listeners.size === 0 && channel.hostStreamIds.size === 0) {
+  const hasListeners = hasPageChannelListeners(channel);
+  if (!hasListeners && channel.hostStreamIds.size === 0) {
    this.stopChannelBusStream(channel);
    this.channels.delete(key);
    return;
   }
-  if (channel.listeners.size === 0 || channel.hostStreamIds.size > 0) {
+  if (!hasListeners || channel.hostStreamIds.size > 0) {
    this.stopChannelBusStream(channel);
    return;
   }
@@ -275,12 +412,19 @@ export class PageDataWatchBus {
 
  private handleBusEvent(channel: PageWatchChannel, evt: WatchPageAppResponse): void {
   channel.retryAttempt = 0;
+  if (evt.kind === WatchPageAppResponse_Kind.STATE_CHANGED) {
+   this.publishState(channel.rawPage, evt.state ?? {}, evt.stateVersionHash);
+   return;
+  }
   const hash = evt.dataVersionHash;
   if (evt.kind === WatchPageAppResponse_Kind.DATA_CHANGED) {
    this.publish(channel.rawPage, hash);
    return;
   }
   if (evt.kind === WatchPageAppResponse_Kind.INITIAL) {
+   if (evt.stateVersionHash !== '') {
+    channel.lastStateVersionHash = evt.stateVersionHash;
+   }
    if (channel.lastDataVersionHash !== undefined && hash !== '' && hash !== channel.lastDataVersionHash) {
     this.publish(channel.rawPage, hash);
     return;
@@ -320,7 +464,7 @@ export class PageDataWatchBus {
    channel.terminalError = true;
    return;
   }
-  if (channel.listeners.size === 0 || channel.hostStreamIds.size > 0) {
+  if (!hasPageChannelListeners(channel) || channel.hostStreamIds.size > 0) {
    return;
   }
   if (channel.retryAttempt >= WATCH_RETRY_MAX_ATTEMPTS) {
@@ -349,6 +493,93 @@ export class PageDataWatchBus {
    if (signal.aborted) return;
    channel.stopBusStream = null;
    this.scheduleChannelRetry(key, channel, streamErr);
+  })();
+ }
+
+ private clearSiteRetry(): void {
+  if (this.siteChannel.retryTimerId !== null) {
+   globalThis.clearTimeout(this.siteChannel.retryTimerId);
+   this.siteChannel.retryTimerId = null;
+  }
+ }
+
+ private stopSiteStream(): void {
+  this.clearSiteRetry();
+  this.siteChannel.stopStream?.();
+  this.siteChannel.stopStream = null;
+  this.siteChannel.retryAttempt = 0;
+ }
+
+ private reconcileSiteChannel(): void {
+  if (this.siteChannel.listeners.size === 0) {
+   this.stopSiteStream();
+   this.siteChannel.streamFactory = null;
+   this.siteChannel.terminalError = false;
+   this.siteChannel.hasConnectedOnce = false;
+   return;
+  }
+  if (
+   !this.siteChannel.terminalError
+   && this.siteChannel.stopStream === null
+   && this.siteChannel.retryTimerId === null
+   && this.siteChannel.streamFactory !== null
+  ) {
+   this.startSiteStream();
+  }
+ }
+
+ private async consumeSiteStream(
+  factory: SiteWatchStreamFactory,
+  signal: AbortSignal,
+ ): Promise<unknown> {
+  try {
+   for await (const evt of factory(signal)) {
+    if (signal.aborted) return null;
+    this.siteChannel.retryAttempt = 0;
+    if (evt.page === '') {
+     if (this.siteChannel.hasConnectedOnce) {
+      this.publishSiteChange('*');
+     }
+     this.siteChannel.hasConnectedOnce = true;
+    } else {
+     this.publishSiteChange(evt.page);
+    }
+   }
+   return null;
+  } catch (err) {
+   return err;
+  }
+ }
+
+ private scheduleSiteRetry(streamErr: unknown): void {
+  if (streamErr !== null && isTerminalWatchError(streamErr)) {
+   this.siteChannel.terminalError = true;
+   return;
+  }
+  if (this.siteChannel.listeners.size === 0 || this.siteChannel.retryAttempt >= WATCH_RETRY_MAX_ATTEMPTS) {
+   return;
+  }
+  const delayMs = watchBackoffDelayMs(this.siteChannel.retryAttempt);
+  this.siteChannel.retryAttempt += 1;
+  this.siteChannel.retryTimerId = globalThis.setTimeout(() => {
+   this.siteChannel.retryTimerId = null;
+   this.reconcileSiteChannel();
+  }, delayMs);
+ }
+
+ private startSiteStream(): void {
+  const factory = this.siteChannel.streamFactory;
+  if (!factory) return;
+
+  const abort = new AbortController();
+  const signal = abort.signal;
+  this.siteChannel.stopStream = () => abort.abort();
+
+  void (async () => {
+   const streamErr = await this.consumeSiteStream(factory, signal);
+   if (signal.aborted) return;
+   this.siteChannel.stopStream = null;
+   this.scheduleSiteRetry(streamErr);
   })();
  }
 }

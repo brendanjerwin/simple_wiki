@@ -1,7 +1,7 @@
 /**
  * Wiki component library for OpenUI Lang page app pages.
  *
- * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@9`) over
+ * Defines the wiki's OpenUI Lang component vocabulary (`wiki-core@10`) over
  * `@openuidev/lang-core` and renders with Lit templates. Wiki-native
  * components (Checklist, Map, Survey) render the existing wiki custom
  * elements; interactive components dispatch `wiki-page-app-action`
@@ -25,6 +25,23 @@ import {
 import { asPlan, type PlanLike } from './narrow.js';
 import { ensureAudioUnlocked } from './audio.js';
 import { PAGE_APP_ACTION_EVENT, type PageAppActionEventDetail } from './effects.js';
+import {
+ concatValues,
+ findInArray,
+ groupByArray,
+ includesValue,
+ joinArray,
+ lowerString,
+ nowIso,
+ pluckArray,
+ searchArray,
+ sliceArray,
+ todayIso,
+ trimString,
+ uniqueArray,
+ upperString,
+} from './functions.js';
+import { WIKI_TOOL_ALLOWLIST } from './toolProvider.js';
 import { renderSparkline, renderStreakCalendar } from './visualizations.js';
 import './timers.js';
 import './combobox.js';
@@ -36,7 +53,10 @@ type IntervalId = ReturnType<typeof window.setInterval>;
 /**
  * The wiki library version stamped on page app programs.
  */
-export const WIKI_LIBRARY_VERSION = 'wiki-core@9';
+export const WIKI_LIBRARY_VERSION = 'wiki-core@10';
+
+/** Safe wiki page identifier pattern shared by WikiLink and @Navigate. */
+export const SAFE_WIKI_PAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Renderer contract: evaluated props in, Lit template out. */
 export type WikiRenderer = (props: Record<string, unknown>) => TemplateResult;
@@ -3261,8 +3281,6 @@ function buildLibrary(): Library {
   }) as WikiRenderer,
  });
 
- const SAFE_WIKI_PAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
  const WikiLink = defineComponent({
   name: 'WikiLink',
   props: z.object({
@@ -3407,10 +3425,21 @@ function buildLibrary(): Library {
   description:
    'Invoke an allowlisted wiki tool directly from an action without an assistant round-trip '
    + '(e.g. @Call("api_v1_Frontmatter_PatchFrontmatter", { path: "pantry.items", match: { name: item.name }, merge: { status: "out" } })). '
-   + 'Self-page mutations pin page to the host page; remaining Action([...]) steps halt on failure.',
+   + 'Self-page mutations pin page to the host page; $value resolves to the emitting control value; remaining Action([...]) steps halt on failure.',
   params: z.object({
    tool: z.string(),
    args: z.record(z.string(), z.unknown()).optional(),
+  }),
+ });
+
+ const NavigateAction = defineAction({
+  name: 'Navigate',
+  description:
+   'Navigate in-app to another wiki page (`/<page>/view` or `/<page>/bare` when bare is true) without opening a new tab: '
+   + '@Navigate("grocery_list") or @Navigate("pomodoro", true). Unsafe page identifiers surface an action error.',
+  params: z.object({
+   page: z.string(),
+   bare: z.boolean().optional(),
   }),
  });
 
@@ -3418,29 +3447,148 @@ function buildLibrary(): Library {
   name: 'Pluck',
   description: 'Extracts a named field from each object in an array (e.g. @Pluck(fm.frontmatter.pantry.items, "name")). Supports dot-separated field paths and omits missing/null values.',
   params: z.object({
-   array: z.array(z.any()).optional(),
+   array: z.array(z.unknown()).optional(),
    field: z.string(),
   }),
-  returns: z.array(z.any()),
-  fn: ({ array, field }) => {
-   if (!Array.isArray(array) || typeof field !== 'string' || field === '') return [];
-   const segments = field.split('.');
-   const out: unknown[] = [];
-   for (const item of array) {
-    let cur: unknown = item;
-    for (const seg of segments) {
-     if (cur == null || typeof cur !== 'object') {
-      cur = undefined;
-      break;
-     }
-     cur = Reflect.get(cur, seg);
-    }
-    if (cur !== undefined && cur !== null) {
-     out.push(cur);
-    }
-   }
-   return out;
-  },
+  returns: z.array(z.unknown()),
+  fn: ({ array, field }) => pluckArray(array, field),
+ });
+
+ const SearchFn = defineFunction({
+  name: 'Search',
+  description: 'Case-insensitive substring search across an array of objects or strings: @Search(items, $query) or @Search(items, $query, ["name", "category"]). Empty query returns all items.',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   query: z.unknown().optional(),
+   fields: z.union([z.string(), z.array(z.string())]).optional(),
+  }),
+  returns: z.array(z.unknown()),
+  fn: ({ array, query, fields }) => searchArray(array, query, fields),
+ });
+
+ const UniqueFn = defineFunction({
+  name: 'Unique',
+  description: 'Deduplicates an array (or values plucked from an optional field path) preserving first-seen order: @Unique(items, "category") or @Unique(["a", "b", "a"]).',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   field: z.string().optional(),
+  }),
+  returns: z.array(z.unknown()),
+  fn: ({ array, field }) => uniqueArray(array, field),
+ });
+
+ const GroupByFn = defineFunction({
+  name: 'GroupBy',
+  description: 'Groups an array of objects by a dot-separated field into [{ key, items, count }] buckets preserving first-seen order: @GroupBy(items, "category").',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   field: z.string(),
+  }),
+  returns: z.array(z.unknown()),
+  fn: ({ array, field }) => groupByArray(array, field),
+ });
+
+ const FindFn = defineFunction({
+  name: 'Find',
+  description: 'Returns the first object in an array whose field strictly equals value, or null: @Find(items, "name", $selected).',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   field: z.string(),
+   value: z.unknown(),
+  }),
+  returns: z.unknown(),
+  fn: ({ array, field, value }) => findInArray(array, field, value),
+ });
+
+ const SliceFn = defineFunction({
+  name: 'Slice',
+  description: 'Returns a sub-slice of an array: @Slice(items, 0, 5) or @Slice(items, 5).',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   start: z.number(),
+   end: z.number().optional(),
+  }),
+  returns: z.array(z.unknown()),
+  fn: ({ array, start, end }) => sliceArray(array, start, end),
+ });
+
+ const JoinFn = defineFunction({
+  name: 'Join',
+  description: 'Joins an array into a string with an optional separator (default ", "): @Join(@Pluck(lowItems, "name"), ", ").',
+  params: z.object({
+   array: z.array(z.unknown()).optional(),
+   separator: z.string().optional(),
+  }),
+  returns: z.string(),
+  fn: ({ array, separator }) => joinArray(array, separator),
+ });
+
+ const ConcatFn = defineFunction({
+  name: 'Concat',
+  description: 'Concatenates two arrays (e.g. @Concat(["All"], @Unique(items, "category"))) or two strings.',
+  params: z.object({
+   a: z.unknown(),
+   b: z.unknown(),
+  }),
+  returns: z.unknown(),
+  fn: ({ a, b }) => concatValues(a, b),
+ });
+
+ const IncludesFn = defineFunction({
+  name: 'Includes',
+  description: 'Returns true if an array contains value (or a string contains substring): @Includes($selectedTags, item.category).',
+  params: z.object({
+   haystack: z.unknown(),
+   needle: z.unknown(),
+  }),
+  returns: z.boolean(),
+  fn: ({ haystack, needle }) => includesValue(haystack, needle),
+ });
+
+ const TodayFn = defineFunction({
+  name: 'Today',
+  description: 'Returns the local calendar date as YYYY-MM-DD (matches DatePicker values and frontmatter dates): @Today().',
+  params: z.object({}),
+  returns: z.string(),
+  fn: () => todayIso(),
+ });
+
+ const NowFn = defineFunction({
+  name: 'Now',
+  description: 'Returns the current UTC ISO-8601 timestamp: @Now().',
+  params: z.object({}),
+  returns: z.string(),
+  fn: () => nowIso(),
+ });
+
+ const LowerFn = defineFunction({
+  name: 'Lower',
+  description: 'Converts a string to lowercase: @Lower(text).',
+  params: z.object({
+   text: z.unknown(),
+  }),
+  returns: z.string(),
+  fn: ({ text }) => lowerString(text),
+ });
+
+ const UpperFn = defineFunction({
+  name: 'Upper',
+  description: 'Converts a string to uppercase: @Upper(text).',
+  params: z.object({
+   text: z.unknown(),
+  }),
+  returns: z.string(),
+  fn: ({ text }) => upperString(text),
+ });
+
+ const TrimFn = defineFunction({
+  name: 'Trim',
+  description: 'Trims leading and trailing whitespace from a string: @Trim($input).',
+  params: z.object({
+   text: z.unknown(),
+  }),
+  returns: z.string(),
+  fn: ({ text }) => trimString(text),
  });
 
  return createLibrary({
@@ -3501,8 +3649,23 @@ function buildLibrary(): Library {
    WikiLink,
    CopyButton,
   ],
-  functions: [Pluck],
-  actions: [Beep, CopyAction, SpeakAction, NotifyAction, CallAction],
+  functions: [
+   Pluck,
+   SearchFn,
+   UniqueFn,
+   GroupByFn,
+   FindFn,
+   SliceFn,
+   JoinFn,
+   ConcatFn,
+   IncludesFn,
+   TodayFn,
+   NowFn,
+   LowerFn,
+   UpperFn,
+   TrimFn,
+  ],
+  actions: [Beep, CopyAction, SpeakAction, NotifyAction, CallAction, NavigateAction],
   root: WIKI_ROOT_COMPONENT,
   id: WIKI_LIBRARY_VERSION,
  });
@@ -3521,25 +3684,11 @@ export function createLibraryDefinition(): Library {
 }
 
 /**
- * Tools the page app runtime exposes to programs via Query()/Mutation().
- * Qualified ids as in the wiki MCP catalog; mirrors the allowlist in
- * `openui-lang/toolProvider.ts` (pinned by tests).
+ * Tools the page app runtime exposes to programs via Query()/Mutation()/@Call().
+ * Qualified ids as in the wiki MCP catalog; derived directly from the pinned
+ * allowlist in `openui-lang/toolProvider.ts` so they can never drift.
  */
-export const WIKI_TOOLS: ToolDescriptor[] = [
- 'api_v1_PageAppStateService_GetPageAppState',
- 'api_v1_PageAppStateService_MergePageAppState',
- 'api_v1_PageAppStateService_DeletePageAppState',
- 'api_v1_Frontmatter_MergeFrontmatter',
- 'api_v1_Frontmatter_PatchFrontmatter',
- 'api_v1_PageAppService_GetPageApp',
- 'api_v1_PageHistoryService_ListPageVersions',
- 'api_v1_SearchService_SearchContent',
- 'api_v1_PageManagementService_ReadPageOutline',
- 'api_v1_Frontmatter_GetFrontmatter',
- 'api_v1_MapService_ListMapElements',
- 'api_v1_ChecklistService_ListItems',
- 'api_v1_SurveyService_GetSurvey',
-];
+export const WIKI_TOOLS: ToolDescriptor[] = [...WIKI_TOOL_ALLOWLIST];
 
 /**
  * JSON-schema shape of a library action's params, wide enough for the

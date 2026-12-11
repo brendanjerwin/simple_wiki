@@ -36,6 +36,9 @@ const (
 	// PageAppServiceWatchPageAppProcedure is the procedure name of the PageAppService's WatchPageApp
 	// RPC.
 	PageAppServiceWatchPageAppProcedure = "/api.v1.PageAppService/WatchPageApp"
+	// PageAppServiceWatchSiteChangesProcedure is the procedure name of the PageAppService's
+	// WatchSiteChanges RPC.
+	PageAppServiceWatchSiteChangesProcedure = "/api.v1.PageAppService/WatchSiteChanges"
 	// PageAppStateServiceGetPageAppStateProcedure is the procedure name of the PageAppStateService's
 	// GetPageAppState RPC.
 	PageAppStateServiceGetPageAppStateProcedure = "/api.v1.PageAppStateService/GetPageAppState"
@@ -79,6 +82,13 @@ var (
 			Procedure:  PageAppServiceWatchPageAppProcedure,
 		}
 	})
+	pageAppServiceWatchSiteChangesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_api_v1_page_app_proto.Services().ByName("PageAppService").Methods().ByName("WatchSiteChanges"),
+			Procedure:  PageAppServiceWatchSiteChangesProcedure,
+		}
+	})
 )
 
 // PageAppServiceClient is a client for the api.v1.PageAppService service.
@@ -91,6 +101,8 @@ type PageAppServiceClient interface {
 	ClearPageApp(context.Context, *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
 	WatchPageApp(context.Context, *v1.WatchPageAppRequest) (PageAppServiceWatchPageAppClientStream, error)
+	// WatchSiteChanges — see (api.v1.description).
+	WatchSiteChanges(context.Context, *v1.WatchSiteChangesRequest) (PageAppServiceWatchSiteChangesClientStream, error)
 }
 
 // NewPageAppServiceClient constructs a client for the api.v1.PageAppService service. Multiple
@@ -120,6 +132,27 @@ func (s PageAppServiceWatchPageAppClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// PageAppServiceWatchSiteChangesClientStream is the client stream for the PageAppService's
+// WatchSiteChanges RPC.
+type PageAppServiceWatchSiteChangesClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PageAppServiceWatchSiteChangesClientStream) Receive() (*v1.WatchSiteChangesResponse, error) {
+	var res v1.WatchSiteChangesResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PageAppServiceWatchSiteChangesClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // PageAppServiceHandler is an implementation of the api.v1.PageAppService service.
 type PageAppServiceHandler interface {
 	// GetPageApp — see (api.v1.description).
@@ -130,6 +163,8 @@ type PageAppServiceHandler interface {
 	ClearPageApp(context.Context, *v1.ClearPageAppRequest) (*v1.ClearPageAppResponse, error)
 	// WatchPageApp — see (api.v1.description).
 	WatchPageApp(context.Context, *v1.WatchPageAppRequest, PageAppServiceWatchPageAppServerStream) error
+	// WatchSiteChanges — see (api.v1.description).
+	WatchSiteChanges(context.Context, *v1.WatchSiteChangesRequest, PageAppServiceWatchSiteChangesServerStream) error
 }
 
 // RegisterPageAppServiceHandler registers svc as the api.v1.PageAppService implementation on
@@ -141,6 +176,7 @@ func RegisterPageAppServiceHandler(server *connect.Server, svc PageAppServiceHan
 		connect.Method{Spec: pageAppServiceSetPageAppSpec(), Handler: adapter.setPageApp},
 		connect.Method{Spec: pageAppServiceClearPageAppSpec(), Handler: adapter.clearPageApp},
 		connect.Method{Spec: pageAppServiceWatchPageAppSpec(), Handler: adapter.watchPageApp},
+		connect.Method{Spec: pageAppServiceWatchSiteChangesSpec(), Handler: adapter.watchSiteChanges},
 	)
 }
 
@@ -157,6 +193,22 @@ func (s PageAppServiceWatchPageAppServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s PageAppServiceWatchPageAppServerStream) Send(res *v1.WatchPageAppResponse) error {
+	return s.stream.Send(res)
+}
+
+// PageAppServiceWatchSiteChangesServerStream is the server stream for the PageAppService's
+// WatchSiteChanges RPC.
+type PageAppServiceWatchSiteChangesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PageAppServiceWatchSiteChangesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PageAppServiceWatchSiteChangesServerStream) Send(res *v1.WatchSiteChangesResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -177,6 +229,10 @@ func (UnimplementedPageAppServiceHandler) ClearPageApp(context.Context, *v1.Clea
 
 func (UnimplementedPageAppServiceHandler) WatchPageApp(context.Context, *v1.WatchPageAppRequest, PageAppServiceWatchPageAppServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.WatchPageApp is not implemented")
+}
+
+func (UnimplementedPageAppServiceHandler) WatchSiteChanges(context.Context, *v1.WatchSiteChangesRequest, PageAppServiceWatchSiteChangesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "api.v1.PageAppService.WatchSiteChanges is not implemented")
 }
 
 type pageAppServiceClient struct {
@@ -213,6 +269,14 @@ func (c *pageAppServiceClient) WatchPageApp(ctx context.Context, req *v1.WatchPa
 		return PageAppServiceWatchPageAppClientStream{}, err
 	}
 	return PageAppServiceWatchPageAppClientStream{stream: stream}, nil
+}
+
+func (c *pageAppServiceClient) WatchSiteChanges(ctx context.Context, req *v1.WatchSiteChangesRequest) (PageAppServiceWatchSiteChangesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, pageAppServiceWatchSiteChangesSpec(), req)
+	if err != nil {
+		return PageAppServiceWatchSiteChangesClientStream{}, err
+	}
+	return PageAppServiceWatchSiteChangesClientStream{stream: stream}, nil
 }
 
 type pageAppServiceHandler struct{ svc PageAppServiceHandler }
@@ -259,6 +323,14 @@ func (h pageAppServiceHandler) watchPageApp(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	return h.svc.WatchPageApp(ctx, &req, PageAppServiceWatchPageAppServerStream{stream: stream})
+}
+
+func (h pageAppServiceHandler) watchSiteChanges(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchSiteChangesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchSiteChanges(ctx, &req, PageAppServiceWatchSiteChangesServerStream{stream: stream})
 }
 
 var (
