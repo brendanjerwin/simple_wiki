@@ -29,11 +29,18 @@ cd /srv/wiki
 PREV_BAK="$(sudo bash -c 'ls -1td data_bak_* 2>/dev/null | head -n 1 || true')"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 echo "Creating data backup: data_bak_$TIMESTAMP"
-if command -v rsync >/dev/null 2>&1 && [[ -n "$PREV_BAK" && -d "/srv/wiki/$PREV_BAK" ]]; then
+if command -v rsync >/dev/null 2>&1 && [[ -n "$PREV_BAK" && -d "/srv/wiki/$PREV_BAK" ]] && sudo -n rsync --version >/dev/null 2>&1; then
   echo "Using incremental snapshot against $PREV_BAK"
   sudo rsync -a --link-dest="/srv/wiki/$PREV_BAK" /srv/wiki/data/ "/srv/wiki/data_bak_$TIMESTAMP/"
 else
-  sudo cp -a --reflink=auto data "data_bak_$TIMESTAMP"
+  if command -v rsync >/dev/null 2>&1 && [[ -n "$PREV_BAK" && -d "/srv/wiki/$PREV_BAK" ]]; then
+    echo "Note: passwordless 'sudo rsync' not configured; falling back to cp (add rsync to sudoers NOPASSWD for incremental backups)"
+  fi
+  if sudo -n cp --version >/dev/null 2>&1; then
+    sudo cp -a --reflink=auto data "data_bak_$TIMESTAMP"
+  else
+    sudo cp -r data "data_bak_$TIMESTAMP"
+  fi
 fi
 
 # Clean up old data backups, keeping only the 2 most recent
