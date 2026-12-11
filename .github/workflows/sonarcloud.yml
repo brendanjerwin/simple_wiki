@@ -152,7 +152,10 @@ jobs:
     steps:
       - name: Skip SonarCloud on Dependabot PRs
         if: github.event.pull_request.user.login == 'dependabot[bot]'
-        run: echo "Dependabot PR — skipping SonarCloud scan cleanly (issue #1189)."
+        # Block scalar: a plain scalar would let YAML treat " #1189" as a comment
+        # start, truncating the echo and failing the step with an unterminated quote.
+        run: |
+          echo "Dependabot PR — skipping SonarCloud scan cleanly (issue #1189)."
 
       - name: Verify coverage jobs succeeded
         if: github.event.pull_request.user.login != 'dependabot[bot]'
