@@ -182,6 +182,13 @@ export function parseGoListJson(rawJson: string): GoPackageInfo[] {
 }
 
 export function discoverGoPackages(workspaceRoot: string): GoPackageInfo[] {
+  const cachedFile = process.env['SW_GO_PACKAGES_CACHE'];
+  if (cachedFile && fs.existsSync(cachedFile)) {
+    const parsed = JSON.parse(fs.readFileSync(cachedFile, 'utf8')) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed as GoPackageInfo[];
+    }
+  }
   try {
     const goBin = resolveExecutable('go');
     const raw = execFileSync(goBin, ['list', '-json', './...'], {

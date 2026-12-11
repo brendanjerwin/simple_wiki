@@ -11,6 +11,7 @@ import {
   formatHumanPlan,
   formatPlanOutput,
   parseArgs,
+  rebalanceNxParallelism,
   runConcurrent,
   runSequential,
   runSlicesInParallel,
@@ -241,14 +242,55 @@ describe('graph-analyzer', () => {
     }
   });
 
-  it('should discover real Go packages when Go is available (or return empty on JS-only runners)', () => {
-    const pkgs = discoverGoPackages(WORKSPACE_ROOT);
-    const hasGo = resolveExecutable('go').includes('/');
-    if (hasGo) {
-      expect(pkgs.length).toBeGreaterThan(20);
-      expect(pkgs.some((p) => p.relDir === '.')).toBe(true);
-    } else {
-      expect(pkgs).toEqual([]);
+  it(
+    'should discover real Go packages when Go is available (or return empty on JS-only runners)',
+    () => {
+      const prevCache = process.env['SW_GO_PACKAGES_CACHE'];
+      delete process.env['SW_GO_PACKAGES_CACHE'];
+      try {
+        const pkgs = discoverGoPackages(WORKSPACE_ROOT);
+        const hasGo = resolveExecutable('go').includes('/');
+        if (hasGo) {
+          expect(pkgs.length).toBeGreaterThan(20);
+          expect(pkgs.some((p) => p.relDir === '.')).toBe(true);
+        } else {
+          expect(pkgs).toEqual([]);
+        }
+      } finally {
+        if (prevCache !== undefined) {
+          process.env['SW_GO_PACKAGES_CACHE'] = prevCache;
+        }
+      }
+    },
+    30_000,
+  );
+
+  it('should read pre-computed Go packages from SW_GO_PACKAGES_CACHE when present', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nx-go-cache-'));
+    const cacheFile = path.join(tmp, 'go-packages.json');
+    const prevCache = process.env['SW_GO_PACKAGES_CACHE'];
+    try {
+      const sample: GoPackageInfo[] = [
+        {
+          importPath: 'github.com/brendanjerwin/simple_wiki/server',
+          relDir: 'server',
+          nxProjectName: 'go-server',
+          internalDeps: [],
+          importsGen: false,
+          hasTests: true,
+          isMain: false,
+        },
+      ];
+      fs.writeFileSync(cacheFile, JSON.stringify(sample));
+      process.env['SW_GO_PACKAGES_CACHE'] = cacheFile;
+      expect(discoverGoPackages(WORKSPACE_ROOT)).toEqual(sample);
+    } finally {
+      if (prevCache === undefined) {
+        delete process.env['SW_GO_PACKAGES_CACHE'];
+      } else {
+        process.env['SW_GO_PACKAGES_CACHE'] = prevCache;
+      }
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
@@ -378,6 +420,7 @@ describe('nx plugin node and dependency builders', () => {
 
   it('should build static projects including nx-plugin and coverage targets even without Go', () => {
     const jsOnly = buildAllProjects([]);
+    expect(jsOnly['tools/nx-plugin']?.targets?.['test-slices']).toBeDefined();
     expect(jsOnly['tools/nx-plugin']?.targets?.['coverage-nx-plugin']).toBeDefined();
     expect(jsOnly['static/js']?.targets?.['coverage-js']).toBeDefined();
     expect(jsOnly['static/js']?.targets?.['coverage-eslint-rules']).toBeDefined();
@@ -397,31 +440,35 @@ describe('nx plugin node and dependency builders', () => {
     expect(deps.some((d) => d.source === '@simple-wiki/frontend' && d.target === 'proto')).toBe(true);
   });
 
-  it('should invoke createNodesV2 and createDependencies against the real workspace', async () => {
-    const [, createNodesFn] = createNodesV2;
-    const result = await createNodesFn(['go.mod'], undefined, {
-      workspaceRoot: WORKSPACE_ROOT,
-      nxJsonConfiguration: {},
-      configFiles: ['go.mod'],
-    });
-    expect(result).toHaveLength(1);
-    const createdProjects = result[0]?.[1]?.projects ?? {};
-    expect(createdProjects['tools/nx-plugin']?.name).toBe('nx-plugin');
+  it(
+    'should invoke createNodesV2 and createDependencies against the real workspace',
+    async () => {
+      const [, createNodesFn] = createNodesV2;
+      const result = await createNodesFn(['go.mod'], undefined, {
+        workspaceRoot: WORKSPACE_ROOT,
+        nxJsonConfiguration: {},
+        configFiles: ['go.mod'],
+      });
+      expect(result).toHaveLength(1);
+      const createdProjects = result[0]?.[1]?.projects ?? {};
+      expect(createdProjects['tools/nx-plugin']?.name).toBe('nx-plugin');
 
-    const byName = Object.fromEntries(
-      Object.values(createdProjects).map((p) => [p.name!, p]),
-    );
-    const deps = await createDependencies(undefined, {
-      workspaceRoot: WORKSPACE_ROOT,
-      projects: byName,
-      nxJsonConfiguration: {},
-      filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
-      fileMap: { projectFileMap: {}, nonProjectFiles: [] },
-      externalNodes: {},
-    });
-    const hasGo = resolveExecutable('go').includes('/');
-    expect(deps.length).toBeGreaterThan(hasGo ? 10 : 1);
-  });
+      const byName = Object.fromEntries(
+        Object.values(createdProjects).map((p) => [p.name!, p]),
+      );
+      const deps = await createDependencies(undefined, {
+        workspaceRoot: WORKSPACE_ROOT,
+        projects: byName,
+        nxJsonConfiguration: {},
+        filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
+        fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+        externalNodes: {},
+      });
+      const hasGo = resolveExecutable('go').includes('/');
+      expect(deps.length).toBeGreaterThan(hasGo ? 10 : 1);
+    },
+    30_000,
+  );
 });
 
 describe('cli helpers', () => {
@@ -566,6 +613,81 @@ describe('cli helpers', () => {
       'wiki-cli:build',
       'wiki-main:build-e2e',
     ]);
+
+    // E2E-spec-only changes should run fast nx-plugin:test-slices instead of full typecheck+test
+    const e2eOnlyPlan = planAffected(['e2e/tests/checklist.spec.ts'], {
+      goPackages,
+      feGraph: { reverseImports: new Map(), allTestFiles: [], allSourceFiles: [] },
+    });
+    const e2eOnlyExec = buildAffectedExecutionPlan(WORKSPACE_ROOT, e2eOnlyPlan, goPackages, {
+      target: 'all',
+      parallel: 8,
+      goPackagesCacheFile: '/tmp/fake-go-cache.json',
+    });
+    const nxPluginCmd = e2eOnlyExec.fastChecks.find((c) =>
+      c.args.includes('--projects=nx-plugin'),
+    );
+    expect(nxPluginCmd?.args).toContain('-t=test-slices');
+    expect(nxPluginCmd?.extraEnv?.['SW_GO_PACKAGES_CACHE']).toBe('/tmp/fake-go-cache.json');
+
+    // Partially overlapping Go lint and test dirs should share one lint,test batch + delta test batch
+    const multiGoPkgs: GoPackageInfo[] = [
+      ...goPackages,
+      {
+        importPath: 'github.com/brendanjerwin/simple_wiki/internal/syspage',
+        relDir: 'internal/syspage',
+        nxProjectName: 'go-internal-syspage',
+        internalDeps: [],
+        importsGen: false,
+        hasTests: true,
+        isMain: false,
+      },
+    ];
+    const partialGoPlan = {
+      ...allPlan,
+      goPackages: ['server', 'internal/syspage'] as readonly string[],
+      goLintPackages: ['server'] as readonly string[],
+    };
+    const partialGoExec = buildAffectedExecutionPlan(WORKSPACE_ROOT, partialGoPlan, multiGoPkgs, {
+      target: 'all',
+      parallel: 12,
+    });
+    expect(
+      partialGoExec.fastChecks.some(
+        (c) => c.args.includes('lint,test') && c.args.includes('--projects=go-server'),
+      ),
+    ).toBe(true);
+    expect(
+      partialGoExec.fastChecks.some(
+        (c) => c.args.includes('test') && c.args.includes('--projects=go-internal-syspage'),
+      ),
+    ).toBe(true);
+
+    // Parallelism rebalancing divides budget cleanly across concurrent Nx batches
+    const rebalanced = rebalanceNxParallelism(
+      [
+        { cmd: 'nx', args: ['run-many', '-t', 'lint', '--parallel=12'] },
+        { cmd: 'nx', args: ['run-many', '-t', 'test', '--parallel=12'] },
+        { cmd: 'nx', args: ['run-many', '-t', 'typecheck', '--parallel=12'] },
+        { cmd: 'markdownlint', args: ['README.md'] },
+      ],
+      12,
+    );
+    expect(rebalanced[0]?.args).toContain('--parallel=4');
+    expect(rebalanced[1]?.args).toContain('--parallel=4');
+    expect(rebalanced[2]?.args).toContain('--parallel=4');
+    expect(rebalanced[3]?.args).toEqual(['README.md']);
+
+    // runConcurrent surfaces non-zero exit codes cleanly
+    const failCode = await runConcurrent(
+      WORKSPACE_ROOT,
+      [
+        { cmd: resolveExecutable('true'), args: [] },
+        { cmd: resolveExecutable('false'), args: [] },
+      ],
+      false,
+    );
+    expect(failCode).toBe(1);
   });
 
   it('should compute and persist scoped frontend test cache markers', async () => {

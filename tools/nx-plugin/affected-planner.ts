@@ -116,6 +116,7 @@ interface MutablePlanState {
   extensionAffected: boolean;
   e2eAll: boolean;
   e2eSliceSet: Set<string>;
+  unclassifiedFeFiles: string[];
   e2eUnitTestsNeeded: boolean;
   opengrepNeeded: boolean;
   markdownFiles: string[];
@@ -139,6 +140,7 @@ function createEmptyState(): MutablePlanState {
     extensionAffected: false,
     e2eAll: false,
     e2eSliceSet: new Set<string>(),
+    unclassifiedFeFiles: [],
     e2eUnitTestsNeeded: false,
     opengrepNeeded: false,
     markdownFiles: [],
@@ -359,8 +361,63 @@ function classifyE2EFile(file: string, state: MutablePlanState): void {
   }
 
   if (!matchedAnySlice) {
+    if (isFrontendSourceFile(file) && !file.endsWith('.test.ts') && !file.endsWith('.stories.ts')) {
+      state.unclassifiedFeFiles.push(file);
+      return;
+    }
     state.e2eAll = true;
     addReason(state.reasons, 'e2e', `fail-safe (unclassified): ${file}`);
+  }
+}
+
+function isRuntimeFrontendImporter(file: string): boolean {
+  return (
+    file !== 'static/js/index.ts' &&
+    !file.endsWith('.test.ts') &&
+    !file.endsWith('.stories.ts')
+  );
+}
+
+function isFrontendFileClassifiedForE2E(file: string): boolean {
+  if (matchesAnyGlob(file, GLOBAL_E2E_PATTERNS)) {
+    return true;
+  }
+  return E2E_SLICES.some((slice) => matchesAnyGlob(file, slice.frontendPatterns));
+}
+
+function hasOnlyClassifiedLeafConsumers(
+  file: string,
+  feGraph: FrontendImportGraph,
+): boolean {
+  const transitive = computeTransitiveFrontendDependents(feGraph, [file]);
+  const importers = [...transitive].filter(
+    (candidate) => candidate !== file && isRuntimeFrontendImporter(candidate),
+  );
+  if (importers.length === 0) {
+    return false;
+  }
+  const leafConsumers = importers.filter((candidate) => {
+    const directImporters = feGraph.reverseImports.get(candidate);
+    if (!directImporters) {
+      return true;
+    }
+    return ![...directImporters].some(isRuntimeFrontendImporter);
+  });
+  return (
+    leafConsumers.length > 0 &&
+    leafConsumers.every((leaf) => isFrontendFileClassifiedForE2E(leaf))
+  );
+}
+
+function resolveUnclassifiedFrontendE2E(
+  ctx: PlannerContext,
+  state: MutablePlanState,
+): void {
+  for (const file of state.unclassifiedFeFiles) {
+    if (!hasOnlyClassifiedLeafConsumers(file, ctx.feGraph)) {
+      state.e2eAll = true;
+      addReason(state.reasons, 'e2e', `fail-safe (unclassified): ${file}`);
+    }
   }
 }
 
@@ -480,6 +537,7 @@ export function planAffected(
   }
 
   const feTestFiles = expandFrontendDependents(ctx, state);
+  resolveUnclassifiedFrontendE2E(ctx, state);
   const { goPackages, goLintPackages, wikiCliAffected } = expandGoPackages(ctx, state);
 
   const goAffected =

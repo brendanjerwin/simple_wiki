@@ -317,6 +317,20 @@ function buildStaticProjects(hasGo: boolean): Record<string, ProjectConfiguratio
             cwd: '{workspaceRoot}',
           },
         },
+        'test-slices': {
+          executor: 'nx:run-commands',
+          cache: true,
+          inputs: [
+            '{projectRoot}/slices.ts',
+            '{projectRoot}/slices.test.ts',
+            '{workspaceRoot}/e2e/tests/*.spec.ts',
+            '{workspaceRoot}/bun.lock',
+          ],
+          options: {
+            command: 'bun test tools/nx-plugin/slices.test.ts',
+            cwd: '{workspaceRoot}',
+          },
+        },
         'coverage-nx-plugin': {
           executor: 'nx:run-commands',
           cache: true,
