@@ -34,7 +34,7 @@ function toWorkspaceInputs(patterns: readonly string[]): string[] {
   return patterns.map((p) => `{workspaceRoot}/${p}`);
 }
 
-function buildGoInputs(pkg: GoPackageInfo): string[] {
+function buildGoLintInputs(pkg: GoPackageInfo): string[] {
   const goInputs: string[] = [
     pkg.relDir === '.' ? '{workspaceRoot}/*.go' : '{projectRoot}/*.go',
     '{workspaceRoot}/go.mod',
@@ -44,6 +44,11 @@ function buildGoInputs(pkg: GoPackageInfo): string[] {
   if (pkg.importsGen) {
     goInputs.push('{workspaceRoot}/gen/go/**/*');
   }
+  return goInputs;
+}
+
+function buildGoTestInputs(pkg: GoPackageInfo): string[] {
+  const goInputs = buildGoLintInputs(pkg);
   if (pkg.relDir === 'internal/syspage') {
     goInputs.push('{projectRoot}/embedded/**/*');
   }
@@ -85,14 +90,15 @@ function classifyGoScopeTag(relDir: string): string {
 
 export function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
   const pkgArg = pkg.relDir === '.' ? '.' : `./${pkg.relDir}`;
-  const goInputs = buildGoInputs(pkg);
+  const goTestInputs = buildGoTestInputs(pkg);
+  const goLintInputs = buildGoLintInputs(pkg);
   const targets: Record<string, TargetConfiguration> = {};
 
   if (pkg.hasTests) {
     targets['test'] = {
       executor: 'nx:run-commands',
       cache: true,
-      inputs: goInputs,
+      inputs: goTestInputs,
       options: {
         command: `go test ${pkgArg}`,
         cwd: '{workspaceRoot}',
@@ -102,7 +108,7 @@ export function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
     targets['coverage-go'] = {
       executor: 'nx:run-commands',
       cache: true,
-      inputs: [...goInputs, '{workspaceRoot}/scripts/run_go_coverage_pkg.sh'],
+      inputs: [...goTestInputs, '{workspaceRoot}/scripts/run_go_coverage_pkg.sh'],
       outputs: [`{workspaceRoot}/coverage/go/${pkg.nxProjectName}.cover`],
       options: {
         command: `./scripts/run_go_coverage_pkg.sh ${pkgArg} coverage/go/${pkg.nxProjectName}.cover`,
@@ -114,7 +120,7 @@ export function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
   targets['lint'] = {
     executor: 'nx:run-commands',
     cache: true,
-    inputs: [...goInputs, 'goLintGlobals'],
+    inputs: [...goLintInputs, 'goLintGlobals'],
     options: {
       command: `./scripts/run_go_lint_pkg.sh ${pkgArg}`,
       cwd: '{workspaceRoot}',
@@ -177,7 +183,9 @@ export function buildGoProjectConfig(pkg: GoPackageInfo): ProjectConfiguration {
         '{workspaceRoot}/scripts/run_opengrep_lint.sh',
         '{workspaceRoot}/**/*.go',
         '{workspaceRoot}/static/js/**/*.ts',
+        '{workspaceRoot}/static/js/**/*.js',
         '{workspaceRoot}/extensions/**/*.ts',
+        '{workspaceRoot}/extensions/**/*.js',
         '!{workspaceRoot}/vendor/**/*',
         '!{workspaceRoot}/gen/**/*',
         '!{workspaceRoot}/**/node_modules/**/*',
@@ -300,6 +308,7 @@ function buildStaticProjects(hasGo: boolean): Record<string, ProjectConfiguratio
           inputs: [
             '{projectRoot}/**/*.ts',
             '{workspaceRoot}/e2e/tests/*.spec.ts',
+            '{workspaceRoot}/.markdownlintignore',
             '{workspaceRoot}/nx.json',
             '{workspaceRoot}/bun.lock',
           ],
@@ -314,6 +323,7 @@ function buildStaticProjects(hasGo: boolean): Record<string, ProjectConfiguratio
           inputs: [
             '{projectRoot}/**/*.ts',
             '{workspaceRoot}/e2e/tests/*.spec.ts',
+            '{workspaceRoot}/.markdownlintignore',
             '{workspaceRoot}/nx.json',
             '{workspaceRoot}/bun.lock',
           ],

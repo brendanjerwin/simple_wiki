@@ -12,28 +12,26 @@ conditions:
     pattern: devbox
 ---
 
-⚠️ **Use devbox scripts for this operation**
+# Use Devbox + Nx Affected Scripts
 
-This project has devbox scripts configured for common tasks. Using them ensures consistent environment and proper setup.
+This project uses Devbox scripts backed by **Nx affected** caching so you only run checks touched by your diff.
 
-**Available scripts:**
+**Preferred fast commands (use first):**
 
 | Instead of... | Use... |
-|---------------|--------|
-| `go test ./...` | `devbox run go:test` |
-| `go build` | `devbox run build` |
+| --- | --- |
+| `go test ./...` | `devbox run affected:test` (or `devbox run go:test -- ./pkg/...`) |
+| `go build` | `devbox run build:e2e` (or `devbox run build` for full release artifacts) |
 | `go generate ./...` | `devbox run go:generate` |
-| `go vet` | `devbox run lint:everything` |
-| `revive` / `staticcheck` | `devbox run go:lint` |
-| `bun run test` | `devbox run fe:test` |
-| `bun run build` | `devbox run lint:everything` |
-| `eslint` / `bun run lint` | `devbox run fe:lint` |
-| `bun run typecheck` | `devbox run fe:typecheck` |
-| `markdownlint` | `devbox run lint:md` |
-| `playwright test` | `devbox run e2e:test` |
+| `go vet` / `revive` / `staticcheck` | `devbox run affected:lint` |
+| `bun run test` | `devbox run affected:test` (or `devbox run fe:test -- <file.test.ts>`) |
+| `eslint` / `bun run lint` | `devbox run affected:lint` |
+| `bun run typecheck` | `devbox run affected:typecheck` |
+| `markdownlint` | `devbox run affected:lint` (or `devbox run lint:md -- <file.md>`) |
+| `playwright test` | `devbox run affected:e2e` (or `devbox run e2e:test -- tests/<spec>.spec.ts`) |
 | `bun run storybook` | `devbox run storybook` |
 | `gh workflow run deploy.yml` | `devbox run deploy` |
 
-**Full validation:** `devbox run lint:everything`
+**Pre-push validation:** `./scripts/verify_before_push.sh` (or `devbox run affected`).
 
-Run `devbox run` to see all available scripts.
+**Reminder:** Always put `--` before script arguments (e.g. `devbox run go:test -- ./pkg/...`), and use `devbox run -- <cmd>` (never `devbox shell -- <cmd>`) for ad-hoc commands.

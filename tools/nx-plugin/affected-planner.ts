@@ -85,10 +85,27 @@ const E2E_UNIT_TRIGGER_FILES = new Set([
   'e2e/package.json',
 ]);
 
+/**
+ * Prefixes ignored by `.markdownlintignore` (verified in `affected-planner.test.ts`).
+ * Excluding them here prevents `markdownlint` from linting ignored prompt/embedded
+ * templates or printing CLI usage when only ignored markdown files changed.
+ */
+export const MARKDOWNLINT_IGNORED_PREFIXES: readonly string[] = [
+  'node_modules/',
+  'vendor/',
+  'data/',
+  'internal/syspage/embedded/',
+  'goals/',
+  'e2e/test-data',
+  '.claude/',
+];
+
 interface MutablePlanState {
   goAll: boolean;
   goLintAll: boolean;
   directlyChangedGoDirs: Set<string>;
+  directlyChangedGoLintDirs: Set<string>;
+  goTestOnlyDirs: Set<string>;
   goBuildNeeded: boolean;
   feTestAll: boolean;
   directlyChangedFeFiles: string[];
@@ -110,6 +127,8 @@ function createEmptyState(): MutablePlanState {
     goAll: false,
     goLintAll: false,
     directlyChangedGoDirs: new Set<string>(),
+    directlyChangedGoLintDirs: new Set<string>(),
+    goTestOnlyDirs: new Set<string>(),
     goBuildNeeded: false,
     feTestAll: false,
     directlyChangedFeFiles: [],
@@ -158,13 +177,24 @@ function addReason(reasons: Record<string, Set<string>>, key: string, reason: st
   set.add(reason);
 }
 
-function resolveGoPackageForFile(
+function isEmbeddedHelpDoc(relFile: string): boolean {
+  return (
+    relFile === 'internal/syspage/embedded/help.md' ||
+    (relFile.startsWith('internal/syspage/embedded/help_') && relFile.endsWith('.md'))
+  );
+}
+
+function isLintableMarkdownFile(relFile: string): boolean {
+  if (!relFile.endsWith('.md')) {
+    return false;
+  }
+  return !MARKDOWNLINT_IGNORED_PREFIXES.some((prefix) => relFile.startsWith(prefix));
+}
+
+function resolveGoSourcePackageForFile(
   relFile: string,
   goPkgByDir: ReadonlyMap<string, GoPackageInfo>,
 ): string | undefined {
-  if (relFile.startsWith('internal/syspage/embedded/')) {
-    return 'internal/syspage';
-  }
   if (!relFile.endsWith('.go')) {
     return undefined;
   }
@@ -188,6 +218,19 @@ function isEmbeddedStaticAsset(file: string): boolean {
   );
 }
 
+function classifyEmbeddedSyspage(file: string, state: MutablePlanState): void {
+  if (!file.startsWith('internal/syspage/embedded/')) {
+    return;
+  }
+  state.goBuildNeeded = true;
+  addReason(state.reasons, 'go', file);
+  if (isEmbeddedHelpDoc(file)) {
+    state.goTestOnlyDirs.add('internal/syspage');
+    return;
+  }
+  state.directlyChangedGoDirs.add('internal/syspage');
+}
+
 function classifyGoAndStatic(
   file: string,
   goPkgByDir: ReadonlyMap<string, GoPackageInfo>,
@@ -204,9 +247,12 @@ function classifyGoAndStatic(
     addReason(state.reasons, 'go-lint', `config: ${file}`);
   }
 
-  const goDir = resolveGoPackageForFile(file, goPkgByDir);
+  classifyEmbeddedSyspage(file, state);
+
+  const goDir = resolveGoSourcePackageForFile(file, goPkgByDir);
   if (goDir !== undefined) {
     state.directlyChangedGoDirs.add(goDir);
+    state.directlyChangedGoLintDirs.add(goDir);
     addReason(state.reasons, 'go', file);
     const isProdGo = !file.endsWith('_test.go');
     const isNonAppCmd = file.startsWith('eval/') || (file.startsWith('cmd/') && !file.startsWith('cmd/wiki-cli/'));
@@ -375,19 +421,30 @@ function expandGoPackages(
   if (state.goAll) {
     return { goPackages: 'all', goLintPackages: 'all', wikiCliAffected: true };
   }
-  if (state.directlyChangedGoDirs.size === 0) {
-    return {
-      goPackages: [],
-      goLintPackages: state.goLintAll ? 'all' : [],
-      wikiCliAffected: false,
-    };
+
+  const affectedGoTests =
+    state.directlyChangedGoDirs.size > 0
+      ? computeAffectedGoPackages(ctx.goPackages, state.directlyChangedGoDirs)
+      : new Set<string>();
+  for (const dir of state.goTestOnlyDirs) {
+    affectedGoTests.add(dir);
   }
-  const affectedGo = computeAffectedGoPackages(ctx.goPackages, state.directlyChangedGoDirs);
-  const sortedGo = sortAlphabetically(affectedGo);
+
+  let goLintPackages: readonly string[] | 'all';
+  if (state.goLintAll) {
+    goLintPackages = 'all';
+  } else if (state.directlyChangedGoLintDirs.size === 0) {
+    goLintPackages = [];
+  } else {
+    goLintPackages = sortAlphabetically(
+      computeAffectedGoPackages(ctx.goPackages, state.directlyChangedGoLintDirs),
+    );
+  }
+
   return {
-    goPackages: sortedGo,
-    goLintPackages: state.goLintAll ? 'all' : sortedGo,
-    wikiCliAffected: affectedGo.has('cmd/wiki-cli'),
+    goPackages: sortAlphabetically(affectedGoTests),
+    goLintPackages,
+    wikiCliAffected: affectedGoTests.has('cmd/wiki-cli'),
   };
 }
 
@@ -410,7 +467,7 @@ export function planAffected(
   const goPkgByDir = new Map(ctx.goPackages.map((p) => [p.relDir, p]));
 
   for (const file of changedFiles) {
-    if (file.endsWith('.md') && !file.startsWith('vendor/') && !file.startsWith('e2e/test-data')) {
+    if (isLintableMarkdownFile(file)) {
       state.markdownFiles.push(file);
     }
     if (isOpengrepTrigger(file)) {

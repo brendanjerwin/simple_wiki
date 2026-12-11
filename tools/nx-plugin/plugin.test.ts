@@ -355,16 +355,16 @@ describe('nx plugin node and dependency builders', () => {
 
     expect(buildGoProjectConfig(sampleGoPackages[3]!).tags).toContain('scope:connectors');
     expect(buildGoProjectConfig(sampleGoPackages[4]!).tags).toContain('scope:caldav');
-    expect(buildGoProjectConfig(sampleGoPackages[5]!).targets?.['lint']?.inputs).toContain(
-      '{projectRoot}/embedded/**/*',
-    );
+    const syspageCfg = buildGoProjectConfig(sampleGoPackages[5]!);
+    expect(syspageCfg.targets?.['test']?.inputs).toContain('{projectRoot}/embedded/**/*');
+    expect(syspageCfg.targets?.['lint']?.inputs).not.toContain('{projectRoot}/embedded/**/*');
     expect(buildGoProjectConfig(sampleGoPackages[6]!).targets?.['test']?.inputs).toContain(
       '{workspaceRoot}/static/css/default.css',
     );
     expect(buildGoProjectConfig(sampleGoPackages[7]!).targets?.['test']?.inputs).toContain(
       '{workspaceRoot}/static/js/openui-lang/library.ts',
     );
-    expect(buildGoProjectConfig(sampleGoPackages[8]!).targets?.['lint']?.inputs).toContain(
+    expect(buildGoProjectConfig(sampleGoPackages[8]!).targets?.['lint']?.inputs).not.toContain(
       '{projectRoot}/js/dist/**/*',
     );
   });
@@ -513,6 +513,17 @@ describe('cli helpers', () => {
       changedFiles: ['tools/nx-plugin/cli.ts', 'AGENTS.md'],
       markdownFiles: ['AGENTS.md'],
     };
+    const mdIgnorePlan = {
+      ...planAffected(['.markdownlintignore'], {
+        goPackages,
+        feGraph: { reverseImports: new Map(), allTestFiles: [], allSourceFiles: [] },
+      }),
+    };
+    const mdIgnoreCmds = buildAffectedCommands(WORKSPACE_ROOT, mdIgnorePlan, goPackages, {
+      target: 'all',
+      parallel: 4,
+    });
+    expect(mdIgnoreCmds.some((c) => c.args.includes('--projects=nx-plugin'))).toBe(true);
 
     const allCmds = buildAffectedCommands(WORKSPACE_ROOT, allPlan, goPackages, {
       target: 'all',

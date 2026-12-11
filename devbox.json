@@ -66,10 +66,10 @@
         "./scripts/run_fe_typecheck.sh"
       ],
       "lint:md": [
-        "./scripts/run_lint_md.sh"
+        "./scripts/run_lint_md.sh $@"
       ],
       "eval": [
-        "./scripts/run_eval.sh"
+        "./scripts/run_eval.sh $@"
       ],
       "go:test": [
         "./scripts/run_go_test.sh $@"
@@ -120,7 +120,7 @@
         "./scripts/run_e2e_test.sh $@"
       ],
       "e2e:test:headed": [
-        "./scripts/run_e2e_test_headed.sh"
+        "./scripts/run_e2e_test_headed.sh $@"
       ],
       "e2e:codegen": [
         "cd e2e & playwright codegen --browser=chromium http://localhost:8050/home"

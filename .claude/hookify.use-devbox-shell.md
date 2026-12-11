@@ -12,29 +12,36 @@ conditions:
     pattern: devbox
 ---
 
-⚠️ **Direct tool invocation detected**
+# Direct Tool Invocation Detected
 
-This project uses **devbox** to manage dependencies. Running tools directly may use incorrect versions or miss environment setup.
+This project uses **devbox** to manage tool versions and **Nx affected** scripts to avoid running unrelated checks.
 
-**Instead of:**
+## 1. Prefer Nx affected scripts first (fastest, cached)
+
 ```bash
-cd static/js && bun run typecheck
-bun install
-go test ./...
+devbox run affected:plan       # See what your diff touches
+devbox run affected:lint       # Only affected Go / FE / MD / Opengrep linters
+devbox run affected:typecheck  # Only affected TS projects
+devbox run affected:test       # Only affected Go + FE + extension unit tests
+devbox run affected:e2e        # Only affected E2E slices
+./scripts/verify_before_push.sh
 ```
 
-**Use devbox scripts (no cd needed):**
+## 2. Scoped Devbox scripts (always include `--` before arguments)
+
 ```bash
-devbox run fe:typecheck
-devbox run fe:test
-devbox run go:test
-devbox run lint:everything
+devbox run go:test -- ./internal/syspage/...
+devbox run fe:test -- web-components/error-display.test.ts
+devbox run e2e:test -- tests/page-chat-panel.spec.ts
+devbox run lint:md -- AGENTS.md
 ```
 
-**Or use devbox shell for direct commands:**
+## 3. Ad-hoc commands inside Devbox (use `devbox run --`, never `devbox shell --`)
+
 ```bash
-devbox shell -- go test ./...
-devbox shell -- bun install
+devbox run -- go test ./internal/syspage/...
+devbox run -- markdownlint AGENTS.md
+devbox run -- bun install
 ```
 
 Run `devbox run` to see all available scripts.
