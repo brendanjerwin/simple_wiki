@@ -1654,7 +1654,7 @@ function buildLibrary(): Library {
    wrap: z.boolean().optional(),
   }),
   description:
-   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value. Optional `align` (cross-axis: "start" | "center" | "end" | "stretch"), `justify` (main-axis: "start" | "center" | "end" | "between" | "around"), and `wrap` (boolean: true wraps on overflow without collapsing to a column below 520px; false disables wrapping). When `wrap` and `justify` are omitted, horizontal Stacks collapse to a column below 520px; prefer `Flex` for compact horizontal rows that should stay side-by-side on mobile.',
+   'A flex container laying out children in one direction (default vertical). `gap` accepts spacing tokens on the 4pt grid ("sm"=4, "md"=8, "lg"=16, "xl"=24) or a raw CSS gap value. Optional `align` (cross-axis: "start" | "center" | "end" | "stretch"), `justify` (main-axis: "start" | "center" | "end" | "between" | "around"), and `wrap` (boolean: true wraps on overflow — default for horizontal Stacks — false disables wrapping). Horizontal Stacks stay horizontal on mobile and wrap only when children overflow container width; for compact horizontal rows without passing "horizontal", prefer `Flex`.',
   component: (({ direction, gap, align, justify, wrap, children }) => {
    const gapPx = resolveGapPx(gap);
    return html`<div
@@ -1676,8 +1676,7 @@ function buildLibrary(): Library {
  /**
   * Flex is a horizontal-first CSS flexbox container that stays horizontal on
   * mobile and wraps cleanly only when children actually overflow the container
-  * width — unlike a plain horizontal Stack, it never unconditionally collapses
-  * to a column below 520px.
+  * width.
   */
  const Flex = defineComponent({
   name: 'Flex',
@@ -1690,7 +1689,7 @@ function buildLibrary(): Library {
    direction: z.enum(['row', 'column']).optional(),
   }),
   description:
-   'A horizontal-first CSS flexbox container that stays horizontal on mobile and wraps cleanly only when children overflow the container width (never unconditionally collapsing to a column below 520px). Use `Flex` for compact inline rows like `[Text(name), Badge("Tag")]`, button pairs `[Button("Shop"), Button("Restocked")]`, wrapping chip/badge rows, or centering standalone controls like `Flex([MicButton("Dictate")], "sm", "center", "center")`. Positional args: children, `gap?` ("sm"=4, "md"=8, "lg"=16, "xl"=24, or CSS gap; default 8px), `align?` ("start" | "center" | "end" | "stretch"; default "center" in row, "stretch" in column), `justify?` ("start" | "center" | "end" | "between" | "around"), `wrap?` (boolean; default true), `direction?` ("row" | "column"; default "row").',
+   'A horizontal-first CSS flexbox container that keeps items side-by-side on mobile and wraps cleanly only when children overflow the container width. Use `Flex` for compact inline rows like `[Text(name), Badge("Tag")]`, button pairs `[Button("Shop"), Button("Restocked")]`, wrapping chip/badge rows, or centering standalone controls like `Flex([MicButton("Dictate")], "sm", "center", "center")`. Positional args: children, `gap?` ("sm"=4, "md"=8, "lg"=16, "xl"=24, or CSS gap; default 8px), `align?` ("start" | "center" | "end" | "stretch"; default "center" in row, "stretch" in column), `justify?` ("start" | "center" | "end" | "between" | "around"), `wrap?` (boolean; default true), `direction?` ("row" | "column"; default "row").',
   component: (({ gap, align, justify, wrap, direction, children }) => {
    const gapPx = resolveGapPx(gap);
    return html`<div

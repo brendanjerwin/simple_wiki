@@ -64,7 +64,7 @@ const meta: Meta = {
      'wiki-core@3 layout vocabulary rendered through the REAL wiki library',
      '(real parse via createParser + renderNode — mock data only, never mock markup):',
      '',
-     '- `Stack(children, direction?, gap?, align?, justify?, wrap?)` — directional flex container with optional cross-axis `align`, main-axis `justify`, and `wrap` (when `wrap` or `justify` is set, horizontal Stacks stay horizontal on mobile instead of collapsing below 520px).',
+     '- `Stack(children, direction?, gap?, align?, justify?, wrap?)` — directional flex container with optional cross-axis `align`, main-axis `justify`, and `wrap` (horizontal Stacks stay horizontal on mobile and wrap cleanly on overflow).',
      '- `Flex(children, gap?, align?, justify?, wrap?, direction?)` — horizontal-first non-collapsing flex container that keeps compact rows side-by-side on mobile and wraps only on overflow.',
      '- `Grid(children, cols, gap?)` — children FIRST; cols: 2 | 3 | "sidebar" (240px + rest);',
      '  4pt gap tokens. Collapses to one column below 520px. Open this story at narrow',

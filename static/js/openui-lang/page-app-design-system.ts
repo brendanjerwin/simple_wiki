@@ -83,10 +83,7 @@ export const wikiPageAppDesignSystem = css`
     align-items: center;
   }
 
-  /* ── Flex (non-collapsing flexbox container, wiki-core@8) ─────────── */
-  /* Unlike a plain horizontal Stack (which collapses to a column below 520px
-     when wrap and justify are omitted), Flex stays in its declared direction
-     on mobile and wraps only when children overflow the container width. */
+  /* ── Flex (horizontal-first flexbox container, wiki-core@8) ───────── */
   .wiki-page-app-flex {
     display: flex;
     flex-direction: row;
@@ -100,12 +97,11 @@ export const wikiPageAppDesignSystem = css`
     align-items: stretch;
   }
 
-  /* Let explicit container alignment and non-collapsing horizontal rows
-     override child align-self: flex-start defaults (Button, Badge, Tooltip,
-     WikiLink, SegmentedControl, Stepper). */
+  /* Let explicit container alignment and horizontal rows override child
+     align-self: flex-start defaults (Button, Badge, Tooltip, WikiLink,
+     SegmentedControl, Stepper). */
   .wiki-page-app-stack[data-align] > *,
-  .wiki-page-app-stack[data-direction='horizontal'][data-wrap] > *,
-  .wiki-page-app-stack[data-direction='horizontal'][data-justify] > *,
+  .wiki-page-app-stack[data-direction='horizontal'] > *,
   .wiki-page-app-flex[data-direction='row'] > *,
   .wiki-page-app-flex[data-align] > * {
     align-self: auto;
@@ -1651,12 +1647,6 @@ export const wikiPageAppDesignSystem = css`
     .wiki-page-app-span {
       grid-column: auto !important;
     }
-     .wiki-page-app-stack[data-direction='horizontal']:not([data-wrap]):not([data-justify]) {
-       flex-direction: column;
-     }
-     .wiki-page-app-stack[data-direction='horizontal']:not([data-wrap]):not([data-justify]):not([data-align]) {
-       align-items: stretch;
-     }
      .wiki-page-app-action-bar,
      .wiki-page-app-steps-actions {
        flex-direction: column-reverse;
