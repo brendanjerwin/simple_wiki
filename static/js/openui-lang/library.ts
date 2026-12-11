@@ -1217,6 +1217,38 @@ function renderActionBarLeading(
 }
 
 /**
+ * Gap tokens on the 4pt grid: sm=4px, md=8px, lg=16px, xl=24px.
+ * A free-form CSS gap string is still accepted for off-rhythm exceptions.
+ */
+const GAP_TOKEN_PX: Record<string, string> = { sm: '4px', md: '8px', lg: '16px', xl: '24px' };
+const ALIGN_VALUES = ['start', 'center', 'end', 'stretch'] as const;
+const JUSTIFY_VALUES = ['start', 'center', 'end', 'between', 'around'] as const;
+const ALIGN_SET: ReadonlySet<string> = new Set(ALIGN_VALUES);
+const JUSTIFY_SET: ReadonlySet<string> = new Set(JUSTIFY_VALUES);
+
+function resolveGapPx(gap: unknown): string | undefined {
+ return typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
+}
+
+function resolveAlignAttr(align: unknown): string | typeof nothing {
+ return typeof align === 'string' && ALIGN_SET.has(align) ? align : nothing;
+}
+
+function resolveJustifyAttr(justify: unknown): string | typeof nothing {
+ return typeof justify === 'string' && JUSTIFY_SET.has(justify) ? justify : nothing;
+}
+
+function resolveWrapAttr(wrap: unknown): 'wrap' | 'nowrap' | undefined {
+ if (wrap === true) {
+  return 'wrap';
+ }
+ if (wrap === false) {
+  return 'nowrap';
+ }
+ return undefined;
+}
+
+/**
  * Build the wiki library. Slot unions need every component's `.ref`, and
  * each component's own schema references those unions — refs are assembled
  * in dependency order, the full children union closes over all components
@@ -1610,38 +1642,6 @@ function buildLibrary(): Library {
   */
  const childrenUnion: { current?: z.ZodType } = {};
  const childrenSlot = (): z.ZodType => z.lazy(() => { if (childrenUnion.current == null) { throw new Error('children union not yet built'); } return childrenUnion.current; });
-
- /**
-  * Gap tokens on the 4pt grid: sm=4px, md=8px, lg=16px, xl=24px.
-  * A free-form CSS gap string is still accepted for off-rhythm exceptions.
-  */
- const GAP_TOKEN_PX: Record<string, string> = { sm: '4px', md: '8px', lg: '16px', xl: '24px' };
- const ALIGN_VALUES = ['start', 'center', 'end', 'stretch'] as const;
- const JUSTIFY_VALUES = ['start', 'center', 'end', 'between', 'around'] as const;
- const ALIGN_SET: ReadonlySet<string> = new Set(ALIGN_VALUES);
- const JUSTIFY_SET: ReadonlySet<string> = new Set(JUSTIFY_VALUES);
-
- function resolveGapPx(gap: unknown): string | undefined {
-  return typeof gap === 'string' ? (GAP_TOKEN_PX[gap] ?? gap) : undefined;
- }
-
- function resolveAlignAttr(align: unknown): string | typeof nothing {
-  return typeof align === 'string' && ALIGN_SET.has(align) ? align : nothing;
- }
-
- function resolveJustifyAttr(justify: unknown): string | typeof nothing {
-  return typeof justify === 'string' && JUSTIFY_SET.has(justify) ? justify : nothing;
- }
-
- function resolveWrapAttr(wrap: unknown): 'wrap' | 'nowrap' | undefined {
-  if (wrap === true) {
-   return 'wrap';
-  }
-  if (wrap === false) {
-   return 'nowrap';
-  }
-  return undefined;
- }
 
  const Stack = defineComponent({
   name: 'Stack',
