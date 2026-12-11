@@ -1,9 +1,9 @@
 import { expect, fixture, html } from '@open-wc/testing';
 import { stub, spy, useFakeTimers, type SinonStub, type SinonSpy, type SinonFakeTimers } from 'sinon';
 import { ConnectError, Code } from '@connectrpc/connect';
-import { PageChatPanel } from './page-chat-panel.js';
+import { PageChatPanel, extractClipboardFiles, dataUrlToFile } from './page-chat-panel.js';
 import type { ChatMessageState } from './page-chat-panel.js';
-import { Sender, ChatAgentChangedSchema } from '../gen/api/v1/chat_pb.js';
+import { Sender, ChatAgentChangedSchema, ChatMessageSchema } from '../gen/api/v1/chat_pb.js';
 import { create } from '@bufbuild/protobuf';
 import { resetForTesting } from './drawer-coordinator.js';
 
@@ -69,19 +69,20 @@ describe('PageChatPanel', () => {
       expect(banner!.textContent).to.contain('TestPersona is not connected');
     });
 
-    it('should disable the textarea when panel is open', async () => {
+    it('should disable the composer input when panel is open', async () => {
       el.drawerOpen = true;
       await el.updateComplete;
-      const textarea = el.shadowRoot!.querySelector('textarea');
-      expect(textarea!.disabled).to.equal(true);
+      const composerInput = el.shadowRoot!.querySelector('.composer-input');
+      expect(composerInput!.getAttribute('contenteditable')).to.equal('false');
+      expect(composerInput!.getAttribute('aria-disabled')).to.equal('true');
     });
 
     it('should disable the send button when panel is open', async () => {
       el.drawerOpen = true;
       await el.updateComplete;
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'draft';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'draft';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
       const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
       expect(btn.disabled).to.equal(true);
@@ -331,14 +332,20 @@ describe('PageChatPanel', () => {
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
     });
 
-    it('should have a textarea', () => {
-      const textarea = el.shadowRoot!.querySelector('textarea');
-      expect(textarea).to.exist;
+    it('should have a contenteditable composer input', () => {
+      const composerInput = el.shadowRoot!.querySelector('.composer-input');
+      expect(composerInput).to.exist;
+      expect(composerInput!.getAttribute('role')).to.equal('textbox');
     });
 
-    it('should have maxlength of 2000', () => {
-      const textarea = el.shadowRoot!.querySelector('textarea');
-      expect(textarea!.getAttribute('maxlength')).to.equal('2000');
+    it('should clamp input text to 2000 characters', async () => {
+      el.agentConnected = true;
+      await el.updateComplete;
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'a'.repeat(2500);
+      composerInput.dispatchEvent(new Event('input'));
+      await el.updateComplete;
+      expect(composerInput.textContent!.length).to.equal(2000);
     });
 
     it('should not render a send button while the draft is empty (#1349)', async () => {
@@ -353,17 +360,19 @@ describe('PageChatPanel', () => {
     beforeEach(async () => {
       localStorageStub.getItem.returns('true');
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
+      el.agentConnected = true;
+      await el.updateComplete;
       // We can't easily spy on the private sendMessage method, but we can test
       // that Enter doesn't insert a newline (default prevented)
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'test message';
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'test message';
       const event = new KeyboardEvent('keydown', {
         key: 'Enter',
         cancelable: true,
         bubbles: true,
       });
       sendSpy = spy(event, 'preventDefault');
-      textarea.dispatchEvent(event);
+      composerInput.dispatchEvent(event);
     });
 
     it('should prevent default (no newline)', () => {
@@ -378,8 +387,10 @@ describe('PageChatPanel', () => {
     beforeEach(async () => {
       localStorageStub.getItem.returns('true');
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'test message';
+      el.agentConnected = true;
+      await el.updateComplete;
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'test message';
       const event = new KeyboardEvent('keydown', {
         key: 'Enter',
         shiftKey: true,
@@ -390,7 +401,7 @@ describe('PageChatPanel', () => {
       event.preventDefault = () => {
         preventDefaultCalled = true;
       };
-      textarea.dispatchEvent(event);
+      composerInput.dispatchEvent(event);
     });
 
     it('should not prevent default (allows newline)', () => {
@@ -544,15 +555,16 @@ describe('PageChatPanel', () => {
       await el.updateComplete;
     });
 
-    it('should enable the textarea', () => {
-      const textarea = el.shadowRoot!.querySelector('textarea');
-      expect(textarea!.disabled).to.equal(false);
+    it('should enable the composer input', () => {
+      const composerInput = el.shadowRoot!.querySelector('.composer-input');
+      expect(composerInput!.getAttribute('contenteditable')).to.equal('true');
+      expect(composerInput!.getAttribute('aria-disabled')).to.equal('false');
     });
 
     it('should enable the send button once a draft exists', async () => {
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'draft';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'draft';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
       const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
       expect(btn.disabled).to.equal(false);
@@ -1600,15 +1612,15 @@ describe('PageChatPanel', () => {
         expect((el as any)._chatAvailable).to.equal(true);
       });
 
-      it('should enable the textarea', () => {
-        const textarea = el.shadowRoot!.querySelector('textarea');
-        expect(textarea!.disabled).to.equal(false);
+      it('should enable the composer input', () => {
+        const composerInput = el.shadowRoot!.querySelector('.composer-input');
+        expect(composerInput!.getAttribute('contenteditable')).to.equal('true');
       });
 
       it('should enable the send button once a draft exists', async () => {
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'draft';
-        textarea.dispatchEvent(new Event('input'));
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'draft';
+        composerInput.dispatchEvent(new Event('input'));
         await el.updateComplete;
         const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
         expect(btn.disabled).to.equal(false);
@@ -1629,9 +1641,9 @@ describe('PageChatPanel', () => {
       });
 
       it('should enable the send button once a draft exists', async () => {
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'draft';
-        textarea.dispatchEvent(new Event('input'));
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'draft';
+        composerInput.dispatchEvent(new Event('input'));
         await el.updateComplete;
         const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
         expect(btn.disabled).to.equal(false);
@@ -1651,15 +1663,15 @@ describe('PageChatPanel', () => {
         expect((el as any)._chatAvailable).to.equal(false);
       });
 
-      it('should disable the textarea', () => {
-        const textarea = el.shadowRoot!.querySelector('textarea');
-        expect(textarea!.disabled).to.equal(true);
+      it('should disable the composer input', () => {
+        const composerInput = el.shadowRoot!.querySelector('.composer-input');
+        expect(composerInput!.getAttribute('contenteditable')).to.equal('false');
       });
 
       it('should disable the send button when a draft exists', async () => {
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'draft';
-        textarea.dispatchEvent(new Event('input'));
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'draft';
+        composerInput.dispatchEvent(new Event('input'));
         await el.updateComplete;
         const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
         expect(btn.disabled).to.equal(true);
@@ -2811,7 +2823,7 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
 
   describe('sendMessage()', () => {
 
-    describe('when textarea is empty', () => {
+    describe('when composer input is empty', () => {
       let sendMessageStub: SinonStub;
 
       beforeEach(async () => {
@@ -2822,8 +2834,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         sendMessageStub = stub().resolves();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
         (el as any).chatClient = { sendMessage: sendMessageStub };
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = '';
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = '';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).sendMessage();
       });
@@ -2844,8 +2856,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         sendMessageStub = stub().resolves();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
         (el as any).chatClient = { sendMessage: sendMessageStub };
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'Hello!';
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).sendMessage();
         await el.updateComplete;
@@ -2855,9 +2867,9 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         expect(sendMessageStub.callCount).to.equal(1);
       });
 
-      it('should clear the textarea', () => {
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        expect(textarea.value).to.equal('');
+      it('should clear the composer input', () => {
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        expect(composerInput.textContent).to.equal('');
       });
     });
 
@@ -2871,8 +2883,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         const connectError = new ConnectError('service unavailable', Code.Unavailable);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
         (el as any).chatClient = { sendMessage: stub().rejects(connectError) };
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'Hello!';
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).sendMessage();
         await el.updateComplete;
@@ -2901,8 +2913,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         await el.updateComplete;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
         (el as any).chatClient = { sendMessage: stub().rejects(new Error('generic network error')) };
-        const textarea = el.shadowRoot!.querySelector('textarea')!;
-        textarea.value = 'Hello!';
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).sendMessage();
         await el.updateComplete;
@@ -3253,8 +3265,8 @@ describe('PageChatPanel attachment handling', () => {
       (el as any)._pendingAttachments = [
         { id: '1', url: '/api/chat-attachments/1', filename: 'photo.png', mimeType: 'image/png', previewUrl: 'blob:1' },
       ];
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'Here is a file';
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'Here is a file';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
       await (el as any).sendMessage();
       await el.updateComplete;
@@ -3301,9 +3313,9 @@ describe('PageChatPanel composer (issue #1349)', () => {
 
   describe('when the composer is empty', () => {
     beforeEach(async () => {
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = '';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = '';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
     });
 
@@ -3319,9 +3331,9 @@ describe('PageChatPanel composer (issue #1349)', () => {
 
   describe('when the draft has text only (via @input)', () => {
     beforeEach(async () => {
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'Hello!';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'Hello!';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
     });
 
@@ -3342,9 +3354,9 @@ describe('PageChatPanel composer (issue #1349)', () => {
       (el as any)._pendingAttachments = [
         { id: '1', url: '/api/chat-attachments/1', filename: 'photo.png', mimeType: 'image/png', previewUrl: 'blob:1' },
       ];
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = '';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = '';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
     });
 
@@ -3396,9 +3408,9 @@ describe('PageChatPanel composer (issue #1349)', () => {
       sendMessageStub = stub().resolves();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
       (el as any).chatClient = { sendMessage: sendMessageStub };
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'Hello!';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'Hello!';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
       await (el as any).sendMessage();
@@ -3417,9 +3429,9 @@ describe('PageChatPanel composer (issue #1349)', () => {
 
   describe('when the draft has text (issue #1349 arrow-up path)', () => {
     beforeEach(async () => {
-      const textarea = el.shadowRoot!.querySelector('textarea')!;
-      textarea.value = 'Hello!';
-      textarea.dispatchEvent(new Event('input'));
+      const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+      composerInput.textContent = 'Hello!';
+      composerInput.dispatchEvent(new Event('input'));
       await el.updateComplete;
     });
 
@@ -3681,7 +3693,7 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
     });
 
     it('should focus the composer', () => {
-      expect(el.shadowRoot!.activeElement).to.equal(el.shadowRoot!.querySelector('textarea'));
+      expect(el.shadowRoot!.activeElement).to.equal(el.shadowRoot!.querySelector('.composer-input'));
     });
 
     it('should land on the settled viewport height', () => {
@@ -3830,6 +3842,221 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
         const banner = el.shadowRoot!.querySelector('.run-outcome-banner.error');
         expect(banner).to.exist;
         expect(banner!.textContent).to.contain('Run ended with an error');
+      });
+    });
+  });
+
+  describe('image paste support (Linux & Android Chrome)', () => {
+    describe('extractClipboardFiles', () => {
+      describe('when clipboardData only populates files (not items)', () => {
+        let extracted: File[];
+
+        beforeEach(() => {
+          const img = new File(['png'], 'from-files.png', { type: 'image/png' });
+          const fakeDt = {
+            items: [] as unknown as DataTransferItemList,
+            files: [img] as unknown as FileList,
+          } as DataTransfer;
+          extracted = extractClipboardFiles(fakeDt);
+        });
+
+        it('should fall back to clipboardData.files', () => {
+          expect(extracted).to.have.lengthOf(1);
+          expect(extracted[0]!.name).to.equal('from-files.png');
+        });
+      });
+
+      describe('when clipboardData is null', () => {
+        let extracted: File[];
+
+        beforeEach(() => {
+          extracted = extractClipboardFiles(null);
+        });
+
+        it('should return an empty array', () => {
+          expect(extracted).to.deep.equal([]);
+        });
+      });
+    });
+
+    describe('dataUrlToFile', () => {
+      describe('when given a valid base64 PNG data URL', () => {
+        let file: File | null;
+
+        beforeEach(() => {
+          file = dataUrlToFile('data:image/png;base64,iVBORw0KGgo=');
+        });
+
+        it('should decode into a File with image/png MIME type', () => {
+          expect(file).to.be.instanceOf(File);
+          expect(file!.type).to.equal('image/png');
+          expect(file!.size).to.be.greaterThan(0);
+        });
+      });
+
+      describe('when given a non-image URL', () => {
+        let file: File | null;
+
+        beforeEach(() => {
+          file = dataUrlToFile('https://example.com/photo.png');
+        });
+
+        it('should return null', () => {
+          expect(file).to.equal(null);
+        });
+      });
+    });
+
+    describe('when an Android IME delivers an image via beforeinput', () => {
+      let el: PageChatPanel;
+      let uploadFilesStub: SinonStub;
+      let preventDefaultSpy: SinonSpy;
+
+      beforeEach(async () => {
+        localStorageStub.getItem.returns(null);
+        el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+        el.agentConnected = true;
+        el.drawerOpen = true;
+        await el.updateComplete;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private method for testing
+        uploadFilesStub = stub(el as any, '_uploadFiles').resolves();
+
+        const dt = new DataTransfer();
+        dt.items.add(new File(['img'], '', { type: 'image/png' }));
+        const inputEvent = new InputEvent('beforeinput', {
+          inputType: 'insertFromPaste',
+          dataTransfer: dt,
+          cancelable: true,
+          bubbles: true,
+        });
+        preventDefaultSpy = spy(inputEvent, 'preventDefault');
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        composerInput.dispatchEvent(inputEvent);
+        await el.updateComplete;
+      });
+
+      afterEach(() => {
+        uploadFilesStub.restore();
+      });
+
+      it('should prevent default insertion', () => {
+        expect(preventDefaultSpy.calledOnce).to.equal(true);
+      });
+
+      it('should upload the image file', () => {
+        expect(uploadFilesStub.calledOnce).to.equal(true);
+      });
+    });
+
+    describe('when an IME injects a data-URI <img> node directly into the composer', () => {
+      let el: PageChatPanel;
+      let uploadFilesStub: SinonStub;
+
+      beforeEach(async () => {
+        localStorageStub.getItem.returns(null);
+        el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+        el.agentConnected = true;
+        el.drawerOpen = true;
+        await el.updateComplete;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private method for testing
+        uploadFilesStub = stub(el as any, '_uploadFiles').resolves();
+
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        const img = document.createElement('img');
+        img.src = 'data:image/png;base64,iVBORw0KGgo=';
+        composerInput.appendChild(img);
+        composerInput.dispatchEvent(new Event('input'));
+        await el.updateComplete;
+      });
+
+      afterEach(() => {
+        uploadFilesStub.restore();
+      });
+
+      it('should remove the inline <img> element from the composer', () => {
+        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
+        expect(composerInput.querySelector('img')).to.not.exist;
+      });
+
+      it('should upload the extracted image file', () => {
+        expect(uploadFilesStub.calledOnce).to.equal(true);
+      });
+    });
+
+    describe('when pasting an image anywhere in the open chat panel', () => {
+      let el: PageChatPanel;
+      let uploadFilesStub: SinonStub;
+
+      beforeEach(async () => {
+        localStorageStub.getItem.returns(null);
+        el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+        el.agentConnected = true;
+        el.drawerOpen = true;
+        await el.updateComplete;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private method for testing
+        uploadFilesStub = stub(el as any, '_uploadFiles').resolves();
+
+        const dt = new DataTransfer();
+        dt.items.add(new File(['img'], 'panel-paste.png', { type: 'image/png' }));
+        const panel = el.shadowRoot!.querySelector<HTMLElement>('.panel')!;
+        panel.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+        await el.updateComplete;
+      });
+
+      afterEach(() => {
+        uploadFilesStub.restore();
+      });
+
+      it('should upload the pasted image', () => {
+        expect(uploadFilesStub.calledOnce).to.equal(true);
+      });
+    });
+
+    describe('tool call buffering and replay preservation', () => {
+      let el: PageChatPanel;
+
+      beforeEach(async () => {
+        localStorageStub.getItem.returns(null);
+        el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private markdownRenderer for testing
+        (el as any).markdownRenderer = { renderMarkdown: stub().resolves('<p>Done</p>') };
+
+        // Tool call & plan arrive before addMessage finishes inserting msg-race
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+        await (el as any).updateToolCall('msg-race', 'tc-1', 'GetFrontmatter', 'in_progress', 'read', 'pantry_inventory');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+        (el as any).updatePlan('msg-race', [{ content: 'Check inventory', status: 'in_progress', priority: 'high' }]);
+
+        const msg = create(ChatMessageSchema, {
+          id: 'msg-race',
+          sender: Sender.ASSISTANT,
+          content: '\u200B',
+          sequence: 1n,
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).addMessage(msg);
+
+        // Simulate duplicate/replay NewMessage arriving later
+        const replayed = create(ChatMessageSchema, {
+          id: 'msg-race',
+          sender: Sender.ASSISTANT,
+          content: 'Done',
+          sequence: 1n,
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).addMessage(replayed);
+        await el.updateComplete;
+      });
+
+      it('should attach buffered tool calls and preserve them across duplicate message replays', () => {
+        expect(el.messages).to.have.lengthOf(1);
+        expect(el.messages[0]?.toolCalls).to.have.lengthOf(1);
+        expect(el.messages[0]?.toolCalls[0]?.title).to.equal('GetFrontmatter');
+      });
+
+      it('should attach buffered plan entries and preserve them across duplicate message replays', () => {
+        expect(el.messages[0]?.plan).to.have.lengthOf(1);
+        expect(el.messages[0]?.plan[0]?.content).to.equal('Check inventory');
       });
     });
   });

@@ -3095,11 +3095,48 @@ var _ = Describe("handleToolCall (mock-based)", func() {
 		})
 	})
 
-	When("no current message exists", func() {
+	When("no current message exists and SendChatReply succeeds", func() {
+		var (
+			mock   *mockChatReplier
+			client *wikiChatClient
+		)
+
+		BeforeEach(func() {
+			mock = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "auto-msg-1"},
+			}
+			client = &wikiChatClient{
+				page:       "test-page",
+				chatClient: mock,
+			}
+
+			tc := &acp.SessionUpdateToolCall{
+				ToolCallId: "tc-1",
+				Title:      "Read file",
+				Status:     acp.ToolCallStatusInProgress,
+			}
+			client.handleToolCall(tc)
+		})
+
+		It("should create a placeholder assistant message bubble", func() {
+			Expect(mock.sendReplyCalled).To(BeTrue())
+			Expect(client.currentMsg).To(Equal("auto-msg-1"))
+		})
+
+		It("should send SendToolCallNotification attached to the new message", func() {
+			Expect(mock.toolNotifyCalled).To(BeTrue())
+			Expect(mock.toolNotifyReq.MessageId).To(Equal("auto-msg-1"))
+			Expect(mock.toolNotifyReq.ToolCallId).To(Equal("tc-1"))
+		})
+	})
+
+	When("no current message exists and SendChatReply fails", func() {
 		var mock *mockChatReplier
 
 		BeforeEach(func() {
-			mock = &mockChatReplier{}
+			mock = &mockChatReplier{
+				sendReplyErr: errors.New("unavailable"),
+			}
 			client := &wikiChatClient{
 				page:       "test-page",
 				chatClient: mock,
@@ -3152,11 +3189,39 @@ var _ = Describe("handleToolCallUpdate (mock-based)", func() {
 		})
 	})
 
-	When("no current message exists", func() {
+	When("no current message exists and SendChatReply succeeds", func() {
 		var mock *mockChatReplier
 
 		BeforeEach(func() {
-			mock = &mockChatReplier{}
+			mock = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "auto-msg-2"},
+			}
+			client := &wikiChatClient{
+				page:       "test-page",
+				chatClient: mock,
+			}
+
+			tcu := &acp.SessionToolCallUpdate{
+				ToolCallId: "tc-2",
+				Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
+			}
+			client.handleToolCallUpdate(tcu)
+		})
+
+		It("should create a message bubble and send SendToolCallNotification", func() {
+			Expect(mock.sendReplyCalled).To(BeTrue())
+			Expect(mock.toolNotifyCalled).To(BeTrue())
+			Expect(mock.toolNotifyReq.MessageId).To(Equal("auto-msg-2"))
+		})
+	})
+
+	When("no current message exists and SendChatReply fails", func() {
+		var mock *mockChatReplier
+
+		BeforeEach(func() {
+			mock = &mockChatReplier{
+				sendReplyErr: errors.New("unavailable"),
+			}
 			client := &wikiChatClient{
 				page:       "test-page",
 				chatClient: mock,

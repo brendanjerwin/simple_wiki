@@ -8,7 +8,7 @@ system = true
 
 # Page Apps: Agent-Authored OpenUI Lang Apps
 
-A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
+A **page app page** renders an app the agent wrote, either composed **above** the page's markdown content (a top-level ```` ```wiki-page-app ```` fence managed by `PageAppService`) or **embedded inline inside markdown prose** (```` ```wiki-page-app inline ````, ```` ```openui ````, or ```` ```openui-lang ```` fences that flow directly in place between headings, paragraphs, and tables — including fences interpolated inside or emitted by Go `text/template` loops like `{{ range .Map.pantry.items }}`). The agent writes **OpenUI Lang** (against the wiki's own component library, `wiki-core@7`); the wiki parses and renders it in-page with its own Lit components — **no arbitrary HTML/JS executes anywhere**. State persists server-side via `PageAppStateService`, so it survives reloads, devices, and other users.
 
 Use `PageAppService` and `PageAppStateService` for authoring and state. Both are exposed as gRPC and MCP tools (auto-generated from the proto).
 
@@ -26,7 +26,7 @@ Use `PageAppService` and `PageAppStateService` for authoring and state. Both are
 OpenUI Lang supports reactive expressions and built-in array functions directly inside programs — prefer these over hardcoding computed totals or duplicating layouts:
 
 - **Conditionals & comparisons**: ternary `cond ? thenExpr : elseExpr` with `==`, `!=`, `<`, `>`, `<=`, `>=` — great for rendering the active wizard step (`$step == 1 ? step1 : step2`) or toggling reactive `disabled` states (`Button("Submit", @Set($done, true), "primary", $name == "")`).
-- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
+- **Live query/array builtins**: `@Count(arr)`, `@Sum(arr)`, `@Avg(arr)`, `@Min(arr)`, `@Max(arr)`, `@Round(n, digits?)`, `@Filter(arr, "field", "==", value)`, `@Sort(arr, "field")`, `@Pluck(arr, "field")`, and `@Each(arr, "item", Component(item.field))`.
 - **Important `@Each` rule**: inline the template expression inside `@Each(...)` (the loop variable is only in scope inside `@Each`, never in an outer assignment).
 
 ```
@@ -347,6 +347,7 @@ root = Card("Routine", Stack([
 - **`Rating(value, max?, onChange?, label?, kind?, disabled?)`** — 1–10 clickable `"star"` / `"heart"` / `"scale"` picker.
 - **`Stepper(value, onChange, min?, max?, step?, label?, disabled?)`** — Tactile `−  N  +` counter for reps, servings, or counts.
 - **`ChipSelect(options, selected, onChange, label?, disabled?)`** — Multi-select toggleable chip group bound to a `$string[]`.
+- **`Combobox(placeholder?, value, onChange, options, allowCustom?, label?, disabled?)`** — Type-to-filter autocomplete input bound to a `$string`. Pair with `@Pluck(arr, "field")` to suggest existing values from a `Query(...)` while still allowing custom entries (`allowCustom` defaults to `true`).
 - **`WikiLink(page, label?, variant?)`** — Safe in-app link to another wiki page (`/<page>/view`, `variant`: `"link"` | `"button"` | `"secondary"`) without opening a new tab.
 - **`CopyButton(label, text, variant?)`** — One-tap clipboard copy button with `"Copied!"` feedback.
 

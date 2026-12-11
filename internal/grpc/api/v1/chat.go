@@ -233,6 +233,32 @@ func replayExistingMessages(messages []*chatbuffer.Message, stream apiv1.ChatSer
 		if err := stream.Send(event); err != nil {
 			return err
 		}
+		for i := range msg.ToolCalls {
+			tc := msg.ToolCalls[i]
+			tcEvent := bufferEventToProto(chatbuffer.Event{
+				Type:     chatbuffer.EventTypeToolCall,
+				ToolCall: &tc,
+			})
+			if tcEvent != nil {
+				if err := stream.Send(tcEvent); err != nil {
+					return err
+				}
+			}
+		}
+		if len(msg.Plan) > 0 {
+			planEvent := bufferEventToProto(chatbuffer.Event{
+				Type: chatbuffer.EventTypePlan,
+				Plan: &chatbuffer.PlanEvent{
+					MessageID: msg.ID,
+					Entries:   msg.Plan,
+				},
+			})
+			if planEvent != nil {
+				if err := stream.Send(planEvent); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }

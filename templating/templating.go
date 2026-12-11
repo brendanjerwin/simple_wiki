@@ -796,13 +796,20 @@ func ExecuteTemplate(templateString string, fm wikipage.FrontMatter, site wikipa
 	ctx, cancel := context.WithTimeout(context.Background(), templateExecutionTimeout)
 	defer cancel()
 
-	// Artifact choke point: strip ```wiki-page-app and inline OpenUI fences
-	// before Go template parsing/execution.
+	// Artifact choke point: strip top-level ```wiki-page-app fences before Go
+	// template parsing/execution. Inline OpenUI fences (`openui`, `openui-lang`,
+	// `wiki-page-app inline`) stay in the template so Go templates can generate
+	// or parameterize them, while non-Go OpenUI tokens like {{transcript}} are
+	// protected around execution.
 	_, prose, _ := wikipage.SplitPageAppFences(templateString)
-	templateString = wikipage.StripInlinePageAppFences(prose)
+	templateString = wikipage.ProtectOpenUITemplateTokens(prose)
 
 	// Create a new visited map for this template execution to prevent circular references
-	return executeTemplateWorker(ctx, templateString, fm, site, query, make(map[string]bool))
+	out, err := executeTemplateWorker(ctx, templateString, fm, site, query, make(map[string]bool))
+	if err != nil {
+		return nil, err
+	}
+	return []byte(wikipage.RestoreOpenUITemplateTokens(string(out))), nil
 }
 
 // executeTemplateWorker performs the actual template execution with context cancellation support.
@@ -928,11 +935,12 @@ var templatePositionRe = regexp.MustCompile(`^template:\s+[^:]+:(\d+)(?::(\d+))?
 //   - a "Did you mean …?" suggestion for common misspellings (e.g. wrong case)
 //   - the full list of available macros
 func ValidateTemplate(markdown string) error {
-	// Artifact choke point: strip ```wiki-page-app and inline OpenUI fences
-	// before Go template parsing so program syntax (e.g. {{transcript}}) never
-	// fails template validation.
+	// Artifact choke point: strip top-level ```wiki-page-app fences before Go
+	// template parsing, while keeping inline OpenUI fences intact (with non-Go
+	// OpenUI tokens like {{transcript}} protected) so template expressions inside
+	// inline fences are validated too.
 	_, prose, _ := wikipage.SplitPageAppFences(markdown)
-	markdown = wikipage.StripInlinePageAppFences(prose)
+	markdown = wikipage.ProtectOpenUITemplateTokens(prose)
 
 	_, err := template.New("page").Funcs(validationFuncMap()).Parse(markdown)
 	if err == nil {

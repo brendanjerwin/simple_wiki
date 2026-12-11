@@ -15,6 +15,12 @@ export interface PageAppActionEventDetail {
  plan: PlanLike | undefined;
  /** Optional form control value (Input/Select/Stepper/etc.) bound as `$value`. */
  value?: unknown;
+ /**
+  * When true, mutate the live in-memory store immediately (so reactive UI
+  * bindings like `disabled` update on every keystroke) while debouncing the
+  * server-side `MergePageAppState` flush.
+  */
+ debounceFlush?: boolean;
 }
 
 /**

@@ -183,6 +183,40 @@ var _ = Describe("Chat Attachment Handlers", func() {
 				Expect(response["filename"]).To(Equal("photo.png"))
 			})
 		})
+
+		When("a PNG image is uploaded with application/octet-stream part Content-Type", func() {
+			var (
+				rec            *httptest.ResponseRecorder
+				storedMIMEType string
+				storedData     []byte
+				response       map[string]any
+			)
+
+			BeforeEach(func() {
+				pngBytes := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d}
+				site.ChatAttachmentStore = &fakeChatAttachmentStore{
+					storeFunc: func(_, mimeType string, content io.Reader) (string, error) {
+						storedMIMEType = mimeType
+						var readErr error
+						storedData, readErr = io.ReadAll(content)
+						Expect(readErr).NotTo(HaveOccurred())
+						return "sniffed-id", nil
+					},
+				}
+				rec = httptest.NewRecorder()
+				router.ServeHTTP(rec, buildChatUploadRequest("pasted-image.png", pngBytes))
+
+				response = map[string]any{}
+				Expect(json.Unmarshal(rec.Body.Bytes(), &response)).To(Succeed())
+			})
+
+			It("should sniff image/png and preserve the full payload bytes", func() {
+				Expect(rec.Code).To(Equal(http.StatusCreated))
+				Expect(storedMIMEType).To(Equal("image/png"))
+				Expect(response["mimeType"]).To(Equal("image/png"))
+				Expect(storedData).To(HaveLen(12))
+			})
+		})
 	})
 
 	Describe("GET /api/chat-attachments/:id", func() {

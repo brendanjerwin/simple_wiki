@@ -88,12 +88,6 @@ function findButton(root: ShadowRoot | null, selector: string): HTMLButtonElemen
  return button;
 }
 
-function findLink(root: ShadowRoot | null, selector: string): HTMLAnchorElement {
- const link = root?.querySelector<HTMLAnchorElement>(selector);
- if (!link) throw new Error(`expected a ${selector} in the shadow root`);
- return link;
-}
-
 function labelOf(element: Element): string {
  return element.textContent?.trim() ?? '';
 }
@@ -235,15 +229,11 @@ describe('WikiPwaInstall', () => {
    el = await mountPwaInstall({ bare: false });
   });
 
-  it('renders an Open App link', () => {
-   expect(findLink(el.shadowRoot, '.open-app-link')).to.exist;
+  it('does not render an Open App link', () => {
+   expect(el.shadowRoot?.querySelector('.open-app-link')).to.be.null;
   });
 
-  it('points the Open App link at the bare URL', () => {
-   expect(findLink(el.shadowRoot, '.open-app-link').getAttribute('href')).to.equal(`/${PAGE}/bare`);
-  });
-
-  it('still renders the install affordance', () => {
+  it('renders the Add to Home Screen affordance', () => {
    expect(labelOf(findButton(el.shadowRoot, '.a2hs-button'))).to.equal('Add to Home Screen');
   });
  });

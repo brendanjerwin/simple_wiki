@@ -5,21 +5,37 @@ const PANEL_INTERACTION_TIMEOUT_MS = 5000;
 
 /** Navigate to the home page and wait for the app to be ready. */
 async function navigateAndWait(page: Page): Promise<void> {
+  const initialStatusDone = page
+    .waitForResponse((r) => r.url().includes('/api.v1.ChatService/GetChatStatus'), {
+      timeout: COMPONENT_LOAD_TIMEOUT_MS,
+    })
+    .catch(() => null);
   await page.goto('/home/view');
   await expect(page.locator('#rendered')).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+  await initialStatusDone;
 }
 
-/** Set a property on page-chat-panel, waiting for the element to be upgraded first. */
-async function setChatPanelProperty(page: Page, prop: string, value: unknown): Promise<void> {
-  await page.evaluate(
-    ([p, v]) => {
-      return customElements.whenDefined('page-chat-panel').then(() => {
-        const el = document.querySelector('page-chat-panel');
-        if (el) (el as HTMLElement & Record<string, unknown>)[p] = v;
-      });
-    },
-    [prop, value] as [string, unknown],
-  );
+/** Enable poolConnected on page-chat-panel and prevent periodic status polls from resetting it. */
+async function enablePoolConnected(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    return customElements.whenDefined('page-chat-panel').then(() => {
+      const el = document.querySelector('page-chat-panel') as (HTMLElement & {
+        poolConnected: boolean;
+        chatClient?: { getChatStatus: () => Promise<Record<string, unknown>> };
+      }) | null;
+      if (!el) return;
+      if (el.chatClient) {
+        el.chatClient.getChatStatus = async () => ({
+          connected: false,
+          poolConnected: true,
+          starting: false,
+          effectiveAgentId: '',
+          effectiveAgentDisplayName: '',
+        });
+      }
+      el.poolConnected = true;
+    });
+  });
 }
 
 /** Wait for Lit to complete its update cycle on page-chat-panel. */
@@ -77,7 +93,7 @@ test.describe('Chat Attachments', () => {
       await navigateAndWait(page);
       // poolConnected must be true so the attach button is enabled (not disabled).
       // Without this, ?disabled=${!inputEnabled} prevents the click from firing.
-      await setChatPanelProperty(page, 'poolConnected', true);
+      await enablePoolConnected(page);
       await waitForUpdate(page);
       await openChatPanel(page);
     });
@@ -94,12 +110,12 @@ test.describe('Chat Attachments', () => {
       await expect(menu).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should show upload file, photo library, and camera options in the menu', async ({ page }) => {
+    test('should show upload file, photo library, camera, and paste options in the menu', async ({ page }) => {
       const attachButton = page.locator('page-chat-panel .attach-button');
       await attachButton.click();
 
       const menuItems = page.locator('page-chat-panel .attach-menu-item');
-      await expect(menuItems).toHaveCount(3, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(menuItems).toHaveCount(4, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
     test('should close the attach menu when clicking outside', async ({ page }) => {
@@ -145,12 +161,14 @@ test.describe('Chat Attachments', () => {
     test.beforeEach(async ({ page }) => {
       await interceptAttachmentUpload(page, 'pasted-id-123');
       await navigateAndWait(page);
+      await enablePoolConnected(page);
+      await waitForUpdate(page);
       await openChatPanel(page);
     });
 
     test('should show an attachment chip after pasting an image', async ({ page }) => {
-      const textarea = page.locator('page-chat-panel textarea');
-      await textarea.focus();
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await composerInput.focus();
 
       // Simulate paste of a PNG file via the clipboard API
       await page.evaluate(async () => {
@@ -162,15 +180,15 @@ test.describe('Chat Attachments', () => {
         dt.items.add(file);
 
         const chatPanel = document.querySelector('page-chat-panel');
-        const shadowTextarea = chatPanel?.shadowRoot?.querySelector('textarea');
-        if (!shadowTextarea) throw new Error('textarea not found');
+        const shadowInput = chatPanel?.shadowRoot?.querySelector('.composer-input');
+        if (!shadowInput) throw new Error('composer-input not found');
 
         const event = new ClipboardEvent('paste', {
           bubbles: true,
           cancelable: true,
           clipboardData: dt,
         });
-        shadowTextarea.dispatchEvent(event);
+        shadowInput.dispatchEvent(event);
       });
 
       // The attachment chip should appear
@@ -179,8 +197,8 @@ test.describe('Chat Attachments', () => {
     });
 
     test('should display the filename in the attachment chip', async ({ page }) => {
-      const textarea = page.locator('page-chat-panel textarea');
-      await textarea.focus();
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await composerInput.focus();
 
       await page.evaluate(async () => {
         const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -191,15 +209,15 @@ test.describe('Chat Attachments', () => {
         dt.items.add(file);
 
         const chatPanel = document.querySelector('page-chat-panel');
-        const shadowTextarea = chatPanel?.shadowRoot?.querySelector('textarea');
-        if (!shadowTextarea) throw new Error('textarea not found');
+        const shadowInput = chatPanel?.shadowRoot?.querySelector('.composer-input');
+        if (!shadowInput) throw new Error('composer-input not found');
 
         const event = new ClipboardEvent('paste', {
           bubbles: true,
           cancelable: true,
           clipboardData: dt,
         });
-        shadowTextarea.dispatchEvent(event);
+        shadowInput.dispatchEvent(event);
       });
 
       const chipName = page.locator('page-chat-panel .chip-name');
@@ -207,8 +225,8 @@ test.describe('Chat Attachments', () => {
     });
 
     test('should allow removing an attachment chip via the × button', async ({ page }) => {
-      const textarea = page.locator('page-chat-panel textarea');
-      await textarea.focus();
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await composerInput.focus();
 
       await page.evaluate(async () => {
         const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -219,15 +237,15 @@ test.describe('Chat Attachments', () => {
         dt.items.add(file);
 
         const chatPanel = document.querySelector('page-chat-panel');
-        const shadowTextarea = chatPanel?.shadowRoot?.querySelector('textarea');
-        if (!shadowTextarea) throw new Error('textarea not found');
+        const shadowInput = chatPanel?.shadowRoot?.querySelector('.composer-input');
+        if (!shadowInput) throw new Error('composer-input not found');
 
         const event = new ClipboardEvent('paste', {
           bubbles: true,
           cancelable: true,
           clipboardData: dt,
         });
-        shadowTextarea.dispatchEvent(event);
+        shadowInput.dispatchEvent(event);
       });
 
       const chip = page.locator('page-chat-panel .attachment-chip');
@@ -237,6 +255,42 @@ test.describe('Chat Attachments', () => {
       await removeButton.click();
 
       await expect(chip).not.toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+    });
+
+    test('should upload a nameless pasted PNG image against the real server', async ({ page }) => {
+      // Remove the stub route so this test exercises the real /api/chat-attachments handler.
+      await page.unroute('/api/chat-attachments');
+      const composerInput = page.locator('page-chat-panel .composer-input');
+      await composerInput.focus();
+
+      const uploadResponse = page.waitForResponse(
+        (res) => res.url().includes('/api/chat-attachments') && res.request().method() === 'POST',
+        { timeout: COMPONENT_LOAD_TIMEOUT_MS },
+      );
+
+      await page.evaluate(async () => {
+        const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+        const file = new File([data], '', { type: 'image/png' });
+
+        const dt = new DataTransfer();
+        dt.items.add(file);
+
+        const chatPanel = document.querySelector('page-chat-panel');
+        const shadowInput = chatPanel?.shadowRoot?.querySelector('.composer-input');
+        if (!shadowInput) throw new Error('composer-input not found');
+
+        shadowInput.dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }));
+      });
+
+      const res = await uploadResponse;
+      expect(res.status()).toBe(201);
+
+      const chipName = page.locator('page-chat-panel .chip-name');
+      await expect(chipName).toContainText('pasted-image.png', { timeout: COMPONENT_LOAD_TIMEOUT_MS });
     });
   });
 
