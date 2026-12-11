@@ -2079,6 +2079,9 @@ describe('renderer Mutation execution and active query inspection', () => {
    expect(substituteActionValue({ qty: ACTION_VALUE_SENTINEL }, 7)).to.deep.equal({ qty: 7 });
    expect(substituteActionValue({ tags: ACTION_VALUE_SENTINEL }, ['a', 'b'])).to.deep.equal({ tags: ['a', 'b'] });
    expect(substituteActionValue({ missing: ACTION_VALUE_SENTINEL }, undefined)).to.deep.equal({ missing: undefined });
+   expect(substituteActionValue(`num=${ACTION_VALUE_SENTINEL}`, 42)).to.equal('num=42');
+   expect(substituteActionValue(`nil=${ACTION_VALUE_SENTINEL}`, null)).to.equal('nil=');
+   expect(substituteActionValue(`obj=${ACTION_VALUE_SENTINEL}`, { a: 1 })).to.equal('obj={"a":1}');
   });
 
   it('should bind $value when firing a Mutation with inputValue', () => {

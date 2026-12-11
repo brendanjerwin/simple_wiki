@@ -15,6 +15,8 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+const errKeyNotFoundInPathFmt = "key %q not found in path %q"
+
 type patchSegmentKind int
 
 const (
@@ -662,7 +664,7 @@ func applyKeySegment(node any, seg patchPathSegment, rest []patchPathSegment, pa
 func applyLeafKeySegment(m map[string]any, key string, patch compiledFrontmatterPatch) (map[string]any, error) {
 	if patch.op == patchOpRemove {
 		if _, exists := m[key]; !exists {
-			return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+			return nil, status.Errorf(codes.NotFound, errKeyNotFoundInPathFmt, key, patch.rawPath)
 		}
 		delete(m, key)
 		return m, nil
@@ -699,7 +701,7 @@ func defaultMissingLeafValue(op patchOpKind) any {
 
 func createMissingIntermediateChild(key string, nextKind patchSegmentKind, patch compiledFrontmatterPatch) (any, error) {
 	if patch.op == patchOpRemove {
-		return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+		return nil, status.Errorf(codes.NotFound, errKeyNotFoundInPathFmt, key, patch.rawPath)
 	}
 	if nextKind == patchSegmentKey {
 		return make(map[string]any), nil
@@ -707,7 +709,7 @@ func createMissingIntermediateChild(key string, nextKind patchSegmentKind, patch
 	if patch.upsert && (nextKind == patchSegmentInlineMatch || nextKind == patchSegmentStructMatch) {
 		return []any{}, nil
 	}
-	return nil, status.Errorf(codes.NotFound, "key %q not found in path %q", key, patch.rawPath)
+	return nil, status.Errorf(codes.NotFound, errKeyNotFoundInPathFmt, key, patch.rawPath)
 }
 
 func applyIndexSegment(node any, seg patchPathSegment, rest []patchPathSegment, patch compiledFrontmatterPatch) (any, error) {

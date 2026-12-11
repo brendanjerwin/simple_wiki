@@ -167,13 +167,21 @@ function argBoolean(args: Record<string, unknown>, camel: string, snake?: string
  return false;
 }
 
+function argRaw(args: Record<string, unknown>, camel: string, snake?: string): unknown {
+ if (Object.hasOwn(args, camel) && args[camel] !== undefined) {
+  return args[camel];
+ }
+ if (snake !== undefined) {
+  return args[snake];
+ }
+ return undefined;
+}
+
 function argOptionalNumber(args: Record<string, unknown>, camel: string, snake?: string): number | undefined {
- const raw = Object.hasOwn(args, camel) && args[camel] !== undefined
-  ? args[camel]
-  : (snake !== undefined ? args[snake] : undefined);
+ const raw = argRaw(args, camel, snake);
  if (raw === undefined) return undefined;
  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-  throw new Error(`Argument "${camel}" must be a finite number`);
+  throw new TypeError(`Argument "${camel}" must be a finite number`);
  }
  return raw;
 }
@@ -184,9 +192,7 @@ function argOptionalBigInt(args: Record<string, unknown>, camel: string, snake?:
 }
 
 function argStringArray(args: Record<string, unknown>, camel: string, snake?: string): string[] {
- const raw = Object.hasOwn(args, camel) && args[camel] !== undefined
-  ? args[camel]
-  : (snake !== undefined ? args[snake] : undefined);
+ const raw = argRaw(args, camel, snake);
  if (!Array.isArray(raw)) return [];
  return raw.filter((item): item is string => typeof item === 'string');
 }
@@ -592,7 +598,7 @@ async function dispatchMapTool(
  }
 }
 
-async function dispatchSearchAndInventoryTool(
+function dispatchSearchAndInventoryTool(
  clients: WikiPageAppToolClients,
  hostPage: string,
  qualifiedToolId: string,
@@ -638,7 +644,7 @@ async function dispatchSearchAndInventoryTool(
  }
 }
 
-async function dispatchPageAndStateTool(
+function dispatchPageAndStateTool(
  clients: WikiPageAppToolClients,
  hostPage: string,
  qualifiedToolId: string,

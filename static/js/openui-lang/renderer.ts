@@ -108,10 +108,19 @@ export interface ActiveQueryBinding {
  */
 export const ACTION_VALUE_SENTINEL = '\u0000__WIKI_PAGE_APP_EVENT_VALUE__\u0000';
 
+function stringifyActionValue(inputValue: unknown): string {
+ if (inputValue == null) return '';
+ if (typeof inputValue === 'string') return inputValue;
+ if (typeof inputValue === 'number' || typeof inputValue === 'boolean' || typeof inputValue === 'bigint') {
+  return String(inputValue);
+ }
+ return JSON.stringify(inputValue);
+}
+
 /**
  * Recursively replace `ACTION_VALUE_SENTINEL` with the live `inputValue`.
  * Exact matches preserve the exact runtime type (boolean, number, array, etc.);
- * interpolated strings replace the sentinel substring with `String(inputValue ?? '')`.
+ * interpolated strings replace the sentinel substring with a scalar/JSON representation.
  */
 export function substituteActionValue(value: unknown, inputValue: unknown): unknown {
  if (value === ACTION_VALUE_SENTINEL) {
@@ -119,8 +128,7 @@ export function substituteActionValue(value: unknown, inputValue: unknown): unkn
  }
  if (typeof value === 'string') {
   if (!value.includes(ACTION_VALUE_SENTINEL)) return value;
-  const replacement = inputValue == null ? '' : String(inputValue);
-  return value.replaceAll(ACTION_VALUE_SENTINEL, replacement);
+  return value.replaceAll(ACTION_VALUE_SENTINEL, stringifyActionValue(inputValue));
  }
  if (Array.isArray(value)) {
   return value.map((item) => substituteActionValue(item, inputValue));

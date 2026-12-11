@@ -181,12 +181,16 @@ export function joinArray(array: unknown, separator?: unknown): string {
   .join(sep);
 }
 
+function toArrayElements(value: unknown): unknown[] {
+ if (Array.isArray(value)) return value;
+ if (value == null) return [];
+ return [value];
+}
+
 /** Concatenate two arrays (wrapping a single non-null side) or two scalars as strings. */
 export function concatValues(a: unknown, b: unknown): unknown {
  if (Array.isArray(a) || Array.isArray(b)) {
-  const left = Array.isArray(a) ? a : (a == null ? [] : [a]);
-  const right = Array.isArray(b) ? b : (b == null ? [] : [b]);
-  return [...left, ...right];
+  return [...toArrayElements(a), ...toArrayElements(b)];
  }
  return stringifyScalar(a) + stringifyScalar(b);
 }
