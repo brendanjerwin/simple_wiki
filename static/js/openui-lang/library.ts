@@ -1060,7 +1060,7 @@ function renderLineChart(labels: string[], values: number[]): TemplateResult {
  const polylinePoints = coords.map((pt) => `${pt.x},${pt.y}`).join(' ');
  const baselineY = padTopPx + plotHeightPx;
  const firstX = coords[0]?.x ?? padLeftPx;
- const lastX = coords[coords.length - 1]?.x ?? padLeftPx;
+ const lastX = coords.at(-1)?.x ?? padLeftPx;
  const areaPoints = `${firstX},${baselineY} ${polylinePoints} ${lastX},${baselineY}`;
  const gridYLevels = [padTopPx, padTopPx + plotHeightPx / 2, baselineY];
  return html`<div class="wiki-page-app-chart-line-wrap">
@@ -1122,6 +1122,98 @@ function renderPieChart(labels: string[], values: number[]): TemplateResult {
  })}
    </div>
  </div>`;
+}
+
+/**
+ * Resolve the "step N of M" indicator text, appending the current step's
+ * trimmed label when `stepLabels` provides one for the active 1-based step.
+ */
+function resolveStepsIndicatorText(currentNum: number, totalNum: number, labels: string[]): string {
+ if (currentNum >= 1 && currentNum <= labels.length) {
+  const currentStepLabel = labels[currentNum - 1]?.trim() ?? '';
+  if (currentStepLabel.length > 0) {
+   return `step ${currentNum} of ${totalNum} — ${currentStepLabel}`;
+  }
+ }
+ return `step ${currentNum} of ${totalNum}`;
+}
+
+/**
+ * Resolve the label on Steps' primary next button when optional stepLabels
+ * are provided: previews the upcoming step ("Next → <label>"), uses "Finish"
+ * on the final step, and preserves "next" when stepLabels is omitted.
+ */
+function resolveStepsNextLabel(currentNum: number, totalNum: number, labels: string[]): string {
+ if (currentNum >= 1 && currentNum < labels.length) {
+  const nextStepLabel = labels[currentNum]?.trim() ?? '';
+  if (nextStepLabel.length > 0) {
+   return `Next → ${nextStepLabel}`;
+  }
+ }
+ if (labels.length > 0 && totalNum > 0 && currentNum >= totalNum) {
+  return 'Finish';
+ }
+ return 'next';
+}
+
+function renderStepsActions(
+ onBack: unknown,
+ onNext: unknown,
+ nextText: string,
+): TemplateResult | typeof nothing {
+ const hasBack = onBack != null && onBack !== nothing;
+ const hasNext = onNext != null && onNext !== nothing;
+ if (!hasBack && !hasNext) {
+  return nothing;
+ }
+ const leading = hasBack
+  ? html`<div class="wiki-page-app-steps-actions-leading"><button class="wiki-page-app-button" data-variant="secondary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onBack) })}>back</button></div>`
+  : nothing;
+ const primary = hasNext
+  ? html`<div class="wiki-page-app-steps-actions-primary"><button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>${nextText}</button></div>`
+  : nothing;
+ return html`<div class="wiki-page-app-steps-actions">
+        ${leading}
+        ${primary}
+      </div>`;
+}
+
+interface NormalizedActionBarSlot {
+ hasContent: boolean;
+ content: unknown;
+}
+
+/**
+ * Normalize an optional component slot that accepts either a single child or
+ * an array of children.
+ */
+function normalizeActionBarSlot(slot: unknown): NormalizedActionBarSlot {
+ if (slot == null || slot === nothing) {
+  return { hasContent: false, content: nothing };
+ }
+ if (Array.isArray(slot)) {
+  return slot.length > 0 ? { hasContent: true, content: slot } : { hasContent: false, content: nothing };
+ }
+ return { hasContent: true, content: slot };
+}
+
+function renderActionBarLeading(
+ secondarySlot: NormalizedActionBarSlot,
+ destructiveSlot: NormalizedActionBarSlot,
+): TemplateResult | typeof nothing {
+ if (!secondarySlot.hasContent && !destructiveSlot.hasContent) {
+  return nothing;
+ }
+ const destructiveEl = destructiveSlot.hasContent
+  ? html`<div class="wiki-page-app-action-bar-destructive">${destructiveSlot.content}</div>`
+  : nothing;
+ const secondaryEl = secondarySlot.hasContent
+  ? html`<div class="wiki-page-app-action-bar-secondary">${secondarySlot.content}</div>`
+  : nothing;
+ return html`<div class="wiki-page-app-action-bar-leading">
+        ${destructiveEl}
+        ${secondaryEl}
+      </div>`;
 }
 
 /**
@@ -1434,24 +1526,6 @@ function buildLibrary(): Library {
  });
 
  /**
-  * Resolve the label on Steps' primary next button when optional stepLabels
-  * are provided: previews the upcoming step ("Next → <label>"), uses "Finish"
-  * on the final step, and preserves "next" when stepLabels is omitted.
-  */
- function resolveStepsNextLabel(currentNum: number, totalNum: number, labels: string[]): string {
-  if (currentNum >= 1 && currentNum < labels.length) {
-   const nextStepLabel = labels[currentNum]?.trim() ?? '';
-   if (nextStepLabel.length > 0) {
-    return `Next → ${nextStepLabel}`;
-   }
-  }
-  if (labels.length > 0 && totalNum > 0 && currentNum >= totalNum) {
-   return 'Finish';
-  }
-  return 'next';
- }
-
- /**
   * Steps renders "step N of M" with optional back/next buttons wired to
   * actions and optional per-step labels. Positional order matches
   * Steps($i, 3, @Set($i, $i - 1), @Set($i, $i + 1), "label?", ["Step 1", ...]).
@@ -1477,31 +1551,16 @@ function buildLibrary(): Library {
    const labels = Array.isArray(stepLabels)
     ? stepLabels.filter((entry): entry is string => typeof entry === 'string')
     : [];
-   const currentStepLabel = currentNum >= 1 && currentNum <= labels.length
-    ? (labels[currentNum - 1]?.trim() ?? '')
-    : '';
-   const indicatorText = currentStepLabel.length > 0
-    ? `step ${currentNum} of ${totalNum} — ${currentStepLabel}`
-    : `step ${currentNum} of ${totalNum}`;
+   const indicatorText = resolveStepsIndicatorText(currentNum, totalNum, labels);
    const nextText = resolveStepsNextLabel(currentNum, totalNum, labels);
-   const hasBack = onBack != null && onBack !== nothing;
-   const hasNext = onNext != null && onNext !== nothing;
-   const back = hasBack
-    ? html`<button class="wiki-page-app-button" data-variant="secondary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onBack) })}>back</button>`
+   const labelEl = typeof label === 'string'
+    ? html`<span class="wiki-page-app-steps-label">${label}</span>`
     : nothing;
-   const next = hasNext
-    ? html`<button class="wiki-page-app-button" data-variant="primary" @click=${(event: Event) => dispatchArtifactAction(event, { plan: asPlan(onNext) })}>${nextText}</button>`
-    : nothing;
-   const hasActions = hasBack || hasNext;
+   const actionsEl = renderStepsActions(onBack, onNext, nextText);
    return html`<div class="wiki-page-app-steps">
-       ${typeof label === 'string' ? html`<span class="wiki-page-app-steps-label">${label}</span>` : nothing}
+       ${labelEl}
        <span class="wiki-page-app-steps-indicator">${indicatorText}</span>
-       ${hasActions
-        ? html`<div class="wiki-page-app-steps-actions">
-            ${hasBack ? html`<div class="wiki-page-app-steps-actions-leading">${back}</div>` : nothing}
-            ${hasNext ? html`<div class="wiki-page-app-steps-actions-primary">${next}</div>` : nothing}
-          </div>`
-        : nothing}
+       ${actionsEl}
      </div>`;
   }) as WikiRenderer,
  });
@@ -1691,20 +1750,6 @@ function buildLibrary(): Library {
   component: (() => html`<hr class="wiki-page-app-divider">`) as WikiRenderer,
  });
 
- /**
-  * Normalize an optional component slot that accepts either a single child or
-  * an array of children.
-  */
- function normalizeActionBarSlot(slot: unknown): { hasContent: boolean; content: unknown } {
-  if (slot == null || slot === nothing) {
-   return { hasContent: false, content: nothing };
-  }
-  if (Array.isArray(slot)) {
-   return slot.length > 0 ? { hasContent: true, content: slot } : { hasContent: false, content: nothing };
-  }
-  return { hasContent: true, content: slot };
- }
-
  const actionBarItemSlot = (): z.ZodType => z.lazy(() => {
   const item = z.union([Button.ref, MicButton.ref, Text.ref, Badge.ref]);
   return z.union([item, z.array(item)]);
@@ -1729,18 +1774,9 @@ function buildLibrary(): Library {
    const primarySlot = normalizeActionBarSlot(primary);
    const secondarySlot = normalizeActionBarSlot(secondary);
    const destructiveSlot = normalizeActionBarSlot(destructive);
-   const hasLeading = secondarySlot.hasContent || destructiveSlot.hasContent;
+   const leadingEl = renderActionBarLeading(secondarySlot, destructiveSlot);
    return html`<div class="wiki-page-app-action-bar" role="group" aria-label="Actions">
-       ${hasLeading
-        ? html`<div class="wiki-page-app-action-bar-leading">
-            ${destructiveSlot.hasContent
-             ? html`<div class="wiki-page-app-action-bar-destructive">${destructiveSlot.content}</div>`
-             : nothing}
-            ${secondarySlot.hasContent
-             ? html`<div class="wiki-page-app-action-bar-secondary">${secondarySlot.content}</div>`
-             : nothing}
-          </div>`
-        : nothing}
+       ${leadingEl}
        <div class="wiki-page-app-action-bar-primary">
          ${primarySlot.content}
        </div>
