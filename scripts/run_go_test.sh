@@ -12,7 +12,11 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 echo "Logging to: $LOG_FILE"
 
 {
-  go test ./...
+  if [[ $# -gt 0 ]]; then
+    go test "$@"
+  else
+    go test ./...
+  fi
 } 2>&1 | tee "$LOG_FILE"
 
 exit_code=${PIPESTATUS[0]}

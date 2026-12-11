@@ -1,26 +1,40 @@
+import os from 'node:os';
 import { chromeLauncher } from '@web/test-runner-chrome';
 import { esbuildPlugin } from '@web/dev-server-esbuild';
 import { summaryReporter } from '@web/test-runner';
 
 const chromiumPath = process.env.CHROMIUM_BIN;
 const ciCoverage = Boolean(process.env.CI_COVERAGE);
+const defaultConcurrency = Math.max(2, Math.min(os.cpus().length, 6));
+const concurrency = Number(process.env.WTR_CONCURRENCY ?? defaultConcurrency);
 console.log('WTR Config - CHROMIUM_BIN:', chromiumPath);
 console.log('WTR Config - Coverage enabled:', ciCoverage);
+console.log('WTR Config - Concurrency:', concurrency);
 
 export default {
-  files: ['./{web-components,services,openui-lang}/**/*.test.ts'],
-  // Run test files sequentially: editor-toolbar-coordinator.test.ts calls openDialog()
-  // which makes real gRPC network requests that interfere with concurrently running
-  // Chrome test pages, causing flaky failures.
-  concurrency: 1,
+  files: ['./{web-components,services,openui-lang,utils,page-import}/**/*.test.ts'],
+  concurrency,
   base: '/static/js/',
   nodeResolve: true,
   reporters: [summaryReporter()],
   browsers: [
     chromeLauncher({
+      createPage: async ({ browser }) => {
+        // Give each concurrent test page its own isolated BrowserContext
+        // (isolated localStorage/cookies/focus) so parallel test files never
+        // leak state or interfere with one another.
+        const context = await browser.createBrowserContext();
+        return context.newPage();
+      },
       launchOptions: {
         executablePath: chromiumPath,
-        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+        args: [
+          '--no-sandbox',
+          '--disable-dev-shm-usage',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+        ],
       },
     }),
   ],

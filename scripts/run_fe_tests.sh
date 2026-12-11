@@ -25,8 +25,8 @@ CHROMIUM_BIN="${CHROMIUM_BIN:-$(PROJECT_ROOT="$PROJECT_ROOT" "$PROJECT_ROOT/scri
 export CHROMIUM_BIN
 cd static/js || exit 1
 
-echo "Installing dependencies..." | tee -a "$LOG_FILE"
-bun install --ignore-scripts 2>&1 | tee -a "$LOG_FILE"
+echo "Ensuring workspace dependencies..." | tee -a "$LOG_FILE"
+PROJECT_ROOT="$PROJECT_ROOT" "$PROJECT_ROOT/scripts/ensure_bun_install.sh" 2>&1 | tee -a "$LOG_FILE"
 install_exit=${PIPESTATUS[0]}
 if [[ $install_exit -ne 0 ]]; then
   echo "bun install failed with exit code $install_exit" | tee -a "$LOG_FILE"
@@ -84,14 +84,6 @@ if [[ ${#processed_paths[@]} -eq 0 ]]; then
   echo "" | tee -a "$LOG_FILE"
 
   cd "$PROJECT_ROOT/extensions/online-order-recorder" || exit 1
-
-  bun install --ignore-scripts 2>&1 | tee -a "$LOG_FILE"
-  ext_install_exit=${PIPESTATUS[0]}
-  if [[ $ext_install_exit -ne 0 ]]; then
-    echo "Extension bun install failed with exit code $ext_install_exit" | tee -a "$LOG_FILE"
-    echo "Log saved to: $LOG_FILE"
-    exit $ext_install_exit
-  fi
 
   timeout 300 bun run vitest run ${CI_COVERAGE:+--coverage} 2>&1 | tee -a "$LOG_FILE"
   ext_exit=${PIPESTATUS[0]}

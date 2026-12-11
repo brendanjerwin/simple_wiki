@@ -12,14 +12,15 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 echo "Logging to: $LOG_FILE"
 
 {
-  devbox run build
+  ./scripts/build_e2e.sh
   # Prefer caller-provided binary; default to a working one (#1282).
   if [[ -z "${CHROMIUM_BIN:-}" ]]; then
-    export CHROMIUM_BIN="$(./scripts/resolve_chromium.sh)"
+    CHROMIUM_BIN="$(./scripts/resolve_chromium.sh)"
+    export CHROMIUM_BIN
   fi
+  export E2E_SKIP_BUILD="true"
   cd e2e || exit 1
-  bun install || exit 1
-  bun run test:headed
+  bun run test:e2e:headed "$@"
 } 2>&1 | tee "$LOG_FILE"
 
 exit_code=${PIPESTATUS[0]}

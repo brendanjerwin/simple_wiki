@@ -10,18 +10,11 @@ cd "$SCRIPT_DIR"
 OUT="../../static/extensions"
 mkdir -p "$OUT"
 
-# Install extension-specific dependencies
-bun install
-
-# Ensure static/js dependencies are installed (needed for generated Connect-ES clients)
-(cd ../../static/js && bun install)
-
-# Symlink Connect-ES packages from static/js (shared with main frontend).
-# These are used by the generated protobuf code imported via relative paths.
-mkdir -p node_modules/@bufbuild node_modules/@connectrpc
-ln -sfn ../../../../static/js/node_modules/@bufbuild/protobuf node_modules/@bufbuild/protobuf
-ln -sfn ../../../../static/js/node_modules/@connectrpc/connect node_modules/@connectrpc/connect
-ln -sfn ../../../../static/js/node_modules/@connectrpc/connect-web node_modules/@connectrpc/connect-web
+# Ensure workspace dependencies are installed (Bun workspaces resolve
+# @bufbuild/protobuf and @connectrpc/* directly via package.json).
+if [[ ! -d "../../node_modules" || ! -d "node_modules/@bufbuild/protobuf" ]]; then
+    (cd ../.. && bun install --ignore-scripts)
+fi
 
 # Typecheck
 bun run typecheck

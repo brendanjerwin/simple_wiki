@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Ensure protoc-gen-go-mcp is built and on PATH lazily (moved out of devbox
+# init_hook so non-proto commands don't compile it on cold environments).
+. ./scripts/ensure_protoc_gen_go_mcp.sh
+export PATH="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin:$PATH"
+
 buf generate
 
 # Go 1.27 aliases encoding/json.RawMessage = jsontext.Value, causing

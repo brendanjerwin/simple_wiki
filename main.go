@@ -194,6 +194,15 @@ func initializeTelemetry(actualCommit string) func() {
 	}
 }
 
+func resolveTailscaleStatus(ctx context.Context, c *cli.Context) *tailscale.Status {
+	if c.GlobalBool("trust-test-identity-headers") {
+		// E2E test mode always uses plain HTTP so --trust-test-identity-headers
+		// is honored and tests never block on a host Tailscale daemon or bind TLS.
+		return &tailscale.Status{Available: false}
+	}
+	return detectTailscaleFn(ctx)
+}
+
 func setupServer(c *cli.Context) (*bootstrap.ServerResult, func(), error) {
 	site, err := createSite(c)
 	if err != nil {
@@ -216,7 +225,7 @@ func setupServer(c *cli.Context) (*bootstrap.ServerResult, func(), error) {
 		tlsPort = port + 1 // Default to adjacent port
 	}
 
-	tsStatus := detectTailscaleFn(context.Background())
+	tsStatus := resolveTailscaleStatus(context.Background(), c)
 	mode := bootstrap.DetermineServerMode(tsStatus, c.GlobalBool("tailscale-serve"))
 
 	logger.Info("Running simple_wiki server (commit %s)", actualCommit)

@@ -24,5 +24,19 @@ if [ -n "$chrome" ] && [ -x "$chrome" ]; then
   exit 0
 fi
 
-# Last resort for CI runners (Ubuntu-provided chromium).
-command -v chromium || command -v chromium-browser || command -v google-chrome
+# Last resort for CI runners (Ubuntu-provided chromium / google-chrome).
+if bin="$(command -v chromium || command -v chromium-browser || command -v google-chrome)"; then
+  echo "$bin"
+  exit 0
+fi
+
+# Fallback to Playwright-cached Chromium if installed on a minimal CI image.
+pw_chrome="$(find "$HOME/.cache/ms-playwright" -maxdepth 4 \
+  \( -path '*/chrome-linux*/chrome' -o -path '*/chrome-headless-shell-linux*/chrome-headless-shell' \) \
+  -type f 2>/dev/null | sort -rV | head -1)"
+if [ -n "$pw_chrome" ] && [ -x "$pw_chrome" ]; then
+  echo "$pw_chrome"
+  exit 0
+fi
+
+exit 1

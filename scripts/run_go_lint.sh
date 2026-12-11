@@ -11,9 +11,10 @@ ln -sf "$LOG_FILE" "$LOG_DIR/current_task.log"
 
 echo "Logging to: $LOG_FILE"
 
-# Ensure staticcheck and golangci-lint are built from source and available
+# Ensure staticcheck, golangci-lint, and revive are available
 . ./scripts/ensure_staticcheck.sh
 . ./scripts/ensure_golangci_lint.sh
+. ./scripts/ensure_revive.sh
 
 {
   echo "Running gofmt on first-party Go files..."

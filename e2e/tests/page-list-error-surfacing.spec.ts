@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { getTestDataDirPath } from '../test-env';
 
 // Timeouts
 const PAGE_LOAD_TIMEOUT_MS = 15000;
 
 // The test data directory used by the server (matches playwright.config.ts webServer command)
-const TEST_DATA_DIR = path.join(__dirname, '..', 'test-data');
+const TEST_DATA_DIR = getTestDataDirPath(path.join(__dirname, '..'));
 
 // The human-readable identifier for the corrupted page (used in UI assertions)
 const CORRUPTED_PAGE_IDENTIFIER = 'e2e-corrupted-page';
