@@ -2298,20 +2298,32 @@ export function dataUrlToFile(dataUrl: string): File | null {
 }
 
 function extractDataUrlImagesFromHtml(htmlContent: string): File[] {
- if (!htmlContent.includes('data:image/')) return [];
- try {
-  const doc = new DOMParser().parseFromString(htmlContent, 'text/html');
-  const files: File[] = [];
-  for (const img of Array.from(doc.querySelectorAll('img'))) {
-   const file = dataUrlToFile(img.getAttribute('src') ?? '');
-   if (file) {
-    files.push(file);
+ const files: File[] = [];
+ const prefix = 'data:image/';
+ const lower = htmlContent.toLowerCase();
+ let searchFrom = 0;
+
+ while (searchFrom < lower.length) {
+  const start = lower.indexOf(prefix, searchFrom);
+  if (start === -1) break;
+  // Data URLs in HTML attributes terminate at quote, whitespace, or tag close.
+  let end = start + prefix.length;
+  while (end < htmlContent.length) {
+   const ch = htmlContent[end];
+   if (ch === '"' || ch === "'" || ch === '>' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+    break;
    }
+   end += 1;
   }
-  return files;
- } catch {
-  return [];
+  const candidate = htmlContent.slice(start, end);
+  const file = dataUrlToFile(candidate);
+  if (file) {
+   files.push(file);
+  }
+  searchFrom = end;
  }
+
+ return files;
 }
 
 function getShadowSelection(root: ShadowRoot | null): Selection | null {

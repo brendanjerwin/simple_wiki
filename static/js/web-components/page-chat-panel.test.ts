@@ -4012,6 +4012,38 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
       });
     });
 
+    describe('when pasting clipboard HTML containing a data:image URL', () => {
+      let el: PageChatPanel;
+      let uploadFilesStub: SinonStub;
+
+      beforeEach(async () => {
+        localStorageStub.getItem.returns(null);
+        el = await fixture(html`<page-chat-panel page="test-page" persona="Assistant"></page-chat-panel>`);
+        el.agentConnected = true;
+        el.drawerOpen = true;
+        await el.updateComplete;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private method for testing
+        uploadFilesStub = stub(el as any, '_uploadFiles').resolves();
+
+        const dt = new DataTransfer();
+        dt.setData('text/html', '<p><img src="data:image/png;base64,iVBORw0KGgo=" alt="shot"></p>');
+        const panel = el.shadowRoot!.querySelector<HTMLElement>('.panel')!;
+        panel.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+        await el.updateComplete;
+      });
+
+      afterEach(() => {
+        uploadFilesStub.restore();
+      });
+
+      it('should extract and upload the inline data-URL image without HTML parsing', () => {
+        expect(uploadFilesStub.calledOnce).to.equal(true);
+        const uploaded = uploadFilesStub.firstCall.args[0] as File[];
+        expect(uploaded).to.have.lengthOf(1);
+        expect(uploaded[0]?.type).to.equal('image/png');
+      });
+    });
+
     describe('tool call buffering and replay preservation', () => {
       let el: PageChatPanel;
 
