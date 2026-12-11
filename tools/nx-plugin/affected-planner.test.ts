@@ -262,7 +262,8 @@ describe('planAffected', () => {
       );
       expect(shards).toHaveLength(6);
       const totalSpecs = shards.reduce((sum, s) => sum + s.specCount, 0);
-      expect(totalSpecs).toBe(76);
+      const expectedSpecs = E2E_SLICES.reduce((sum, s) => sum + s.specs.length, 0);
+      expect(totalSpecs).toBe(expectedSpecs);
       const maxSpecs = Math.max(...shards.map((s) => s.specCount));
       const minSpecs = Math.min(...shards.map((s) => s.specCount));
       expect(maxSpecs - minSpecs).toBeLessThanOrEqual(3);

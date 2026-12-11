@@ -1780,3 +1780,165 @@ describe('Interactive control disabled state and Slider live preview', () => {
   });
  });
 });
+describe('Stack and Flex layout rendering', () => {
+ let runtime: ReturnType<typeof generateWikiPageAppRenderer>;
+
+ beforeEach(() => {
+  runtime = generateWikiPageAppRenderer(null, {
+   setState: () => {},
+   toAssistant: () => {},
+   openUrl: () => {},
+   rerun: () => {},
+  });
+ });
+
+ describe('when rendering Stack with align, justify, and wrap', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    'voiceBtn = MicButton("Dictate")',
+    's = Stack([voiceBtn], "horizontal", "sm", "center", "center", true)',
+    'root = Card("Pantry", [s])',
+   ].join('\n'), {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should emit data-direction horizontal', () => {
+   expect(stackEl?.dataset['direction']).to.equal('horizontal');
+  });
+
+  it('should emit data-align center', () => {
+   expect(stackEl?.dataset['align']).to.equal('center');
+  });
+
+  it('should emit data-justify center', () => {
+   expect(stackEl?.dataset['justify']).to.equal('center');
+  });
+
+  it('should emit data-wrap wrap', () => {
+   expect(stackEl?.dataset['wrap']).to.equal('wrap');
+  });
+
+  it('should resolve sm gap token to 4px', () => {
+   expect(stackEl?.style.gap).to.equal('4px');
+  });
+ });
+
+ describe('when rendering Stack with wrap set to false', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    's = Stack([Text("a"), Text("b")], "horizontal", "md", "start", "between", false)',
+    'root = Card("Row", [s])',
+   ].join('\n'), {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should emit data-wrap nowrap', () => {
+   expect(stackEl?.dataset['wrap']).to.equal('nowrap');
+  });
+
+  it('should emit data-justify between', () => {
+   expect(stackEl?.dataset['justify']).to.equal('between');
+  });
+ });
+
+ describe('when rendering Stack without align, justify, or wrap', () => {
+  let stackEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Default", Stack([Text("a")]))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   stackEl = el.querySelector<HTMLElement>('.wiki-page-app-stack');
+  });
+
+  it('should omit data-align', () => {
+   expect(stackEl?.hasAttribute('data-align')).to.be.false;
+  });
+
+  it('should omit data-justify', () => {
+   expect(stackEl?.hasAttribute('data-justify')).to.be.false;
+  });
+
+  it('should omit data-wrap', () => {
+   expect(stackEl?.hasAttribute('data-wrap')).to.be.false;
+  });
+ });
+
+ describe('when rendering Flex with defaults', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Row", Flex([Button("Shop"), Button("Restocked")]))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should render the flex container', () => {
+   expect(flexEl).to.exist;
+  });
+
+  it('should default data-direction to row', () => {
+   expect(flexEl?.dataset['direction']).to.equal('row');
+  });
+
+  it('should default data-wrap to wrap', () => {
+   expect(flexEl?.dataset['wrap']).to.equal('wrap');
+  });
+
+  it('should render both child buttons', () => {
+   expect(flexEl?.querySelectorAll('button.wiki-page-app-button')).to.have.lengthOf(2);
+  });
+ });
+
+ describe('when rendering Flex with explicit alignment, justify, nowrap, and column direction', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render(
+    'root = Card("Col", Flex([Text("One"), Badge("Two")], "lg", "end", "around", false, "column"))',
+    {},
+   );
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should emit data-direction column', () => {
+   expect(flexEl?.dataset['direction']).to.equal('column');
+  });
+
+  it('should emit data-align end', () => {
+   expect(flexEl?.dataset['align']).to.equal('end');
+  });
+
+  it('should emit data-justify around', () => {
+   expect(flexEl?.dataset['justify']).to.equal('around');
+  });
+
+  it('should emit data-wrap nowrap', () => {
+   expect(flexEl?.dataset['wrap']).to.equal('nowrap');
+  });
+
+  it('should resolve lg gap token to 16px', () => {
+   expect(flexEl?.style.gap).to.equal('16px');
+  });
+ });
+
+ describe('when rendering Flex with a single non-array child', () => {
+  let flexEl: HTMLElement | null;
+
+  beforeEach(async () => {
+   const rendered = runtime.render('root = Card("Solo", Flex(Button("Go"), "sm", "center", "center"))', {});
+   const el = await fixture<HTMLElement>(rendered.template as never);
+   flexEl = el.querySelector<HTMLElement>('.wiki-page-app-flex');
+  });
+
+  it('should render the single child button', () => {
+   expect(flexEl?.querySelectorAll('button.wiki-page-app-button')).to.have.lengthOf(1);
+  });
+ });
+});

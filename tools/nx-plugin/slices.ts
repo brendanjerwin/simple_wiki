@@ -66,6 +66,7 @@ export const E2E_SLICES: readonly E2ESlice[] = [
       'page-app-components-core7.spec.ts',
       'page-app-components-dialog-toast.spec.ts',
       'page-app-components-drawer.spec.ts',
+      'page-app-components-flex-stack.spec.ts',
       'page-app-components-image.spec.ts',
     ],
     frontendPatterns: [

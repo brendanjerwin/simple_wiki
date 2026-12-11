@@ -83,6 +83,81 @@ export const wikiPageAppDesignSystem = css`
     align-items: center;
   }
 
+  /* ── Flex (non-collapsing flexbox container, wiki-core@8) ─────────── */
+  /* Unlike a plain horizontal Stack (which collapses to a column below 520px
+     when wrap and justify are omitted), Flex stays in its declared direction
+     on mobile and wraps only when children overflow the container width. */
+  .wiki-page-app-flex {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .wiki-page-app-flex[data-direction='column'] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* Let explicit container alignment and non-collapsing horizontal rows
+     override child align-self: flex-start defaults (Button, Badge, Tooltip,
+     WikiLink, SegmentedControl, Stepper). */
+  .wiki-page-app-stack[data-align] > *,
+  .wiki-page-app-stack[data-direction='horizontal'][data-wrap] > *,
+  .wiki-page-app-stack[data-direction='horizontal'][data-justify] > *,
+  .wiki-page-app-flex[data-direction='row'] > *,
+  .wiki-page-app-flex[data-align] > * {
+    align-self: auto;
+  }
+
+  .wiki-page-app-stack[data-align='start'],
+  .wiki-page-app-flex[data-align='start'] {
+    align-items: flex-start;
+  }
+  .wiki-page-app-stack[data-align='center'],
+  .wiki-page-app-flex[data-align='center'] {
+    align-items: center;
+  }
+  .wiki-page-app-stack[data-align='end'],
+  .wiki-page-app-flex[data-align='end'] {
+    align-items: flex-end;
+  }
+  .wiki-page-app-stack[data-align='stretch'],
+  .wiki-page-app-flex[data-align='stretch'] {
+    align-items: stretch;
+  }
+
+  .wiki-page-app-stack[data-justify='start'],
+  .wiki-page-app-flex[data-justify='start'] {
+    justify-content: flex-start;
+  }
+  .wiki-page-app-stack[data-justify='center'],
+  .wiki-page-app-flex[data-justify='center'] {
+    justify-content: center;
+  }
+  .wiki-page-app-stack[data-justify='end'],
+  .wiki-page-app-flex[data-justify='end'] {
+    justify-content: flex-end;
+  }
+  .wiki-page-app-stack[data-justify='between'],
+  .wiki-page-app-flex[data-justify='between'] {
+    justify-content: space-between;
+  }
+  .wiki-page-app-stack[data-justify='around'],
+  .wiki-page-app-flex[data-justify='around'] {
+    justify-content: space-around;
+  }
+
+  .wiki-page-app-stack[data-wrap='wrap'],
+  .wiki-page-app-flex[data-wrap='wrap'] {
+    flex-wrap: wrap;
+  }
+  .wiki-page-app-stack[data-wrap='nowrap'],
+  .wiki-page-app-flex[data-wrap='nowrap'] {
+    flex-wrap: nowrap;
+  }
+
   .wiki-page-app-text {
     margin: 0;
     font-size: 0.95rem;
@@ -1576,8 +1651,10 @@ export const wikiPageAppDesignSystem = css`
     .wiki-page-app-span {
       grid-column: auto !important;
     }
-     .wiki-page-app-stack[data-direction='horizontal'] {
+     .wiki-page-app-stack[data-direction='horizontal']:not([data-wrap]):not([data-justify]) {
        flex-direction: column;
+     }
+     .wiki-page-app-stack[data-direction='horizontal']:not([data-wrap]):not([data-justify]):not([data-align]) {
        align-items: stretch;
      }
      .wiki-page-app-action-bar,
