@@ -16,12 +16,23 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+// pageExistingAtomicModifier supports atomic read-modify-write of an existing
+// page without creating missing pages or performing a separate pre-read.
+type pageExistingAtomicModifier interface {
+	ModifyExistingFrontMatterAndMarkdown(identifier wikipage.PageIdentifier, modifier func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), identity wikipage.Identity) error
+}
+
 // computeFrontmatterHash returns a canonical sha256 hash over user-visible
 // frontmatter using the same TOML serialization as disk persistence (excluding
 // identifier and reserved top-level namespaces so wiki.page_app_state writes
 // never invalidate frontmatter OCC handles, and nil keys match TOML round-trips).
 func computeFrontmatterHash(fm map[string]any) string {
-	filtered := filterIdentifierKey(fm)
+	return computeFilteredFrontmatterHash(filterIdentifierKey(fm))
+}
+
+// computeFilteredFrontmatterHash hashes an already-filtered user-visible
+// frontmatter map without allocating a second filtered copy.
+func computeFilteredFrontmatterHash(filtered map[string]any) string {
 	if len(filtered) == 0 {
 		filtered = map[string]any{}
 	}
@@ -180,16 +191,17 @@ func removeAtPathFromSlice(v []any, component *apiv1.PathComponent, remainingPat
 
 // GetFrontmatter implements the GetFrontmatter RPC.
 func (s *Server) GetFrontmatter(ctx context.Context, req *apiv1.GetFrontmatterRequest) (resp *apiv1.GetFrontmatterResponse, err error) {
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); authErr != nil {
-		return nil, authErr
-	}
+	pageID := wikipage.PageIdentifier(req.Page)
 	var fm map[string]any
-	_, fm, err = s.pageReaderMutator.ReadFrontMatter(wikipage.PageIdentifier(req.Page))
+	_, fm, err = s.pageReaderMutator.ReadFrontMatter(pageID)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, status.Errorf(codes.NotFound, pageNotFoundErrFmt, req.Page)
 		}
 		return nil, status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, err)
+	}
+	if authErr := checkAuthorized(ctx, pageID, fm); authErr != nil {
+		return nil, authErr
 	}
 
 	// Filter out the identifier key from the response
@@ -203,12 +215,13 @@ func (s *Server) GetFrontmatter(ctx context.Context, req *apiv1.GetFrontmatterRe
 
 	return &apiv1.GetFrontmatterResponse{
 		Frontmatter: structFm,
-		VersionHash: computeFrontmatterHash(fm),
+		VersionHash: computeFilteredFrontmatterHash(filteredFm),
 	}, nil
 }
 
 // modifyFrontmatter runs mutate against the page's current frontmatter inside
-// the page store's per-page lock, passing the markdown through untouched.
+// the page store's per-page lock, enforcing system-page and authorization guards
+// in-lock and passing the markdown through untouched.
 //
 // The lock spans the read as well as the write, so the map that is written
 // back is always the map the mutation was applied to. Reading the frontmatter,
@@ -217,26 +230,85 @@ func (s *Server) GetFrontmatter(ctx context.Context, req *apiv1.GetFrontmatterRe
 // lost-update class behind issue #1404 (appended checklist items vanishing
 // with no tombstone).
 //
-// mutate returns the frontmatter to persist. If it returns an error the page
-// is left untouched and the error is passed through unchanged, so handlers can
-// surface their own gRPC codes.
+// runFrontmatterMutation wraps guard + mutate execution inside a storage
+// callback and normalizes callback, read, and write error codes.
+func (s *Server) runFrontmatterMutation(
+	ctx context.Context,
+	page string,
+	mutate func(wikipage.FrontMatter) (wikipage.FrontMatter, error),
+	exec func(wikipage.PageIdentifier, func(wikipage.FrontMatter, wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error), wikipage.Identity) error,
+	mapReadErr func(error) error,
+) error {
+	pageID := wikipage.PageIdentifier(page)
+	var (
+		callbackInvoked bool
+		callbackErr     error
+	)
+	err := exec(pageID, func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+		callbackInvoked = true
+		if guardErr := checkUserMutableAndAuthorized(ctx, pageID, fm); guardErr != nil {
+			callbackErr = guardErr
+			return nil, "", guardErr
+		}
+		next, mutateErr := mutate(fm)
+		if mutateErr != nil {
+			callbackErr = mutateErr
+			return nil, "", mutateErr
+		}
+		return next, md, nil
+	}, tailscale.IdentityFromContext(ctx))
+	if callbackErr != nil {
+		return callbackErr
+	}
+	if err != nil {
+		if !callbackInvoked {
+			return mapReadErr(err)
+		}
+		return status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, err)
+	}
+	s.notifyPageDataChangedIfStoreSilent(pageID)
+	return nil
+}
+
+// Guard or mutate errors are returned directly with their gRPC status codes;
+// storage write errors are wrapped as codes.Internal.
 func (s *Server) modifyFrontmatter(ctx context.Context, page string, mutate func(wikipage.FrontMatter) (wikipage.FrontMatter, error)) error {
 	atomicMod, amErr := requirePageAtomicModifier(s.pageReaderMutator)
 	if amErr != nil {
 		return amErr
 	}
+	return s.runFrontmatterMutation(ctx, page, mutate, atomicMod.ModifyFrontMatterAndMarkdown, func(err error) error {
+		return status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, err)
+	})
+}
 
-	err := atomicMod.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
-		next, err := mutate(fm)
-		if err != nil {
-			return nil, "", err
-		}
-		return next, md, nil
-	}, tailscale.IdentityFromContext(ctx))
-	if err == nil {
-		s.notifyPageDataChanged(wikipage.PageIdentifier(page))
+// modifyExistingFrontmatter runs mutate against an existing page's frontmatter
+// inside the per-page lock without creating missing pages or performing
+// redundant pre-reads when the backing store implements pageExistingAtomicModifier.
+func (s *Server) modifyExistingFrontmatter(ctx context.Context, page string, mutate func(wikipage.FrontMatter) (wikipage.FrontMatter, error)) error {
+	if existingMod, ok := s.pageReaderMutator.(pageExistingAtomicModifier); ok {
+		return s.runFrontmatterMutation(ctx, page, mutate, existingMod.ModifyExistingFrontMatterAndMarkdown, func(err error) error {
+			if os.IsNotExist(err) {
+				return status.Errorf(codes.NotFound, pageNotFoundErrFmt, page)
+			}
+			return status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, err)
+		})
 	}
-	return err
+
+	// Fallback for stores/mocks that only implement ModifyFrontMatterAndMarkdown:
+	// verify existence once so missing pages fail with NotFound instead of creating a page.
+	pageID := wikipage.PageIdentifier(page)
+	_, existingFM, readErr := s.pageReaderMutator.ReadFrontMatter(pageID)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return status.Errorf(codes.NotFound, pageNotFoundErrFmt, page)
+		}
+		return status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, readErr)
+	}
+	if guardErr := checkUserMutableAndAuthorized(ctx, pageID, existingFM); guardErr != nil {
+		return guardErr
+	}
+	return s.modifyFrontmatter(ctx, page, mutate)
 }
 
 // MergeFrontmatter implements the MergeFrontmatter RPC.
@@ -253,13 +325,6 @@ func (s *Server) MergeFrontmatter(ctx context.Context, req *apiv1.MergeFrontmatt
 		}
 	}
 
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); guardErr != nil {
-		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); authErr != nil {
-		return nil, authErr
-	}
-
 	var mergedFm map[string]any
 	err = s.modifyFrontmatter(ctx, req.Page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
 		mergedFm = map[string]any(current)
@@ -272,7 +337,7 @@ func (s *Server) MergeFrontmatter(ctx context.Context, req *apiv1.MergeFrontmatt
 		return wikipage.FrontMatter(mergedFm), nil
 	})
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, err)
+		return nil, err
 	}
 
 	// Filter out the identifier key from the response
@@ -300,13 +365,6 @@ func (s *Server) ReplaceFrontmatter(ctx context.Context, req *apiv1.ReplaceFront
 		fm[identifierKey] = req.Page
 	}
 
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); guardErr != nil {
-		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); authErr != nil {
-		return nil, authErr
-	}
-
 	err = s.modifyFrontmatter(ctx, req.Page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
 		if fm == nil {
 			return nil, nil
@@ -317,7 +375,7 @@ func (s *Server) ReplaceFrontmatter(ctx context.Context, req *apiv1.ReplaceFront
 		return wikipage.FrontMatter(fm), nil
 	})
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, err)
+		return nil, err
 	}
 
 	// Return the frontmatter without the identifier key
@@ -355,52 +413,27 @@ func (s *Server) RemoveKeyAtPath(ctx context.Context, req *apiv1.RemoveKeyAtPath
 		return nil, reservedNamespaceError(reserved)
 	}
 
-	if guardErr := requireUserMutable(s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); guardErr != nil {
-		return nil, guardErr
-	}
-	if authErr := requireAuthorized(ctx, s.pageReaderMutator, wikipage.PageIdentifier(req.Page)); authErr != nil {
-		return nil, authErr
-	}
-
-	// The read is a precondition only: RemoveKeyAtPath fails with NotFound on a
-	// missing page, and the atomic modifier would otherwise create one. The
-	// mutation itself runs inside the page lock.
-	if _, _, readErr := s.pageReaderMutator.ReadFrontMatter(wikipage.PageIdentifier(req.Page)); readErr != nil {
-		if os.IsNotExist(readErr) {
-			return nil, status.Errorf(codes.NotFound, pageNotFoundErrFmt, req.Page)
-		}
-		return nil, status.Errorf(codes.Internal, failedToReadFrontmatterErrFmt, readErr)
-	}
-
-	var (
-		updatedFm map[string]any
-		removeErr error
-	)
-	err := s.modifyFrontmatter(ctx, req.Page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
+	var updatedFm map[string]any
+	err := s.modifyExistingFrontmatter(ctx, req.Page, func(current wikipage.FrontMatter) (wikipage.FrontMatter, error) {
 		base := map[string]any(current)
 		if base == nil {
 			// Attempting to remove from a non-existent frontmatter. The path will not be found.
 			base = make(map[string]any)
 		}
 
-		updated, err := removeAtPath(base, req.GetKeyPath())
-		if err != nil {
-			removeErr = err
-			return nil, err
+		updated, removeErr := removeAtPath(base, req.GetKeyPath())
+		if removeErr != nil {
+			return nil, removeErr
 		}
 		asMap, ok := updated.(map[string]any)
 		if !ok {
-			removeErr = status.Error(codes.Internal, "remove key at path produced a non-map frontmatter")
-			return nil, removeErr
+			return nil, status.Error(codes.Internal, "remove key at path produced a non-map frontmatter")
 		}
 		updatedFm = asMap
 		return wikipage.FrontMatter(updatedFm), nil
 	})
-	if removeErr != nil {
-		return nil, removeErr
-	}
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, failedToWriteFrontmatterErrFmt, err)
+		return nil, err
 	}
 
 	// Filter out the identifier key from the response

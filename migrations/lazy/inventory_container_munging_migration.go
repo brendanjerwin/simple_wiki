@@ -1,6 +1,7 @@
 package lazy
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -20,33 +21,50 @@ func (*InventoryContainerMungingMigration) SupportedTypes() []FrontmatterType {
 }
 
 func (*InventoryContainerMungingMigration) AppliesTo(content []byte) bool {
-	// Extract frontmatter using existing helper
-	frontmatter := extractTOMLFrontmatter(content)
-	if frontmatter == "" {
+	fm := extractTOMLFrontmatterBytes(content)
+	if len(fm) == 0 || !bytes.Contains(fm, inventoryKeyBytes) || !bytes.Contains(fm, containerKeyBytes) {
 		return false
 	}
 
-	// Parse TOML to check for inventory.container
+	if line, found, ambiguous := extractTableKeyLine(fm, inventoryKeyBytes, containerKeyBytes); !ambiguous {
+		if !found {
+			return false
+		}
+		var lineData map[string]any
+		if err := toml.Unmarshal(line, &lineData); err == nil {
+			container, ok := lineData[containerFieldKey].(string)
+			if !ok {
+				return false
+			}
+			munged, mungeErr := wikiidentifiers.MungeIdentifier(container)
+			if mungeErr != nil || container == munged {
+				return false
+			}
+		}
+	}
+
+	return appliesInventoryContainerMungingFull(fm)
+}
+
+func appliesInventoryContainerMungingFull(fm []byte) bool {
 	var data map[string]any
-	if err := toml.Unmarshal([]byte(frontmatter), &data); err != nil {
+	if err := toml.Unmarshal(fm, &data); err != nil {
 		return false
 	}
 
-	// Check if inventory.container exists and needs munging
-	inventory, ok := data["inventory"].(map[string]any)
+	inventory, ok := data[inventoryFieldKey].(map[string]any)
 	if !ok {
 		return false
 	}
 
-	container, ok := inventory["container"].(string)
+	container, ok := inventory[containerFieldKey].(string)
 	if !ok {
 		return false
 	}
 
-	// Apply if the container value is different when munged
 	munged, err := wikiidentifiers.MungeIdentifier(container)
 	if err != nil {
-		return false // Cannot munge, skip migration
+		return false
 	}
 	return container != munged
 }
@@ -68,12 +86,12 @@ func (*InventoryContainerMungingMigration) Apply(content []byte) ([]byte, error)
 	}
 
 	// Check if inventory.container exists
-	inventory, ok := data["inventory"].(map[string]any)
+	inventory, ok := data[inventoryFieldKey].(map[string]any)
 	if !ok {
 		return content, nil // No inventory section
 	}
 
-	container, ok := inventory["container"].(string)
+	container, ok := inventory[containerFieldKey].(string)
 	if !ok {
 		return content, nil // No container field
 	}
@@ -88,7 +106,7 @@ func (*InventoryContainerMungingMigration) Apply(content []byte) ([]byte, error)
 	}
 
 	// Update the container value
-	inventory["container"] = munged
+	inventory[containerFieldKey] = munged
 
 	// Marshal back to TOML
 	newFrontmatterBytes, err := toml.Marshal(data)

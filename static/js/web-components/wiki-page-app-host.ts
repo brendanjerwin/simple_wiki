@@ -529,7 +529,7 @@ export class WikiPageAppHost extends LitElement {
    if (this.queryPageUnsubs.has(key)) continue;
    const unsub = this.dataWatchBus.subscribe(
     rawPage,
-    () => { this.scheduleQueryRefreshForPage(key); },
+    (_hash, immediate) => { this.scheduleQueryRefreshForPage(key, immediate); },
     (watchPage, signal) => this.pageAppClient.watchPageApp(
      create(WatchPageAppRequestSchema, { page: watchPage }),
      { signal },
@@ -572,7 +572,7 @@ export class WikiPageAppHost extends LitElement {
   }, WikiPageAppHost.SITE_REFRESH_DEBOUNCE_MS);
  }
 
- private scheduleQueryRefreshForPage(changedPageKey: string): void {
+ private scheduleQueryRefreshForPage(changedPageKey: string, immediate = false): void {
   if (this.runtime == null || !this.isConnected) return;
   let matched = false;
   for (const query of this.runtime.getActiveQueries()) {
@@ -587,14 +587,23 @@ export class WikiPageAppHost extends LitElement {
 
   if (this.queryRefreshDebounceTimer !== null) {
    window.clearTimeout(this.queryRefreshDebounceTimer);
+   this.queryRefreshDebounceTimer = null;
+  }
+  if (immediate) {
+   this.flushPendingQueryRefreshes();
+   return;
   }
   this.queryRefreshDebounceTimer = window.setTimeout(() => {
    this.queryRefreshDebounceTimer = null;
-   if (this.runtime == null || !this.isConnected || this.pendingRefreshQueryIds.size === 0) return;
-   const ids = [...this.pendingRefreshQueryIds];
-   this.pendingRefreshQueryIds.clear();
-   this.runtime.refetch(ids);
+   this.flushPendingQueryRefreshes();
   }, WikiPageAppHost.QUERY_REFRESH_DEBOUNCE_MS);
+ }
+
+ private flushPendingQueryRefreshes(): void {
+  if (this.runtime == null || !this.isConnected || this.pendingRefreshQueryIds.size === 0) return;
+  const ids = [...this.pendingRefreshQueryIds];
+  this.pendingRefreshQueryIds.clear();
+  this.runtime.refetch(ids);
  }
 
  private clearFlushDebounce(): void {
@@ -1013,7 +1022,7 @@ export class WikiPageAppHost extends LitElement {
    this.page,
    qualifiedToolId,
    args,
-   (mutatedPage) => { this.dataWatchBus.publish(mutatedPage); },
+   (mutatedPage) => { this.dataWatchBus.publishLocalMutation(mutatedPage); },
   ));
  }
 

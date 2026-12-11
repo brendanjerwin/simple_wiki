@@ -1,6 +1,7 @@
 package lazy
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -20,28 +21,45 @@ func (*IdentifierMungingMigration) SupportedTypes() []FrontmatterType {
 }
 
 func (*IdentifierMungingMigration) AppliesTo(content []byte) bool {
-	// Extract frontmatter using existing helper
-	frontmatter := extractTOMLFrontmatter(content)
-	if frontmatter == "" {
+	fm := extractTOMLFrontmatterBytes(content)
+	if len(fm) == 0 || !bytes.Contains(fm, identifierKeyBytes) {
 		return false
 	}
 
-	// Parse TOML to check for identifier
+	if line, found, ambiguous := extractTopLevelKeyLine(fm, identifierKeyBytes); !ambiguous {
+		if !found {
+			return false
+		}
+		var lineData map[string]any
+		if err := toml.Unmarshal(line, &lineData); err == nil {
+			identifier, ok := lineData[identifierFieldKey].(string)
+			if !ok {
+				return false
+			}
+			munged, mungeErr := wikiidentifiers.MungeIdentifier(identifier)
+			if mungeErr != nil || identifier == munged {
+				return false
+			}
+		}
+	}
+
+	return appliesIdentifierMungingFull(fm)
+}
+
+func appliesIdentifierMungingFull(fm []byte) bool {
 	var data map[string]any
-	if err := toml.Unmarshal([]byte(frontmatter), &data); err != nil {
+	if err := toml.Unmarshal(fm, &data); err != nil {
 		return false
 	}
 
-	// Check if identifier exists and needs munging
-	identifier, ok := data["identifier"].(string)
+	identifier, ok := data[identifierFieldKey].(string)
 	if !ok {
 		return false
 	}
 
-	// Apply if the identifier value is different when munged
 	munged, err := wikiidentifiers.MungeIdentifier(identifier)
 	if err != nil {
-		return false // Cannot munge, skip migration
+		return false
 	}
 	return identifier != munged
 }
@@ -63,7 +81,7 @@ func (*IdentifierMungingMigration) Apply(content []byte) ([]byte, error) {
 	}
 
 	// Check if identifier exists
-	identifier, ok := data["identifier"].(string)
+	identifier, ok := data[identifierFieldKey].(string)
 	if !ok {
 		return content, nil // No identifier field
 	}
@@ -78,7 +96,7 @@ func (*IdentifierMungingMigration) Apply(content []byte) ([]byte, error) {
 	}
 
 	// Update the identifier value
-	data["identifier"] = munged
+	data[identifierFieldKey] = munged
 
 	// Marshal back to TOML
 	newFrontmatterBytes, err := toml.Marshal(data)

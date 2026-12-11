@@ -300,9 +300,43 @@ func getPageAppStamps(fm wikipage.FrontMatter) (map[string]any, bool) {
 	return pageApp, true
 }
 
+// frontmatterAndMarkdownReader reads both frontmatter and markdown in a single
+// disk read and TOML parse. Implemented by *server.Site and *pagestore.Store.
+type frontmatterAndMarkdownReader interface {
+	ReadFrontMatterAndMarkdown(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error)
+}
+
+func (a *pageAppMutator) readFrontMatterAndMarkdown(page wikipage.PageIdentifier) (wikipage.FrontMatter, wikipage.Markdown, error) {
+	if combined, ok := a.pages.(frontmatterAndMarkdownReader); ok {
+		_, fm, md, err := combined.ReadFrontMatterAndMarkdown(page)
+		return fm, md, err
+	}
+	_, md, mdErr := a.pages.ReadMarkdown(page)
+	if mdErr != nil {
+		return nil, "", mdErr
+	}
+	_, fm, fmErr := a.pages.ReadFrontMatter(page)
+	if fmErr != nil {
+		return nil, "", fmErr
+	}
+	return fm, md, nil
+}
+
 // getCurrentPageApp reads the current page app (source + stamps) from a
 // page. found=false when the page exists but has no page app.
 func (a *pageAppMutator) getCurrentPageApp(page wikipage.PageIdentifier) (source string, stamps map[string]any, found bool, err error) {
+	if combined, ok := a.pages.(frontmatterAndMarkdownReader); ok {
+		_, fm, markdown, readErr := combined.ReadFrontMatterAndMarkdown(page)
+		if readErr != nil {
+			return "", nil, false, readErr
+		}
+		source, _, found = splitPageAppBody(string(markdown))
+		if !found {
+			return "", nil, false, nil
+		}
+		stamps, _ = getPageAppStamps(fm)
+		return source, stamps, found, nil
+	}
 	_, markdown, err := a.pages.ReadMarkdown(page)
 	if err != nil {
 		return "", nil, false, err
@@ -332,19 +366,12 @@ func (a *pageAppMutator) requirePageAppAccess(ctx context.Context, page wikipage
 // excluding wiki.page_app_state) used by WatchPageApp DATA_CHANGED events so
 // app-state flushes never trigger spurious query refetches.
 func (a *pageAppMutator) readDataVersionHash(page wikipage.PageIdentifier) (string, bool, error) {
-	_, markdown, mdErr := a.pages.ReadMarkdown(page)
-	if mdErr != nil {
-		if os.IsNotExist(mdErr) {
+	fm, markdown, err := a.readFrontMatterAndMarkdown(page)
+	if err != nil {
+		if os.IsNotExist(err) {
 			return "", false, nil
 		}
-		return "", false, mdErr
-	}
-	_, fm, fmErr := a.pages.ReadFrontMatter(page)
-	if fmErr != nil {
-		if os.IsNotExist(fmErr) {
-			return "", false, nil
-		}
-		return "", false, fmErr
+		return "", false, err
 	}
 	return computePageHash(fm, markdown), true, nil
 }
@@ -370,6 +397,18 @@ func newPageAppMutator(pages wikipage.PageReaderMutator) *pageAppMutator {
 		dataWatch:  newWatcherRegistry[pageDataSignal](),
 		siteWatch:  newSiteWatcherRegistry(),
 	}
+}
+
+// notifyPageDataChangedIfStoreSilent invokes notifyPageDataChanged only when
+// the backing store is NOT itself the registered PageChangeSubscriber. When
+// pagestore/Site is wired via WithPageChangeSubscriber, Store already fires
+// notifyPageDataChanged after every persisted write, so calling it again here
+// would duplicate watcher disk reads and TOML parses.
+func (s *Server) notifyPageDataChangedIfStoreSilent(page wikipage.PageIdentifier) {
+	if s.pageStoreNotifiesChanges {
+		return
+	}
+	s.notifyPageDataChanged(page)
 }
 
 // notifyPageDataChanged wakes active WatchPageApp and WatchSiteChanges streams
@@ -1470,7 +1509,7 @@ func (s *Server) modifyMarkdownWithPageAppFunnelCtx(
 	if progEvent != nil {
 		mut.progWatch.publish(page, progEvent)
 	}
-	s.notifyPageDataChanged(page)
+	s.notifyPageDataChangedIfStoreSilent(page)
 	return finalFM, nil
 }
 

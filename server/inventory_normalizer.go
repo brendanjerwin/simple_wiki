@@ -62,17 +62,15 @@ func NewInventoryNormalizer(deps InventoryNormalizationDependencies, logger logg
 func (n *InventoryNormalizer) NormalizePage(pageID wikipage.PageIdentifier) (*NormalizeResult, error) {
 	result := &NormalizeResult{}
 
-	// Step 1: Ensure is_container is set if page has items
-	if err := n.ensureIsContainerField(pageID); err != nil {
+	// Step 1: Ensure is_container is set if page has items and capture the
+	// munged items in the same atomic read so we don't re-lock and re-parse
+	// the page via GetContainerItems.
+	items, err := n.ensureIsContainerFieldAndItems(pageID)
+	if err != nil {
 		return nil, fmt.Errorf("failed to ensure is_container for page %s: %w", pageID, err)
 	}
 
 	// Step 2: Create missing item pages
-	items, err := n.GetContainerItems(pageID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get container items for %s: %w", pageID, err)
-	}
-
 	containerIDStr := string(pageID)
 	for _, itemID := range items {
 		// Check if page exists
@@ -99,15 +97,25 @@ func (n *InventoryNormalizer) NormalizePage(pageID wikipage.PageIdentifier) (*No
 }
 
 // ensureIsContainerField sets is_container = true if the page has inventory.items.
+func (n *InventoryNormalizer) ensureIsContainerField(pageID wikipage.PageIdentifier) error {
+	_, err := n.ensureIsContainerFieldAndItems(pageID)
+	return err
+}
+
+// ensureIsContainerFieldAndItems sets is_container = true if the page has inventory.items,
+// and returns the munged item identifiers discovered during that single atomic read.
 // Uses ModifyFrontMatterAndMarkdown to perform the read-modify-write atomically
 // under the page lock, preventing TOCTOU races with concurrent writers.
-func (n *InventoryNormalizer) ensureIsContainerField(pageID wikipage.PageIdentifier) error {
+func (n *InventoryNormalizer) ensureIsContainerFieldAndItems(pageID wikipage.PageIdentifier) ([]string, error) {
 	modifier, ok := n.deps.(inventoryNormalizerPageModifier)
 	if !ok {
-		return errors.New("page store does not support atomic frontmatter modification")
+		return nil, errors.New("page store does not support atomic frontmatter modification")
 	}
 
-	var updated bool
+	var (
+		updated        bool
+		containerItems []string
+	)
 	err := modifier.ModifyFrontMatterAndMarkdown(pageID, func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
 		if fm == nil {
 			return nil, md, errInventorySkipWrite // page does not exist
@@ -130,6 +138,7 @@ func (n *InventoryNormalizer) ensureIsContainerField(pageID wikipage.PageIdentif
 		if len(items) == 0 {
 			return fm, md, errInventorySkipWrite // Empty items — no-op
 		}
+		containerItems = items
 
 		if isContainer, ok := inventoryData["is_container"].(bool); ok && isContainer {
 			return fm, md, errInventorySkipWrite // Already set — no-op
@@ -141,16 +150,16 @@ func (n *InventoryNormalizer) ensureIsContainerField(pageID wikipage.PageIdentif
 	}, wikipage.AnonymousIdentity)
 
 	if errors.Is(err, errInventorySkipWrite) {
-		return nil
+		return containerItems, nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to write frontmatter: %w", err)
+		return nil, fmt.Errorf("failed to write frontmatter: %w", err)
 	}
 
 	if updated {
 		n.logger.Info("Set is_container = true for page: %s", pageID)
 	}
-	return nil
+	return containerItems, nil
 }
 
 // GetContainerItems gets items listed in a container's inventory.items array.

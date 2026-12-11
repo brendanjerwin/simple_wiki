@@ -17,6 +17,37 @@ import (
 // the change can be made in a way that survives upgrades.
 const systemPageRedirect = "page %q is a system page and cannot be edited via the API; it is sourced from the wiki binary — open an issue or pull request upstream to propose changes"
 
+// checkUserMutable enforces the system-page mutation guard on already-loaded
+// frontmatter without issuing an additional disk read.
+func checkUserMutable(id wikipage.PageIdentifier, fm wikipage.FrontMatter) error {
+	if wikipage.IsSystemPage(fm) {
+		return status.Error(codes.FailedPrecondition, fmt.Sprintf(systemPageRedirect, string(id)))
+	}
+	return nil
+}
+
+// checkAuthorized enforces wiki.authorization rules on already-loaded
+// frontmatter without issuing an additional disk read.
+func checkAuthorized(ctx context.Context, id wikipage.PageIdentifier, fm wikipage.FrontMatter) error {
+	identity := tailscale.IdentityFromContext(ctx)
+	if authErr := wikipage.Authorize(identity, fm); authErr != nil {
+		if errors.Is(authErr, wikipage.ErrForbidden) {
+			return status.Errorf(codes.PermissionDenied, "access to %q denied by wiki.authorization rules", string(id))
+		}
+		return status.Errorf(codes.Internal, "authorization check on %q failed: %v", string(id), authErr)
+	}
+	return nil
+}
+
+// checkUserMutableAndAuthorized enforces both the system-page mutation guard
+// and wiki.authorization rules on already-loaded frontmatter.
+func checkUserMutableAndAuthorized(ctx context.Context, id wikipage.PageIdentifier, fm wikipage.FrontMatter) error {
+	if err := checkUserMutable(id, fm); err != nil {
+		return err
+	}
+	return checkAuthorized(ctx, id, fm)
+}
+
 // requireUserMutable returns nil when the page is a normal user-owned page,
 // or a `FailedPrecondition` status when the page is a system page (sourced
 // from the embedded help corpus). Pages that don't yet exist are treated as
@@ -39,10 +70,7 @@ func requireUserMutable(reader wikipage.PageReader, id wikipage.PageIdentifier) 
 		return status.Errorf(codes.Internal, "failed to read frontmatter for system-page check on %q: %v", string(id), err)
 	}
 
-	if wikipage.IsSystemPage(fm) {
-		return status.Error(codes.FailedPrecondition, fmt.Sprintf(systemPageRedirect, string(id)))
-	}
-	return nil
+	return checkUserMutable(id, fm)
 }
 
 // requireAuthorized enforces the page's wiki.authorization rules against
@@ -65,14 +93,7 @@ func requireAuthorized(ctx context.Context, reader wikipage.PageReader, id wikip
 		return status.Errorf(codes.Internal, "failed to read frontmatter for authorization check on %q: %v", string(id), err)
 	}
 
-	identity := tailscale.IdentityFromContext(ctx)
-	if authErr := wikipage.Authorize(identity, fm); authErr != nil {
-		if errors.Is(authErr, wikipage.ErrForbidden) {
-			return status.Errorf(codes.PermissionDenied, "access to %q denied by wiki.authorization rules", string(id))
-		}
-		return status.Errorf(codes.Internal, "authorization check on %q failed: %v", string(id), authErr)
-	}
-	return nil
+	return checkAuthorized(ctx, id, fm)
 }
 
 // requireUserMutableAndAuthorized enforces both the system-page mutation guard
@@ -86,16 +107,5 @@ func requireUserMutableAndAuthorized(ctx context.Context, reader wikipage.PageRe
 		return status.Errorf(codes.Internal, "failed to read frontmatter for mutation guard on %q: %v", string(id), err)
 	}
 
-	if wikipage.IsSystemPage(fm) {
-		return status.Error(codes.FailedPrecondition, fmt.Sprintf(systemPageRedirect, string(id)))
-	}
-
-	identity := tailscale.IdentityFromContext(ctx)
-	if authErr := wikipage.Authorize(identity, fm); authErr != nil {
-		if errors.Is(authErr, wikipage.ErrForbidden) {
-			return status.Errorf(codes.PermissionDenied, "access to %q denied by wiki.authorization rules", string(id))
-		}
-		return status.Errorf(codes.Internal, "authorization check on %q failed: %v", string(id), authErr)
-	}
-	return nil
+	return checkUserMutableAndAuthorized(ctx, id, fm)
 }

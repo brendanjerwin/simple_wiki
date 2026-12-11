@@ -945,6 +945,27 @@ func (s *Site) ReadMarkdown(identifier wikipage.PageIdentifier) (wikipage.PageId
 	return identifier, markdown, nil
 }
 
+// ReadFrontMatterAndMarkdown reads both frontmatter and markdown for a page
+// using a single ReadPage call and a single TOML parse.
+func (s *Site) ReadFrontMatterAndMarkdown(identifier wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error) {
+	page, err := s.ReadPage(identifier)
+	if err != nil {
+		return identifier, nil, "", fmt.Errorf(failedToOpenPageErrFmt, identifier, err)
+	}
+	if page.IsNew() {
+		return identifier, nil, "", os.ErrNotExist
+	}
+	fm, err := page.GetFrontMatter()
+	if err != nil {
+		return identifier, nil, "", err
+	}
+	md, err := page.GetMarkdown()
+	if err != nil {
+		return identifier, nil, "", err
+	}
+	return identifier, fm, md, nil
+}
+
 // DeletePage deletes a page from disk via the pagestore's soft-delete. Cron
 // registrations and index entries are cleaned up here on Site; the disk
 // operation itself is the store's responsibility.

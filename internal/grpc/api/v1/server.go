@@ -4,6 +4,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -137,29 +138,30 @@ type Server struct {
 	apiv1.UnimplementedPageAppServiceServer
 	apiv1.UnimplementedPageAppStateServiceServer
 	apiv1.UnimplementedAgentInventoryServiceServer
-	commit                  string
-	buildTime               time.Time
-	pageReaderMutator       wikipage.PageReaderMutator
-	bleveIndexQueryer       bleve.BleveIndexQueryer
-	jobQueueCoordinator     jobs.JobCoordinator
-	logger                  *lumber.ConsoleLogger
-	markdownRenderer        wikipage.MarkdownToHTMLRenderer
-	templateExecutor        wikipage.TemplateExecutor
-	frontmatterIndexQueryer wikipage.IQueryFrontmatterIndex
-	fileStorer              filestore.FileStorer
-	chatBufferManager       ChatBufferManager
-	pageOpener              wikipage.PageOpener
-	scheduledTurnDispatcher ScheduledTurnDispatcher
-	agentScheduleStore      AgentScheduleStore
-	agentTurnMaxTimeout     time.Duration
-	ToolCallPromoter        *ToolCallPromotion
-	agentChatContextStore   AgentChatContextStore
-	checklistMutator        *checklistmutator.Mutator
-	mapMutator              *mapmutator.Mutator
-	surveyMutator           *surveymutator.Mutator
-	pageAppMutator          *pageAppMutator
-	pageAppMutatorOnce      sync.Once
-	pageChangeUnsub         func()
+	commit                   string
+	buildTime                time.Time
+	pageReaderMutator        wikipage.PageReaderMutator
+	bleveIndexQueryer        bleve.BleveIndexQueryer
+	jobQueueCoordinator      jobs.JobCoordinator
+	logger                   *lumber.ConsoleLogger
+	markdownRenderer         wikipage.MarkdownToHTMLRenderer
+	templateExecutor         wikipage.TemplateExecutor
+	frontmatterIndexQueryer  wikipage.IQueryFrontmatterIndex
+	fileStorer               filestore.FileStorer
+	chatBufferManager        ChatBufferManager
+	pageOpener               wikipage.PageOpener
+	scheduledTurnDispatcher  ScheduledTurnDispatcher
+	agentScheduleStore       AgentScheduleStore
+	agentTurnMaxTimeout      time.Duration
+	ToolCallPromoter         *ToolCallPromotion
+	agentChatContextStore    AgentChatContextStore
+	checklistMutator         *checklistmutator.Mutator
+	mapMutator               *mapmutator.Mutator
+	surveyMutator            *surveymutator.Mutator
+	pageAppMutator           *pageAppMutator
+	pageAppMutatorOnce       sync.Once
+	pageChangeUnsub          func()
+	pageStoreNotifiesChanges bool
 
 	// Connector runtimes contain the polymorphic engine-path wiring
 	// used by ConnectorService. Per-kind auth collaborators remain
@@ -337,12 +339,30 @@ func (s *Server) WithPageChangeSubscriber(sub PageChangeSubscriber) *Server {
 		s.pageChangeUnsub()
 		s.pageChangeUnsub = nil
 	}
+	s.pageStoreNotifiesChanges = sameBackingStore(sub, s.pageReaderMutator)
 	if sub != nil {
 		s.pageChangeUnsub = sub.SubscribePageChanges(func(page wikipage.PageIdentifier) {
 			s.notifyPageDataChanged(page)
 		})
 	}
 	return s
+}
+
+func sameBackingStore(a, b any) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() {
+		return false
+	}
+	if va.Kind() == reflect.Pointer {
+		if va.IsNil() || vb.IsNil() {
+			return false
+		}
+		return va.Pointer() == vb.Pointer()
+	}
+	return va.Type().Comparable() && a == b
 }
 
 // WithKeepAuthVerifier wires the gpsoauth verifier used by

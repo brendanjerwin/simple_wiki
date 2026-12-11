@@ -47,7 +47,9 @@ func (r *CanonicalReader) ReadPage(id wikipage.PageIdentifier) (*wikipage.Page, 
 	if cErr != nil {
 		return nil, fmt.Errorf("canonicalize page %s: %w", p.Identifier, cErr)
 	}
-	p.Text = string(canonical)
+	if string(canonical) != p.Text {
+		p.Text = string(canonical)
+	}
 	return p, nil
 }
 
@@ -69,4 +71,26 @@ func (r *CanonicalReader) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.
 		return wikipage.PageIdentifier(p.Identifier), nil, fmt.Errorf("parse frontmatter for %s: %w", p.Identifier, fmErr)
 	}
 	return wikipage.PageIdentifier(p.Identifier), fm, nil
+}
+
+// ReadFrontMatterAndMarkdown reads and canonicalizes a page once, returning
+// both parsed frontmatter and markdown sections. Returns os.ErrNotExist when
+// the page does not exist.
+func (r *CanonicalReader) ReadFrontMatterAndMarkdown(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error) {
+	p, err := r.ReadPage(id)
+	if err != nil {
+		return id, nil, "", err
+	}
+	if p.IsNew() {
+		return id, nil, "", os.ErrNotExist
+	}
+	fm, fmErr := p.GetFrontMatter()
+	if fmErr != nil {
+		return wikipage.PageIdentifier(p.Identifier), nil, "", fmt.Errorf("parse frontmatter for %s: %w", p.Identifier, fmErr)
+	}
+	md, mdErr := p.GetMarkdown()
+	if mdErr != nil {
+		return wikipage.PageIdentifier(p.Identifier), nil, "", fmt.Errorf("parse markdown for %s: %w", p.Identifier, mdErr)
+	}
+	return wikipage.PageIdentifier(p.Identifier), fm, md, nil
 }

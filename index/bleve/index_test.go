@@ -58,6 +58,36 @@ func (m *MockPageReader) ReadMarkdown(identifier wikipage.PageIdentifier) (wikip
 	return identifier, "Mock markdown content", nil
 }
 
+type countingCombinedPageReader struct {
+	*MockPageReader
+	readFMCalls       int
+	readMDCalls       int
+	readCombinedCalls int
+}
+
+func (c *countingCombinedPageReader) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, error) {
+	c.readFMCalls++
+	return c.MockPageReader.ReadFrontMatter(id)
+}
+
+func (c *countingCombinedPageReader) ReadMarkdown(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.Markdown, error) {
+	c.readMDCalls++
+	return c.MockPageReader.ReadMarkdown(id)
+}
+
+func (c *countingCombinedPageReader) ReadFrontMatterAndMarkdown(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, wikipage.Markdown, error) {
+	c.readCombinedCalls++
+	actualID, fm, err := c.MockPageReader.ReadFrontMatter(id)
+	if err != nil {
+		return id, nil, "", err
+	}
+	_, md, err := c.MockPageReader.ReadMarkdown(actualID)
+	if err != nil {
+		return id, nil, "", err
+	}
+	return actualID, fm, md, nil
+}
+
 var _ = Describe("Index", func() {
 	var (
 		index            *bleve.Index
@@ -75,6 +105,49 @@ var _ = Describe("Index", func() {
 
 	It("should exist", func() {
 		Expect(index).NotTo(BeNil())
+	})
+
+	Describe("AddPageToIndex single-read fast path", func() {
+		When("pageReader implements ReadFrontMatterAndMarkdown", func() {
+			var (
+				combined *countingCombinedPageReader
+				results  []bleve.SearchResult
+				addErr   error
+				queryErr error
+			)
+
+			BeforeEach(func() {
+				combined = &countingCombinedPageReader{MockPageReader: NewMockPageReader()}
+				combined.AddPageWithMarkdown("pantry", wikipage.FrontMatter{
+					"identifier": "pantry",
+					"title":      "Pantry",
+				}, "Olive oil and spices")
+				fmIdx := frontmatter.NewIndex(combined)
+				bleveIdx, err := bleve.NewIndex(combined, fmIdx)
+				Expect(err).NotTo(HaveOccurred())
+
+				addErr = bleveIdx.AddPageToIndex("pantry")
+				results, queryErr = bleveIdx.Query("spices")
+			})
+
+			It("should index without error", func() {
+				Expect(addErr).NotTo(HaveOccurred())
+				Expect(queryErr).NotTo(HaveOccurred())
+				Expect(results).To(HaveLen(1))
+			})
+
+			It("should call ReadFrontMatterAndMarkdown once", func() {
+				Expect(combined.readCombinedCalls).To(Equal(1))
+			})
+
+			It("should not call separate ReadMarkdown", func() {
+				Expect(combined.readMDCalls).To(Equal(0))
+			})
+
+			It("should not call separate ReadFrontMatter", func() {
+				Expect(combined.readFMCalls).To(Equal(0))
+			})
+		})
 	})
 
 	Describe("Query", func() {
