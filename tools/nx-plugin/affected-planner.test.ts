@@ -327,6 +327,32 @@ describe('planAffected', () => {
     });
   });
 
+  describe('when GitHub Actions workflow files change', () => {
+    describe('when .github/workflows/e2e.yml changes', () => {
+      let plan: AffectedPlan;
+
+      beforeEach(() => {
+        plan = planAffected(['.github/workflows/e2e.yml'], REAL_CONTEXT);
+      });
+
+      it('should trigger all E2E slices', () => {
+        expect(plan.e2eSlices).toHaveLength(E2E_SLICES.length);
+      });
+    });
+
+    describe('when a non-E2E workflow is modified or deleted', () => {
+      let plan: AffectedPlan;
+
+      beforeEach(() => {
+        plan = planAffected(['.github/workflows/codeql.yml', '.github/workflows/removed.yml'], REAL_CONTEXT);
+      });
+
+      it('should select zero E2E slices', () => {
+        expect(plan.e2eSlices).toEqual([]);
+      });
+    });
+  });
+
   describe('when non-Go static assets change', () => {
     it('should not trigger Go linters for CSS edits', () => {
       const plan = planAffected(['static/css/default.css'], REAL_CONTEXT);
