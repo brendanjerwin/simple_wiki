@@ -1405,6 +1405,53 @@ describe('ActionBar rendering', () => {
    expect(dispatched[0]?.plan?.steps).to.have.lengthOf(1);
   });
  });
+
+ describe('when rendering ActionBar with array secondary slot and no destructive slot', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$step = 2',
+    'root = Card("Step 2", [ab])',
+    'ab = ActionBar(p, [s1, s2])',
+    'p = Button("Next", @Set($step, 3))',
+    's1 = Button("Back", @Set($step, 1), "ghost")',
+    's2 = Button("Skip", @Set($step, 3), "secondary")',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render all secondary buttons inside the secondary slot', () => {
+   expect(el.querySelectorAll('.wiki-page-app-action-bar-secondary button')).to.have.lengthOf(2);
+  });
+
+  it('should omit the destructive slot', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-destructive')).to.be.null;
+  });
+ });
+
+ describe('when rendering ActionBar with destructive only and omitted secondary', () => {
+  let el: HTMLElement;
+
+  beforeEach(async () => {
+   const rendered = runtime.render([
+    '$step = 2',
+    'root = Card("Step 2", [ab])',
+    'ab = ActionBar(p, [], d)',
+    'p = Button("Save", @Set($step, 3))',
+    'd = Button("Reset", @Set($step, 1), "danger")',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+  });
+
+  it('should render the destructive slot', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-destructive button')?.textContent?.trim()).to.equal('Reset');
+  });
+
+  it('should omit the secondary slot for an empty array', () => {
+   expect(el.querySelector('.wiki-page-app-action-bar-secondary')).to.be.null;
+  });
+ });
 });
 
 describe('Steps with stepLabels rendering', () => {
@@ -1475,6 +1522,33 @@ describe('Steps with stepLabels rendering', () => {
   it('should render the back button in the leading container', () => {
    const backBtn = el.querySelector('.wiki-page-app-steps-actions-leading button[data-variant="secondary"]');
    expect(backBtn?.textContent?.trim()).to.equal('back');
+  });
+ });
+
+ describe('when Steps provides only onBack', () => {
+  let el: HTMLElement;
+  let dispatched: PageAppActionEventDetail[];
+
+  beforeEach(async () => {
+   dispatched = [];
+   const rendered = runtime.render([
+    '$i = 3',
+    'root = Card("Routine", [s])',
+    's = Steps($i, 3, @Set($i, $i - 1))',
+   ].join('\n'), {});
+   el = await fixture<HTMLElement>(rendered.template as never);
+   el.addEventListener(PAGE_APP_ACTION_EVENT, (event) => {
+    dispatched.push((event as CustomEvent<PageAppActionEventDetail>).detail);
+   });
+   el.querySelector<HTMLButtonElement>('.wiki-page-app-steps-actions-leading button')?.click();
+  });
+
+  it('should omit the primary next container', () => {
+   expect(el.querySelector('.wiki-page-app-steps-actions-primary')).to.be.null;
+  });
+
+  it('should dispatch the back action plan', () => {
+   expect(dispatched).to.have.lengthOf(1);
   });
  });
 });

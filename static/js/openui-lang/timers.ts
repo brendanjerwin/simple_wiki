@@ -5,7 +5,7 @@
  * - `WikiPageAppCopyButton` (`<wiki-page-app-copy-button>`) — clipboard copy with confirmation
  * - `WikiPageAppToast` (`<wiki-page-app-toast>`) — toast with optional auto-dismiss timer
  */
-import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { asPlan } from './narrow.js';
 import {
@@ -17,6 +17,68 @@ import {
 
 type IntervalId = ReturnType<typeof window.setInterval>;
 type TimeoutId = ReturnType<typeof window.setTimeout>;
+
+const TICK_INTERVAL_MS = 250;
+
+/**
+ * Shared running-state synchronization, interval lifecycle, and start/pause
+ * toggle handling for ticking timer elements (`WikiPageAppStopwatch` and
+ * `WikiPageAppIntervalTimer`).
+ */
+abstract class TickingTimerElement extends LitElement {
+ @property({ type: Boolean })
+ declare running: boolean;
+
+ @state()
+ declare isRunning: boolean;
+
+ private tickIntervalId: IntervalId | undefined = undefined;
+
+ constructor() {
+  super();
+  this.running = false;
+  this.isRunning = false;
+ }
+
+ protected override willUpdate(changed: PropertyValues): void {
+  super.willUpdate(changed);
+  if (changed.has('running')) {
+   if (this.running && !this.isRunning) {
+    this.startTimer();
+   } else if (!this.running && this.isRunning) {
+    this.pauseTimer();
+   }
+  }
+ }
+
+ override disconnectedCallback(): void {
+  this.clearTick();
+  super.disconnectedCallback();
+ }
+
+ protected startTick(callback: () => void, intervalMs: number = TICK_INTERVAL_MS): void {
+  this.clearTick();
+  this.tickIntervalId = setInterval(callback, intervalMs);
+ }
+
+ protected clearTick(): void {
+  if (this.tickIntervalId !== undefined) {
+   clearInterval(this.tickIntervalId);
+   this.tickIntervalId = undefined;
+  }
+ }
+
+ protected handleToggle(): void {
+  if (this.isRunning) {
+   this.pauseTimer();
+  } else {
+   this.startTimer();
+  }
+ }
+
+ protected abstract startTimer(): void;
+ protected abstract pauseTimer(): void;
+}
 
 /** Single phase definition for IntervalTimer. */
 export interface IntervalPhase {
@@ -40,7 +102,7 @@ function dispatchPlan(target: EventTarget, planSource: unknown, value?: unknown)
  * Count-up stopwatch with Start/Pause, Lap splits, and Reset.
  * Drift-free via wall-clock timestamp accumulation.
  */
-export class WikiPageAppStopwatch extends LitElement {
+export class WikiPageAppStopwatch extends TickingTimerElement {
  static override readonly styles = css`
    :host {
      display: block;
@@ -102,9 +164,6 @@ export class WikiPageAppStopwatch extends LitElement {
  @property({ type: String })
  declare label: string;
 
- @property({ type: Boolean })
- declare running: boolean;
-
  @property({ attribute: false })
  declare onLap: unknown;
 
@@ -115,23 +174,17 @@ export class WikiPageAppStopwatch extends LitElement {
  declare elapsedSeconds: number;
 
  @state()
- declare isRunning: boolean;
-
- @state()
  declare laps: number[];
 
- private tickIntervalId: IntervalId | undefined = undefined;
  private startedAtMs = 0;
  private accumulatedMs = 0;
 
  constructor() {
   super();
   this.label = '';
-  this.running = false;
   this.onLap = undefined;
   this.onStop = undefined;
   this.elapsedSeconds = 0;
-  this.isRunning = false;
   this.laps = [];
  }
 
@@ -139,58 +192,27 @@ export class WikiPageAppStopwatch extends LitElement {
   return 'wiki-page-app-stopwatch';
  }
 
- protected override willUpdate(changed: Map<string, unknown>): void {
-  if (changed.has('running')) {
-   if (this.running && !this.isRunning) {
-    this.startTimer();
-   } else if (!this.running && this.isRunning) {
-    this.pauseTimer();
-   }
-  }
- }
-
- override disconnectedCallback(): void {
-  this.clearTick();
-  super.disconnectedCallback();
- }
-
- private clearTick(): void {
-  if (this.tickIntervalId !== undefined) {
-   clearInterval(this.tickIntervalId);
-   this.tickIntervalId = undefined;
-  }
- }
-
  private currentElapsedMs(): number {
   if (!this.isRunning) return this.accumulatedMs;
   return this.accumulatedMs + Math.max(0, Date.now() - this.startedAtMs);
  }
 
- private startTimer(): void {
+ protected override startTimer(): void {
   if (this.isRunning) return;
   this.startedAtMs = Date.now();
   this.isRunning = true;
-  this.clearTick();
-  this.tickIntervalId = setInterval(() => {
+  this.startTick(() => {
    this.elapsedSeconds = Math.floor(this.currentElapsedMs() / 1000);
-  }, 250);
+  });
  }
 
- private pauseTimer(): void {
+ protected override pauseTimer(): void {
   if (!this.isRunning) return;
   this.accumulatedMs = this.currentElapsedMs();
   this.elapsedSeconds = Math.floor(this.accumulatedMs / 1000);
   this.isRunning = false;
   this.clearTick();
   dispatchPlan(this, this.onStop, this.elapsedSeconds);
- }
-
- private handleToggle(): void {
-  if (this.isRunning) {
-   this.pauseTimer();
-  } else {
-   this.startTimer();
-  }
  }
 
  private handleLap(): void {
@@ -209,19 +231,26 @@ export class WikiPageAppStopwatch extends LitElement {
   this.laps = [];
  }
 
+ private renderLaps(): TemplateResult | typeof nothing {
+  if (this.laps.length === 0) {
+   return nothing;
+  }
+  const lapItems = this.laps.map((sec) => html`<li>${formatDurationSeconds(sec)}</li>`);
+  return html`<ol class="laps">${lapItems}</ol>`;
+ }
+
  protected override render(): TemplateResult {
   const toggleLabel = this.isRunning ? 'Pause' : 'Start';
+  const labelEl = this.label !== '' ? html`<span class="label">${this.label}</span>` : nothing;
   return html`<div class="stopwatch" role="timer" aria-live="off">
-    ${this.label !== '' ? html`<span class="label">${this.label}</span>` : nothing}
+    ${labelEl}
     <span class="readout">${formatDurationSeconds(this.elapsedSeconds)}</span>
     <div class="controls">
       <button class="primary" @click=${this.handleToggle}>${toggleLabel}</button>
       <button ?disabled=${!this.isRunning} @click=${this.handleLap}>Lap</button>
       <button ?disabled=${!this.isRunning && this.elapsedSeconds === 0 && this.laps.length === 0} @click=${this.handleReset}>Reset</button>
     </div>
-    ${this.laps.length > 0
-     ? html`<ol class="laps">${this.laps.map((sec) => html`<li>${formatDurationSeconds(sec)}</li>`)}</ol>`
-     : nothing}
+    ${this.renderLaps()}
   </div>`;
  }
 }
@@ -231,7 +260,7 @@ export class WikiPageAppStopwatch extends LitElement {
  * `{ label, seconds }` phases, auto-advancing between phases and firing
  * `onPhaseComplete` (with phase label) and `onComplete`.
  */
-export class WikiPageAppIntervalTimer extends LitElement {
+export class WikiPageAppIntervalTimer extends TickingTimerElement {
  static override readonly styles = css`
    :host {
      display: block;
@@ -311,9 +340,6 @@ export class WikiPageAppIntervalTimer extends LitElement {
  @property({ attribute: false })
  declare phases: IntervalPhase[];
 
- @property({ type: Boolean })
- declare running: boolean;
-
  @property({ attribute: false })
  declare onPhaseComplete: unknown;
 
@@ -327,23 +353,17 @@ export class WikiPageAppIntervalTimer extends LitElement {
  declare remainingSeconds: number;
 
  @state()
- declare isRunning: boolean;
-
- @state()
  declare finished: boolean;
 
- private tickIntervalId: IntervalId | undefined = undefined;
  private phaseEndsAtMs = 0;
 
  constructor() {
   super();
   this.phases = [];
-  this.running = false;
   this.onPhaseComplete = undefined;
   this.onComplete = undefined;
   this.phaseIndex = 0;
   this.remainingSeconds = 0;
-  this.isRunning = false;
   this.finished = false;
  }
 
@@ -351,7 +371,7 @@ export class WikiPageAppIntervalTimer extends LitElement {
   return 'wiki-page-app-interval-timer';
  }
 
- protected override willUpdate(changed: Map<string, unknown>): void {
+ protected override willUpdate(changed: PropertyValues): void {
   if (changed.has('phases')) {
    const validPhases = this.validPhases();
    if (this.phaseIndex >= validPhases.length) {
@@ -361,18 +381,7 @@ export class WikiPageAppIntervalTimer extends LitElement {
     this.remainingSeconds = validPhases[this.phaseIndex]?.seconds ?? 0;
    }
   }
-  if (changed.has('running')) {
-   if (this.running && !this.isRunning) {
-    this.startTimer();
-   } else if (!this.running && this.isRunning) {
-    this.pauseTimer();
-   }
-  }
- }
-
- override disconnectedCallback(): void {
-  this.clearTick();
-  super.disconnectedCallback();
+  super.willUpdate(changed);
  }
 
  private validPhases(): IntervalPhase[] {
@@ -383,14 +392,7 @@ export class WikiPageAppIntervalTimer extends LitElement {
   );
  }
 
- private clearTick(): void {
-  if (this.tickIntervalId !== undefined) {
-   clearInterval(this.tickIntervalId);
-   this.tickIntervalId = undefined;
-  }
- }
-
- private startTimer(): void {
+ protected override startTimer(): void {
   const phases = this.validPhases();
   if (phases.length === 0) return;
   if (this.finished) {
@@ -402,11 +404,10 @@ export class WikiPageAppIntervalTimer extends LitElement {
   }
   this.isRunning = true;
   this.phaseEndsAtMs = Date.now() + this.remainingSeconds * 1000;
-  this.clearTick();
-  this.tickIntervalId = setInterval(() => this.tick(), 250);
+  this.startTick(() => this.tick());
  }
 
- private pauseTimer(): void {
+ protected override pauseTimer(): void {
   if (!this.isRunning) return;
   this.remainingSeconds = Math.max(0, Math.ceil((this.phaseEndsAtMs - Date.now()) / 1000));
   this.isRunning = false;
@@ -442,14 +443,6 @@ export class WikiPageAppIntervalTimer extends LitElement {
   this.finished = true;
   this.remainingSeconds = 0;
   dispatchPlan(this, this.onComplete);
- }
-
- private handleToggle(): void {
-  if (this.isRunning) {
-   this.pauseTimer();
-  } else {
-   this.startTimer();
-  }
  }
 
  private handleSkip(): void {

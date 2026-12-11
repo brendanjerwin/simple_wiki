@@ -327,6 +327,68 @@ describe('wiki-core@7 interactive controls and wiki-native components', () => {
    });
   });
 
+  describe('when toggling Stopwatch via Start/Pause button and stopping via running prop', () => {
+   let sw: WikiPageAppStopwatch;
+   let dispatched: PageAppActionEventDetail[];
+   let pausedReadout: string;
+   let resumedLabel: string;
+   let stoppedRunningState: boolean;
+
+   beforeEach(async () => {
+    dispatched = [];
+    const rendered = runtime.render([
+     '$stopped = 0',
+     'root = Card("Watch", [sw])',
+     'sw = Stopwatch("Workout", false, undefined, @Set($stopped, $value))',
+    ].join('\n'), {});
+    expect(rendered.errors).to.deep.equal([]);
+    const el = await fixture<HTMLElement>(rendered.template as never);
+    el.addEventListener(PAGE_APP_ACTION_EVENT, (event) => {
+     dispatched.push((event as CustomEvent<PageAppActionEventDetail>).detail);
+    });
+    sw = el.querySelector<WikiPageAppStopwatch>('wiki-page-app-stopwatch')!;
+    await sw.updateComplete;
+
+    const toggleBtn = sw.shadowRoot?.querySelector<HTMLButtonElement>('button.primary');
+    toggleBtn?.click();
+    await sw.updateComplete;
+    await clock.tickAsync(2000);
+    await sw.updateComplete;
+
+    toggleBtn?.click();
+    await sw.updateComplete;
+    pausedReadout = sw.shadowRoot?.querySelector('.readout')?.textContent?.trim() ?? '';
+
+    sw.running = true;
+    await sw.updateComplete;
+    resumedLabel = sw.shadowRoot?.querySelector<HTMLButtonElement>('button.primary')?.textContent?.trim() ?? '';
+
+    sw.running = false;
+    await sw.updateComplete;
+    stoppedRunningState = sw.isRunning;
+   });
+
+   it('should preserve elapsed time on pause', () => {
+    expect(pausedReadout).to.equal('0:02');
+   });
+
+   it('should dispatch onStop on each pause transition', () => {
+    expect(dispatched).to.have.lengthOf(2);
+   });
+
+   it('should include elapsed seconds in the onStop payload', () => {
+    expect(dispatched[0]?.value).to.equal(2);
+   });
+
+   it('should show Pause button after resuming via running prop', () => {
+    expect(resumedLabel).to.equal('Pause');
+   });
+
+   it('should stop ticking after running becomes false', () => {
+    expect(stoppedRunningState).to.be.false;
+   });
+  });
+
   describe('when IntervalTimer advances through two short phases', () => {
    let el: HTMLElement;
    let dispatched: PageAppActionEventDetail[];
@@ -356,6 +418,47 @@ describe('wiki-core@7 interactive controls and wiki-native components', () => {
     expect(dispatched.map((d) => d.value)).to.deep.equal(['Hold', 'Rest', undefined]);
     const timer = el.querySelector<WikiPageAppIntervalTimer>('wiki-page-app-interval-timer')!;
     expect(timer.shadowRoot?.querySelector('.phase-name')?.textContent?.trim()).to.equal('Complete');
+   });
+  });
+
+  describe('when starting and pausing IntervalTimer via toggle button', () => {
+   let pausedReadout: string;
+   let pausedToggleLabel: string;
+   let pausedState: boolean;
+
+   beforeEach(async () => {
+    const rendered = runtime.render([
+     'root = Card("Intervals", [it])',
+     'it = IntervalTimer([{ label: "Hold", seconds: 5 }], false)',
+    ].join('\n'), {});
+    expect(rendered.errors).to.deep.equal([]);
+    const el = await fixture<HTMLElement>(rendered.template as never);
+    const timer = el.querySelector<WikiPageAppIntervalTimer>('wiki-page-app-interval-timer')!;
+    await timer.updateComplete;
+
+    const toggleBtn = timer.shadowRoot?.querySelector<HTMLButtonElement>('button.primary');
+    toggleBtn?.click();
+    await timer.updateComplete;
+    await clock.tickAsync(2000);
+    await timer.updateComplete;
+
+    toggleBtn?.click();
+    await timer.updateComplete;
+    pausedState = timer.isRunning;
+    pausedReadout = timer.shadowRoot?.querySelector('.readout')?.textContent?.trim() ?? '';
+    pausedToggleLabel = toggleBtn?.textContent?.trim() ?? '';
+   });
+
+   it('should clear the running state', () => {
+    expect(pausedState).to.be.false;
+   });
+
+   it('should keep remaining seconds frozen at 0:03', () => {
+    expect(pausedReadout).to.equal('0:03');
+   });
+
+   it('should update primary toggle label to Start', () => {
+    expect(pausedToggleLabel).to.equal('Start');
    });
   });
 
