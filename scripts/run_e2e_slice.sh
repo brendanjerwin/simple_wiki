@@ -25,8 +25,9 @@ if [[ -z "${CHROMIUM_BIN:-}" ]]; then
   export CHROMIUM_BIN
 fi
 
-export SW_E2E_PORT="$PORT"
-export SW_E2E_TLS_PORT="$((PORT + 10002))"
+FREE_PORT="$("./scripts/pick_free_port.sh" "$PORT")"
+export SW_E2E_PORT="$FREE_PORT"
+export SW_E2E_TLS_PORT="$((FREE_PORT + 10002))"
 export SW_E2E_DATA_DIR="$DATA_DIR"
 # Binary is built once by the prerequisite Nx target `wiki-main:build-e2e`
 # (or downloaded in CI), so global-setup must not rebuild it redundantly.

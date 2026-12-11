@@ -73,10 +73,9 @@ export default defineConfig({
  webServer: {
   command: `cd .. && ./simple_wiki-linux-amd64 --port ${WEB_SERVER_PORT} --tls-port ${WEB_SERVER_TLS_PORT} --data e2e/${TEST_DATA_DIR_NAME} --debug --chat-persona "" --trust-test-identity-headers`,
   url: `http://localhost:${WEB_SERVER_PORT}`,
-  // Dev convenience: reuse an already-listening server (dev + manual
-  // e2e-wiki-server sessions). In CI, never reuse — a stale/wrong
-  // binary must fail loudly rather than produce a false green.
-  reuseExistingServer: !process.env.CI,
+  // Never silently reuse another worktree's server (which can run stale code or
+  // pollute test data); require explicit SW_E2E_REUSE_SERVER=true to opt in.
+  reuseExistingServer: process.env.SW_E2E_REUSE_SERVER === 'true',
   stdout: 'pipe',
   stderr: 'pipe',
   timeout: 30 * 1000,

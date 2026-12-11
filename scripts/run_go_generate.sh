@@ -5,7 +5,7 @@
 
 set -e
 
-GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-.}/.devbox/gobin"
+GOBIN_DIR="${DEVBOX_PROJECT_ROOT:-$PWD}/.devbox/gobin"
 export PATH="$GOBIN_DIR:$PATH"
 
 LOG_DIR="/tmp/simple_wiki_logs"

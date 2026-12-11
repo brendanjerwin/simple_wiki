@@ -9,6 +9,6 @@ processes:
     availability:
       restart: "always"
   storybook:
-    command: cd static/js && bun install && bun run storybook
+    command: ./scripts/ensure_bun_install.sh && (cd static/js && bun run storybook)
     availability:
       restart: "always"
