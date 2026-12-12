@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/grpcreflect/v2"
 	"connectrpc.com/vanguard/vanguardgrpc"
 
+	"github.com/brendanjerwin/simple_wiki/index"
 	historyindex "github.com/brendanjerwin/simple_wiki/index/history"
 	internalagui "github.com/brendanjerwin/simple_wiki/internal/agui"
 	"github.com/brendanjerwin/simple_wiki/internal/caldav"
@@ -424,12 +425,13 @@ func createMultiplexedHandler(
 	// Create chat buffer manager shared by gRPC ChatService and the AG-UI HTTP+SSE endpoint.
 	chatBufferMgr := chatbuffer.NewManager()
 
-	connectServer, grpcAPIServer, err := setupConnectServer(
+	connectServer, grpcAPIServer, semanticCleanup, err := setupConnectServer(
 		site, chatBufferMgr, commit, buildTime, identityResolver, identityOptions, counters, logger,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
+	cleanup := composeCleanup(metricsCleanup, semanticCleanup)
 
 	rpcHandler := BuildConnectHandler(connectServer, ginRouter, buildConnectMountOptions(site.MaxUploadSize)...)
 
@@ -440,6 +442,7 @@ func createMultiplexedHandler(
 	var aguiHandler http.Handler
 	aguiHandler, err = internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
 	if err != nil {
+		cleanup()
 		return nil, nil, fmt.Errorf("failed to create AG-UI endpoint: %w", err)
 	}
 
@@ -451,18 +454,21 @@ func createMultiplexedHandler(
 		BehindLoopbackProxy: mode == ModeTailscaleServe,
 	})
 	if err != nil {
+		cleanup()
 		return nil, nil, fmt.Errorf("failed to create MCP handler: %w", err)
 	}
 
 	// Wrap the MCP and AG-UI handlers with Tailscale identity middleware so that
 	// callers receive the same identity context as Gin routes and gRPC requests.
-	if identityResolver != nil {
+	if identityResolver != nil || identityOptions.TrustMetadata {
 		mcpHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, mcpHandler)
 		if err != nil {
+			cleanup()
 			return nil, nil, fmt.Errorf("failed to create MCP identity middleware: %w", err)
 		}
 		aguiHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, aguiHandler)
 		if err != nil {
+			cleanup()
 			return nil, nil, fmt.Errorf("failed to create AG-UI identity middleware: %w", err)
 		}
 	}
@@ -475,7 +481,7 @@ func createMultiplexedHandler(
 	outerMux.Handle("/api/agui/run", aguiHandler)
 	outerMux.Handle("/", rpcHandler)
 
-	return outerMux, metricsCleanup, nil
+	return outerMux, cleanup, nil
 }
 
 // setupWikiMetrics creates and configures the wiki metrics recorder.
@@ -735,17 +741,24 @@ func setupConnectServer(
 	identityOptions identityMetadataOptions,
 	counters observability.RequestCounter,
 	logger *lumber.ConsoleLogger,
-) (*connect.Server, *grpcapi.Server, error) {
+) (*connect.Server, *grpcapi.Server, func(), error) {
 	grpcAPIServer, err := grpcapi.NewServer(
 		grpcapi.BuildInfo{Commit: commit, BuildTime: buildTime},
 		site, site.BleveIndexQueryer, site.FrontmatterIndexQueryer,
 		logger, chatBufferMgr, site,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create gRPC server: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to create gRPC server: %w", err)
 	}
 	grpcAPIServer = grpcAPIServer.
-		WithHistoryReader(&historyReaderAdapter{reader: site.HistoryReader()})
+		WithHistoryReader(&historyReaderAdapter{reader: site.HistoryReader()}).
+		WithPageRestoredIndexer(func(id wikipage.PageIdentifier) {
+			if site.IndexCoordinator != nil {
+				if indexErr := site.IndexCoordinator.EnqueueIndexJob(id, index.Add); indexErr != nil {
+					logger.Warn("Failed to enqueue re-index after RestorePageVersion for %q: %v", id, indexErr)
+				}
+			}
+		})
 	historyIndex, err := historyindex.NewIndex(&historyIndexReaderAdapter{reader: site.HistoryReader()})
 	if err != nil {
 		logger.Warn("Failed to create history search index: %v", err)
@@ -772,7 +785,7 @@ func setupConnectServer(
 	// doesn't second-guess.
 	syncScheduler, err := connectors.NewSyncScheduler(site.GetJobQueueCoordinator(), logger)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create connector sync scheduler: %w", err)
+		return nil, nil, nil, fmt.Errorf("create connector sync scheduler: %w", err)
 	}
 
 	// Google Keep engine path. Same shape as the Tasks engine path:
@@ -781,7 +794,7 @@ func setupConnectServer(
 	// has been deleted (Phase 5-B); only the engine path remains.
 	keepWiring, err := setupGoogleKeep(site, syncScheduler, checklistMutator, leaseTable, logger)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// Google Tasks engine path — env-var-conditional. The OAuth client id +
@@ -791,7 +804,7 @@ func setupConnectServer(
 	// with a "set up Google Tasks on profile" message.
 	tasksWiring, err := setupGoogleTasks(site, syncScheduler, checklistMutator, leaseTable, logger)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// LeaseTable boot-rebuild: walk every profile that has a Keep or
@@ -802,12 +815,12 @@ func setupConnectServer(
 	// connector existence checks see a consistent picture before any
 	// RPC unblocks.
 	if err := rebuildLeaseTable(leaseTable, site, keepWiring, tasksWiring, logger); err != nil {
-		return nil, nil, fmt.Errorf("rebuild lease table: %w", err)
+		return nil, nil, nil, fmt.Errorf("rebuild lease table: %w", err)
 	}
 	leaseTable.SignalReady()
 
 	if _, err := site.CronScheduler.Schedule("@every 30s", syncScheduler); err != nil {
-		return nil, nil, fmt.Errorf("schedule connector sync tick: %w", err)
+		return nil, nil, nil, fmt.Errorf("schedule connector sync tick: %w", err)
 	}
 
 	// Wire the CalDAV server into the Site so its caldavGateway
@@ -869,17 +882,25 @@ func setupConnectServer(
 			WithTasksAuthURLBuilder(tasksWiring.authURLBuilder)
 	}
 
+	semanticCleanup, err := setupSemanticSearch(site, grpcAPIServer, logger)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
 	interceptors, err := buildConnectInterceptors(
 		identityResolver, identityOptions, grpcAPIServer.ConnectLoggingInterceptor(), counters, logger,
 	)
 	if err != nil {
-		return nil, nil, err
+		if semanticCleanup != nil {
+			semanticCleanup()
+		}
+		return nil, nil, nil, err
 	}
 
 	connectServer := connect.NewServer(interceptors...)
 	grpcAPIServer.RegisterWithServer(vanguardgrpc.NewServiceRegistrar(connectServer))
 
-	return connectServer, grpcAPIServer, nil
+	return connectServer, grpcAPIServer, semanticCleanup, nil
 }
 
 // buildConnectMountOptions constructs the connecthttp.Option slice for mounting
