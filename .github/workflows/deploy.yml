@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       server_host:
-        description: 'Target server hostname'
+        description: "Target server hostname"
         required: false
-        default: 'wiki'
+        default: "wiki"
         type: string
       username:
-        description: 'SSH username for deployment'
+        description: "SSH username for deployment"
         required: false
-        default: 'brendanjerwin'
+        default: "brendanjerwin"
         type: string
 
 jobs:
@@ -45,8 +45,8 @@ jobs:
         with:
           repository: ${{ github.repository }}
           tag: ${{ github.ref_name }}
-          fileName: 'simple_wiki-linux-amd64'
-          out-file-path: '.'
+          fileName: "simple_wiki-linux-amd64"
+          out-file-path: "."
 
       - name: Build binary locally
         if: steps.check_release.outputs.release_exists == 'false'
@@ -97,9 +97,10 @@ jobs:
           mkdir -p deployment-package
           cp simple_wiki-linux-amd64 deployment-package/
           cp deployment/deploy.sh deployment-package/
-          chmod +x deployment-package/deploy.sh
-          envsubst '$SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_ID $SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_SECRET $SIMPLE_WIKI_GOOGLE_TASKS_REDIRECT_URI $SIMPLE_WIKI_TRUSTED_PROXY_SECRET $SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED $SIMPLE_WIKI_OMNIROUTE_BASE_URL $SIMPLE_WIKI_OMNIROUTE_API_KEY $SIMPLE_WIKI_EMBED_MODEL $SIMPLE_WIKI_QDRANT_ADDR $SIMPLE_WIKI_QDRANT_API_KEY $SIMPLE_WIKI_QDRANT_USE_TLS $SIMPLE_WIKI_QDRANT_COLLECTION $SIMPLE_WIKI_EMBED_MODE $SIMPLE_WIKI_EMBED_SCORE_THRESHOLD' \
-            < deployment/simple_wiki.service > deployment-package/simple_wiki.service
+          cp deployment/verify-deployment-package.sh deployment-package/
+          chmod +x deployment-package/deploy.sh deployment-package/verify-deployment-package.sh
+          bash deployment/render-service.sh deployment/simple_wiki.service deployment-package/simple_wiki.service
+          bash deployment/verify-deployment-package.sh deployment-package
 
       - name: Deploy to server
         uses: FarisZR/tailscale-ssh-deploy@8bd320c7dfaa9d766843564c47d5ce67f46e17b4 # v1

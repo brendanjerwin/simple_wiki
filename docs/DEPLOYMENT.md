@@ -4,7 +4,10 @@ This document describes how to deploy the Simple Wiki to the home server using G
 
 ## Deployment Workflow
 
-The deployment is handled by the `.github/workflows/deploy.yml` workflow, which provides a safe, automated way to deploy releases to the home server.
+The deployment is handled by two workflows that share the same packaging and
+install path: `.github/workflows/deploy.yml` (manual `workflow_dispatch`) and
+the `Deploy to Home Server` job in `.github/workflows/release.yml` (runs when a
+GitHub release is created).
 
 ### Prerequisites
 
@@ -30,17 +33,26 @@ The deployment is handled by the `.github/workflows/deploy.yml` workflow, which 
 
 The workflow performs the following steps:
 
-1. **Download Release**: Downloads the specified release's `simple_wiki-linux-amd64` binary
+1. **Build or Download Release**: Downloads the specified release's `simple_wiki-linux-amd64` binary (or builds `main` locally when no release exists for the ref)
 2. **Setup Tailscale**: Establishes secure connection to the home network
-3. **Backup Management**:
+3. **Render and Verify the Deployment Package**:
+   - `deployment/render-service.sh` interpolates every `${NAME}` placeholder in
+     `deployment/simple_wiki.service` from repository secrets, defaulting
+     `SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED` to `false` and optional endpoints to
+     empty, then fails if any placeholder survives. systemd does not expand
+     `${VAR}` itself, so an unrendered unit crash-loops the server.
+   - `deployment/verify-deployment-package.sh` re-checks the rendered unit and
+     binary, and (on the host) runs `systemd-analyze verify` before anything is
+     stopped.
+4. **Backup Management**:
    - Cleans up old data backups (keeps only the 2 most recent: current + previous)
    - Creates a new timestamped backup of `/srv/wiki/data/` as `data_bak_YYYYMMDD_HHMMSS`
-   - Backs up the current binary to `simple_wiki.backup`
-4. **Service Management**:
+   - Backs up the current binary and the installed systemd unit
+5. **Service Management**:
    - Stops the `simple_wiki` systemd service
-   - Replaces the binary at `/srv/wiki/bin/simple_wiki`
+   - Installs the unit at `/etc/systemd/system/simple_wiki.service` and the binary at `/srv/wiki/bin/simple_wiki`
    - Starts the service again
-5. **Health Check**:
+6. **Health Check**:
    - Verifies the systemd service is running
    - Tests HTTP connectivity to ensure the wiki is responding
    - Rolls back automatically if health checks fail
@@ -49,7 +61,7 @@ The workflow performs the following steps:
 
 If deployment fails:
 
-- The workflow automatically attempts to restore the previous binary
+- The workflow automatically attempts to restore the previous binary **and** the previous systemd unit, then restarts the service; restoring only the binary leaves a broken unit installed
 - Data backups are preserved at `/srv/wiki/data_bak_YYYYMMDD_HHMMSS`
 - Manual rollback can be performed by:
 

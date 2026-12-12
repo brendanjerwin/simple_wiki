@@ -54,6 +54,9 @@ jobs:
         with:
           bun-version: 1.3.5
 
+      - name: Check deployment unit rendering and env parity
+        run: bash scripts/check_deployment_pipeline.sh
+
       - name: Plan whether Go release binaries need building
         id: plan
         env:
@@ -138,7 +141,7 @@ jobs:
       - name: Build frontend bundle (Nx-cached) and browser extensions in parallel
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-          NX_DAEMON: 'false'
+          NX_DAEMON: "false"
         run: |
           set -euo pipefail
           if [ -n "$RELEASE_TAG" ]; then
@@ -566,19 +569,29 @@ jobs:
           SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_SECRET: ${{ secrets.SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_SECRET }}
           SIMPLE_WIKI_GOOGLE_TASKS_REDIRECT_URI: ${{ secrets.SIMPLE_WIKI_GOOGLE_TASKS_REDIRECT_URI }}
           SIMPLE_WIKI_TRUSTED_PROXY_SECRET: ${{ secrets.SIMPLE_WIKI_TRUSTED_PROXY_SECRET }}
+          SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED: ${{ secrets.SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED }}
+          SIMPLE_WIKI_OMNIROUTE_BASE_URL: ${{ secrets.SIMPLE_WIKI_OMNIROUTE_BASE_URL }}
+          SIMPLE_WIKI_OMNIROUTE_API_KEY: ${{ secrets.SIMPLE_WIKI_OMNIROUTE_API_KEY }}
+          SIMPLE_WIKI_EMBED_MODEL: ${{ secrets.SIMPLE_WIKI_EMBED_MODEL }}
+          SIMPLE_WIKI_QDRANT_ADDR: ${{ secrets.SIMPLE_WIKI_QDRANT_ADDR }}
+          SIMPLE_WIKI_QDRANT_API_KEY: ${{ secrets.SIMPLE_WIKI_QDRANT_API_KEY }}
+          SIMPLE_WIKI_QDRANT_USE_TLS: ${{ secrets.SIMPLE_WIKI_QDRANT_USE_TLS }}
+          SIMPLE_WIKI_QDRANT_COLLECTION: ${{ secrets.SIMPLE_WIKI_QDRANT_COLLECTION }}
+          SIMPLE_WIKI_EMBED_MODE: ${{ secrets.SIMPLE_WIKI_EMBED_MODE }}
+          SIMPLE_WIKI_EMBED_SCORE_THRESHOLD: ${{ secrets.SIMPLE_WIKI_EMBED_SCORE_THRESHOLD }}
         run: |
           mkdir -p deployment-package
           cp simple_wiki-linux-amd64 deployment-package/
           cp deployment/deploy.sh deployment-package/
-          chmod +x deployment-package/deploy.sh
-          # systemd does NOT expand ${VAR} in Environment= directives, so we
-          # interpolate the OAuth secrets here (in CI) before uploading the
-          # unit file. Without this, the deployed unit ships with literal
-          # ${SIMPLE_WIKI_GOOGLE_TASKS_*} placeholders and the wiki binary
-          # sees bogus client_id/secret/redirect_uri at startup. Mirrors the
-          # same step in deploy.yml.
-          envsubst '$SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_ID $SIMPLE_WIKI_GOOGLE_TASKS_CLIENT_SECRET $SIMPLE_WIKI_GOOGLE_TASKS_REDIRECT_URI $SIMPLE_WIKI_TRUSTED_PROXY_SECRET' \
-            < deployment/simple_wiki.service > deployment-package/simple_wiki.service
+          cp deployment/verify-deployment-package.sh deployment-package/
+          chmod +x deployment-package/deploy.sh deployment-package/verify-deployment-package.sh
+          # systemd does NOT expand ${VAR} in Environment= directives, so the
+          # unit is rendered in CI before upload. The shared renderer derives
+          # its substitution set from the template itself and fails on any
+          # leftover placeholder, so this path cannot silently ship literal
+          # ${...} values when the template gains a new Environment= line.
+          bash deployment/render-service.sh deployment/simple_wiki.service deployment-package/simple_wiki.service
+          bash deployment/verify-deployment-package.sh deployment-package
 
       - name: Deploy to server
         if: steps.release-owner.outputs.should_deploy == 'true'
