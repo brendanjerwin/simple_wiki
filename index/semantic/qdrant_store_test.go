@@ -41,22 +41,27 @@ const (
 // fakeQdrantGRPCServer holds shared state for the in-process fake Collections and Points
 // gRPC services exercised by QdrantStore, recording incoming requests and metadata.
 type fakeQdrantGRPCServer struct {
-	mu                    sync.Mutex
-	collectionExists      bool
-	collectionInfo        *qdrant.CollectionInfo
-	pointCount            uint64
-	scrollPages           [][]*qdrant.RetrievedPoint
-	queryGroupsResult     []*qdrant.PointGroup
-	existsErr             error
-	getInfoErr            error
-	createErr             error
-	createFieldIndexErrAt int // 1-based call number to fail on (0 = never fail)
-	createFieldIndexErr   error
-	countErr              error
-	scrollErr             error
-	upsertErr             error
-	deleteErr             error
-	queryGroupsErr        error
+	mu                            sync.Mutex
+	collectionExists              bool
+	collectionInfo                *qdrant.CollectionInfo
+	pointCount                    uint64
+	scrollPages                   [][]*qdrant.RetrievedPoint
+	queryGroupsResult             []*qdrant.PointGroup
+	existsErr                     error
+	getInfoErr                    error
+	createErr                     error
+	createFieldIndexErrAt         int // 1-based call number to fail on (0 = never fail)
+	createFieldIndexErr           error
+	countErr                      error
+	scrollErr                     error
+	upsertErr                     error
+	upsertTransientErr            error
+	upsertTransientRemaining      int
+	deleteErr                     error
+	queryGroupsErr                error
+	queryGroupsTransientErr       error
+	queryGroupsTransientRemaining int
+	queryGroupsDelay              time.Duration
 
 	existsCalls         int
 	createdCollections  []*qdrant.CreateCollection
@@ -66,6 +71,7 @@ type fakeQdrantGRPCServer struct {
 	deleteRequests      []*qdrant.DeletePoints
 	queryGroupRequests  []*qdrant.QueryPointGroups
 	capturedMetadata    []metadata.MD
+	capturedDeadlines   []time.Duration
 }
 
 type fakeCollectionsServer struct {
@@ -81,6 +87,9 @@ type fakePointsServer struct {
 func (f *fakeQdrantGRPCServer) recordMetadata(ctx context.Context) {
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		f.capturedMetadata = append(f.capturedMetadata, md.Copy())
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		f.capturedDeadlines = append(f.capturedDeadlines, time.Until(deadline))
 	}
 }
 
@@ -175,6 +184,10 @@ func (s *fakePointsServer) Upsert(ctx context.Context, req *qdrant.UpsertPoints)
 	defer f.mu.Unlock()
 	f.recordMetadata(ctx)
 	f.upsertRequests = append(f.upsertRequests, req)
+	if f.upsertTransientRemaining > 0 {
+		f.upsertTransientRemaining--
+		return nil, f.upsertTransientErr
+	}
 	if f.upsertErr != nil {
 		return nil, f.upsertErr
 	}
@@ -196,14 +209,36 @@ func (s *fakePointsServer) Delete(ctx context.Context, req *qdrant.DeletePoints)
 func (s *fakePointsServer) QueryGroups(ctx context.Context, req *qdrant.QueryPointGroups) (*qdrant.QueryGroupsResponse, error) {
 	f := s.state
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	delay := f.queryGroupsDelay
 	f.recordMetadata(ctx)
 	f.queryGroupRequests = append(f.queryGroupRequests, req)
-	if f.queryGroupsErr != nil {
-		return nil, f.queryGroupsErr
+	transientRemaining := f.queryGroupsTransientRemaining
+	var transientErr error
+	if transientRemaining > 0 {
+		f.queryGroupsTransientRemaining--
+		transientErr = f.queryGroupsTransientErr
+	}
+	permErr := f.queryGroupsErr
+	result := f.queryGroupsResult
+	f.mu.Unlock()
+
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-timer.C:
+		}
+	}
+	if transientErr != nil {
+		return nil, transientErr
+	}
+	if permErr != nil {
+		return nil, permErr
 	}
 	return &qdrant.QueryGroupsResponse{
-		Result: &qdrant.GroupsResult{Groups: f.queryGroupsResult},
+		Result: &qdrant.GroupsResult{Groups: result},
 	}, nil
 }
 
@@ -1183,6 +1218,211 @@ var _ = Describe("QdrantStore gRPC client", func() {
 
 			It("should wrap the error as ErrUpstreamUnavailable", func() {
 				Expect(err).To(MatchError(semantic.ErrUpstreamUnavailable))
+			})
+		})
+	})
+
+	Describe("default deadlines and transient retry behavior", func() {
+		When("QueryGroups runs with default timeouts", func() {
+			var (
+				err          error
+				wireDeadline time.Duration
+			)
+
+			BeforeEach(func() {
+				_, err = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+				})
+				fake.mu.Lock()
+				if len(fake.capturedDeadlines) > 0 {
+					wireDeadline = fake.capturedDeadlines[len(fake.capturedDeadlines)-1]
+				}
+				fake.mu.Unlock()
+			})
+
+			It("should succeed", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should propagate the 10s default query deadline onto the gRPC wire", func() {
+				Expect(wireDeadline).To(BeNumerically(">", 5*time.Second))
+				Expect(wireDeadline).To(BeNumerically("<=", 10*time.Second))
+			})
+		})
+
+		When("DeletePage runs with default timeouts", func() {
+			var (
+				err          error
+				wireDeadline time.Duration
+			)
+
+			BeforeEach(func() {
+				err = store.DeletePage(context.Background(), "page_deadline_check")
+				fake.mu.Lock()
+				if len(fake.capturedDeadlines) > 0 {
+					wireDeadline = fake.capturedDeadlines[len(fake.capturedDeadlines)-1]
+				}
+				fake.mu.Unlock()
+			})
+
+			It("should succeed", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should propagate the 30s default index deadline onto the gRPC wire", func() {
+				Expect(wireDeadline).To(BeNumerically(">", 20*time.Second))
+				Expect(wireDeadline).To(BeNumerically("<=", 30*time.Second))
+			})
+		})
+
+		When("QueryGroups hits transient Unavailable errors before succeeding", func() {
+			var (
+				hits     []semantic.SearchHit
+				err      error
+				attempts int
+			)
+
+			BeforeEach(func() {
+				fake.queryGroupsTransientErr = status.Error(codes.Unavailable, "transient blip")
+				fake.queryGroupsTransientRemaining = 2
+				fake.queryGroupsResult = []*qdrant.PointGroup{
+					{
+						Hits: []*qdrant.ScoredPoint{
+							{
+								Score:   testQueryScoreHigh,
+								Payload: qdrant.NewValueMap(map[string]any{"page_id": "recovered"}),
+							},
+						},
+					},
+				}
+
+				hits, err = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+				})
+				fake.mu.Lock()
+				attempts = len(fake.queryGroupRequests)
+				fake.mu.Unlock()
+			})
+
+			It("should succeed without error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should make three attempts", func() {
+				Expect(attempts).To(Equal(3))
+			})
+
+			It("should return the recovered search hit", func() {
+				Expect(hits).To(HaveLen(1))
+				Expect(hits[0].PageID).To(Equal("recovered"))
+			})
+		})
+
+		When("QueryGroups hits transient ResourceExhausted before succeeding", func() {
+			var (
+				hits     []semantic.SearchHit
+				err      error
+				attempts int
+			)
+
+			BeforeEach(func() {
+				fake.queryGroupsTransientErr = status.Error(codes.ResourceExhausted, "busy")
+				fake.queryGroupsTransientRemaining = 1
+				fake.queryGroupsResult = []*qdrant.PointGroup{
+					{
+						Hits: []*qdrant.ScoredPoint{
+							{
+								Score:   testQueryScoreHigh,
+								Payload: qdrant.NewValueMap(map[string]any{"page_id": "throttled_ok"}),
+							},
+						},
+					},
+				}
+
+				hits, err = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+				})
+				fake.mu.Lock()
+				attempts = len(fake.queryGroupRequests)
+				fake.mu.Unlock()
+			})
+
+			It("should succeed without error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should make two attempts", func() {
+				Expect(attempts).To(Equal(2))
+			})
+
+			It("should return the recovered search hit", func() {
+				Expect(hits).To(HaveLen(1))
+				Expect(hits[0].PageID).To(Equal("throttled_ok"))
+			})
+		})
+
+		When("ReplacePageChunks hits a transient Unavailable error before succeeding", func() {
+			var (
+				err      error
+				attempts int
+			)
+
+			BeforeEach(func() {
+				fake.upsertTransientErr = status.Error(codes.Unavailable, "restarting")
+				fake.upsertTransientRemaining = 1
+
+				err = store.ReplacePageChunks(context.Background(), "retry_page", []semantic.StoredChunk{
+					{
+						Chunk:     semantic.Chunk{PointID: testPointIDOne, PageID: "retry_page"},
+						Embedding: semantic.Embedding{Mode: semantic.EmbeddingModeDense, Dense: []float32{1, 0}},
+					},
+				}, nil)
+				fake.mu.Lock()
+				attempts = len(fake.upsertRequests)
+				fake.mu.Unlock()
+			})
+
+			It("should succeed without error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should make two upsert attempts", func() {
+				Expect(attempts).To(Equal(2))
+			})
+		})
+
+		When("QueryGroups retries exceed the overall query deadline budget", func() {
+			var err error
+
+			BeforeEach(func() {
+				shortStore, createErr := semantic.NewQdrantStore(
+					serverAddr, "", false, testCollectionName, 100*time.Millisecond, time.Second,
+				)
+				Expect(createErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(shortStore.Close()).To(Succeed()) })
+
+				fake.queryGroupsErr = status.Error(codes.Unavailable, "slowly failing")
+				fake.queryGroupsDelay = 45 * time.Millisecond
+
+				_, err = shortStore.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+				})
+			})
+
+			It("should return ErrDeadlineExceeded", func() {
+				Expect(err).To(MatchError(semantic.ErrDeadlineExceeded))
 			})
 		})
 	})

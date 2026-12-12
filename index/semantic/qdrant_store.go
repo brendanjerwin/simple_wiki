@@ -20,14 +20,20 @@ import (
 )
 
 const (
+	// DefaultQdrantQueryTimeout is the default overall deadline budget for Qdrant semantic search queries.
+	DefaultQdrantQueryTimeout = 10 * time.Second
+	// DefaultQdrantIndexTimeout is the default overall deadline budget for Qdrant indexing, deletion, and scroll operations.
+	DefaultQdrantIndexTimeout = 30 * time.Second
+
 	defaultQdrantGRPCPort         = 6334
 	maxTCPPort                    = 65535
 	defaultMaxGRPCSendBytes       = 16 * 1024 * 1024 // 16 MB (above grpc-go's 4 MB default for multi-vector matrices)
 	targetUpsertBatchBytes        = 2 * 1024 * 1024  // 2 MB estimated vector bytes per sub-batch
 	estimatedPayloadOverheadBytes = 256
 	defaultScrollPageSize         = 256
-	defaultQdrantQueryTimeout     = 500 * time.Millisecond
-	defaultQdrantOpTimeout        = 15 * time.Second
+	defaultQdrantMaxRetries       = 3
+	defaultQdrantRetryBaseBackoff = 100 * time.Millisecond
+	defaultQdrantRetryMaxBackoff  = 2 * time.Second
 	qdrantErrFormat               = "%w: qdrant %s: %w"
 
 	multiVectorFieldName = "tokens"
@@ -110,10 +116,10 @@ func NewQdrantStore(
 		return nil, fmt.Errorf("%w: qdrant collection name is required", ErrInvalidInput)
 	}
 	if queryTimeout <= 0 {
-		queryTimeout = defaultQdrantQueryTimeout
+		queryTimeout = DefaultQdrantQueryTimeout
 	}
 	if indexTimeout <= 0 {
-		indexTimeout = defaultQdrantOpTimeout
+		indexTimeout = DefaultQdrantIndexTimeout
 	}
 
 	client, err := qdrant.NewClient(&qdrant.Config{
@@ -122,6 +128,11 @@ func NewQdrantStore(
 		APIKey:                 apiKey,
 		UseTLS:                 useTLS,
 		SkipCompatibilityCheck: true,
+		RetryConfig: &qdrant.RetryConfig{
+			MaxRetries:  defaultQdrantMaxRetries,
+			BaseBackoff: defaultQdrantRetryBaseBackoff,
+			MaxBackoff:  defaultQdrantRetryMaxBackoff,
+		},
 		GrpcOptions: []grpc.DialOption{
 			grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(defaultMaxGRPCSendBytes)),
 		},
