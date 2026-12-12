@@ -17,27 +17,25 @@ import (
 )
 
 const (
-	envSemanticSearchEnabled   = "SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED"
-	envOmniRouteBaseURL        = "SIMPLE_WIKI_OMNIROUTE_BASE_URL"
-	envOmniRouteAPIKey         = "SIMPLE_WIKI_OMNIROUTE_API_KEY"
-	envEmbedModel              = "SIMPLE_WIKI_EMBED_MODEL"
-	envQdrantAddr              = "SIMPLE_WIKI_QDRANT_ADDR"
-	envQdrantAPIKey            = "SIMPLE_WIKI_QDRANT_API_KEY"
-	envQdrantUseTLS            = "SIMPLE_WIKI_QDRANT_USE_TLS"
-	envQdrantCollection        = "SIMPLE_WIKI_QDRANT_COLLECTION"
-	envEmbedMode               = "SIMPLE_WIKI_EMBED_MODE"
-	envEmbedScoreThreshold     = "SIMPLE_WIKI_EMBED_SCORE_THRESHOLD"
-	envEmbedChunkTargetChars   = "SIMPLE_WIKI_EMBED_CHUNK_TARGET_CHARS"
-	envEmbedChunkOverlapChars  = "SIMPLE_WIKI_EMBED_CHUNK_OVERLAP_CHARS"
-	defaultSemanticCollection  = "wiki_chunks"
-	defaultChunkTargetChars    = 1600
-	defaultChunkOverlapChars   = 200
-	float32BitSize             = 32
-	semanticQueryEmbedTimeout  = 2 * time.Second
-	semanticIndexEmbedTimeout  = 30 * time.Second
-	semanticIndexMaxBackoff    = 15 * time.Second
-	semanticQdrantQueryTimeout = 500 * time.Millisecond
-	semanticQdrantIndexTimeout = 15 * time.Second
+	envSemanticSearchEnabled  = "SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED"
+	envOmniRouteBaseURL       = "SIMPLE_WIKI_OMNIROUTE_BASE_URL"
+	envOmniRouteAPIKey        = "SIMPLE_WIKI_OMNIROUTE_API_KEY"
+	envEmbedModel             = "SIMPLE_WIKI_EMBED_MODEL"
+	envQdrantAddr             = "SIMPLE_WIKI_QDRANT_ADDR"
+	envQdrantAPIKey           = "SIMPLE_WIKI_QDRANT_API_KEY"
+	envQdrantUseTLS           = "SIMPLE_WIKI_QDRANT_USE_TLS"
+	envQdrantCollection       = "SIMPLE_WIKI_QDRANT_COLLECTION"
+	envEmbedMode              = "SIMPLE_WIKI_EMBED_MODE"
+	envEmbedScoreThreshold    = "SIMPLE_WIKI_EMBED_SCORE_THRESHOLD"
+	envEmbedChunkTargetChars  = "SIMPLE_WIKI_EMBED_CHUNK_TARGET_CHARS"
+	envEmbedChunkOverlapChars = "SIMPLE_WIKI_EMBED_CHUNK_OVERLAP_CHARS"
+	defaultSemanticCollection = "wiki_chunks"
+	defaultChunkTargetChars   = 1600
+	defaultChunkOverlapChars  = 200
+	float32BitSize            = 32
+	semanticQueryEmbedTimeout = 2 * time.Second
+	semanticIndexEmbedTimeout = 30 * time.Second
+	semanticIndexMaxBackoff   = 15 * time.Second
 )
 
 // parsedSemanticEnv holds environment values read from SIMPLE_WIKI_* vars.
@@ -219,8 +217,8 @@ func setupSemanticSearch(
 		env.qdrantAPIKey,
 		env.qdrantUseTLS,
 		env.qdrantCollection,
-		semanticQdrantQueryTimeout,
-		semanticQdrantIndexTimeout,
+		semantic.DefaultQdrantQueryTimeout,
+		semantic.DefaultQdrantIndexTimeout,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create Qdrant store: %w", err)

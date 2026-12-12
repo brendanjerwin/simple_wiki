@@ -3,12 +3,16 @@ package bootstrap
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/index/semantic"
 	grpcapi "github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 	"github.com/brendanjerwin/simple_wiki/internal/observability"
@@ -20,6 +24,8 @@ import (
 	"github.com/jcelliott/lumber"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/qdrant/go-client/qdrant"
+	"google.golang.org/grpc"
 )
 
 type stubBootstrapEmbedder struct{}
@@ -35,6 +41,23 @@ func (*stubBootstrapEmbedder) Embed(_ context.Context, _ semantic.InputType, tex
 		}
 	}
 	return out, nil
+}
+
+type deadlineCapturingQdrantPointsServer struct {
+	qdrant.UnimplementedPointsServer
+	mu               sync.Mutex
+	capturedDeadline time.Duration
+	hasDeadline      bool
+}
+
+func (s *deadlineCapturingQdrantPointsServer) QueryGroups(ctx context.Context, _ *qdrant.QueryPointGroups) (*qdrant.QueryGroupsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		s.capturedDeadline = time.Until(deadline)
+		s.hasDeadline = true
+	}
+	return &qdrant.QueryGroupsResponse{Result: &qdrant.GroupsResult{}}, nil
 }
 
 func mapLookup(vals map[string]string) func(string) string {
@@ -403,6 +426,67 @@ var _ = Describe("setupSemanticSearch and runSemanticBackfill paths", func() {
 		It("should construct and wire semantic search and return a cleanup function", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cleanup).NotTo(BeNil())
+		})
+	})
+
+	When("serving SemanticSearch through bootstrap-wired QdrantStore", func() {
+		var (
+			searchErr        error
+			capturedDeadline time.Duration
+			hasDeadline      bool
+		)
+
+		BeforeEach(func() {
+			embedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[[1.0,0.0]]}]}`))
+			}))
+			DeferCleanup(embedSrv.Close)
+
+			lis, listenErr := net.Listen("tcp", "127.0.0.1:0")
+			Expect(listenErr).NotTo(HaveOccurred())
+			pointsSrv := &deadlineCapturingQdrantPointsServer{}
+			rawGRPC := grpc.NewServer()
+			qdrant.RegisterPointsServer(rawGRPC, pointsSrv)
+			go func() {
+				_ = rawGRPC.Serve(lis)
+			}()
+			DeferCleanup(func() {
+				rawGRPC.Stop()
+				_ = lis.Close()
+			})
+
+			setScopedEnv(map[string]string{
+				envSemanticSearchEnabled: "true",
+				envOmniRouteBaseURL:      embedSrv.URL,
+				envOmniRouteAPIKey:       "test-key",
+				envEmbedModel:            "test-alias",
+				envQdrantAddr:            lis.Addr().String(),
+			})
+
+			cleanup, setupErr := setupSemanticSearch(site, grpcSrv, logger)
+			Expect(setupErr).NotTo(HaveOccurred())
+			Expect(cleanup).NotTo(BeNil())
+			DeferCleanup(cleanup)
+
+			_, searchErr = grpcSrv.SemanticSearch(context.Background(), &apiv1.SemanticSearchRequest{
+				Query: "deadline verification query",
+			})
+
+			pointsSrv.mu.Lock()
+			capturedDeadline = pointsSrv.capturedDeadline
+			hasDeadline = pointsSrv.hasDeadline
+			pointsSrv.mu.Unlock()
+		})
+
+		It("should complete without error", func() {
+			Expect(searchErr).NotTo(HaveOccurred())
+		})
+
+		It("should propagate the 10s Qdrant query deadline onto the wire", func() {
+			Expect(hasDeadline).To(BeTrue())
+			Expect(capturedDeadline).To(BeNumerically(">", 5*time.Second))
+			Expect(capturedDeadline).To(BeNumerically("<=", 10*time.Second))
 		})
 	})
 
