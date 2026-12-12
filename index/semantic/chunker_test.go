@@ -210,5 +210,52 @@ var _ = Describe("Chunker", func() {
 				Expect(combined).To(ContainSubstring(marker))
 			})
 		})
+
+		When("a section contains multiple paragraphs exceeding targetChars", func() {
+			var (
+				chunks []semantic.Chunk
+				err    error
+			)
+
+			BeforeEach(func() {
+				chunker, createErr := semantic.NewChunker(120, 25)
+				Expect(createErr).NotTo(HaveOccurred())
+
+				md := "First paragraph talks about starter hydration and flour ratios carefully.\n\n" +
+					"Second paragraph explains oven spring, steam baking, and Dutch oven preheating.\n\n" +
+					"Third paragraph covers cooling on a wire rack before slicing the crust."
+				chunks, _, err = chunker.ChunkPage("multi_para", md, wikipage.FrontMatter{})
+			})
+
+			It("should split across paragraph boundaries with overlap tail and fallback title", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(len(chunks)).To(BeNumerically(">=", 2))
+				Expect(chunks[0].EmbeddingText).To(ContainSubstring("Title: multi_para"))
+				Expect(chunks[1].Text).To(ContainSubstring("Second paragraph"))
+			})
+		})
+
+		When("constructing a Chunker with invalid sizes", func() {
+			It("should reject non-positive targetChars and invalid overlapChars", func() {
+				_, errZero := semantic.NewChunker(0, 10)
+				Expect(errZero).To(MatchError(semantic.ErrInvalidInput))
+
+				_, errNegOverlap := semantic.NewChunker(100, -1)
+				Expect(errNegOverlap).To(MatchError(semantic.ErrInvalidInput))
+
+				_, errBigOverlap := semantic.NewChunker(100, 100)
+				Expect(errBigOverlap).To(MatchError(semantic.ErrInvalidInput))
+			})
+		})
+
+		When("checking IsOptedOut across frontmatter shapes", func() {
+			It("should return false for missing or non-map wiki.semantic values and true when opt_out is true", func() {
+				Expect(semantic.IsOptedOut(nil)).To(BeFalse())
+				Expect(semantic.IsOptedOut(wikipage.FrontMatter{"wiki": "not-a-map"})).To(BeFalse())
+				Expect(semantic.IsOptedOut(wikipage.FrontMatter{"wiki": map[string]any{"semantic": "not-a-map"}})).To(BeFalse())
+				Expect(semantic.IsOptedOut(wikipage.FrontMatter{"wiki": map[string]any{"semantic": map[string]any{"opt_out": false}}})).To(BeFalse())
+				Expect(semantic.IsOptedOut(wikipage.FrontMatter{"wiki": map[string]any{"semantic": map[string]any{"opt_out": true}}})).To(BeTrue())
+			})
+		})
 	})
 })

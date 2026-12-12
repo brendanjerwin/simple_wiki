@@ -217,6 +217,7 @@ var _ = Describe("SemanticSearch RPC", func() {
 			Entry("context.DeadlineExceeded maps to DeadlineExceeded", context.DeadlineExceeded, codes.DeadlineExceeded),
 			Entry("ErrRateLimited maps to ResourceExhausted", semantic.ErrRateLimited, codes.ResourceExhausted),
 			Entry("ErrUpstreamUnavailable maps to Unavailable", semantic.ErrUpstreamUnavailable, codes.Unavailable),
+			Entry("unclassified upstream error maps to Unavailable", errors.New("unexpected backend error"), codes.Unavailable),
 		)
 	})
 
@@ -565,6 +566,98 @@ var _ = Describe("SemanticSearch RPC", func() {
 		It("should succeed and omit the unreadable page rather than leaking it", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.GetResults()).To(BeEmpty())
+		})
+	})
+
+	Describe("include filter pushdown, upper clamping, and refill error degradation", func() {
+		When("limit and max_chunks_per_page exceed upper bounds and include filters match pages", func() {
+			var (
+				stub *stubSemanticSearcher
+				resp *apiv1.SemanticSearchResponse
+				err  error
+			)
+
+			BeforeEach(func() {
+				fmByID := map[string]map[string]any{
+					"tagged_page": {
+						"identifier": "tagged_page",
+						"title":      "Tagged Page",
+						"category":   "recipes",
+					},
+				}
+				mock := &MockPageReaderMutator{FrontmatterByID: fmByID}
+				fmIdx := frontmatter.NewIndex(mock)
+				Expect(fmIdx.AddPageToIndex("tagged_page")).To(Succeed())
+
+				stub = &stubSemanticSearcher{
+					ready: true,
+					results: []semantic.SearchResult{
+						{
+							Hits:       []semantic.SearchHit{{PageID: "tagged_page", Text: "recipe chunk", Score: 0.9}},
+							IndexReady: true,
+						},
+					},
+				}
+				s := mustNewServer(mock, nil, fmIdx).WithSemanticSearcher(stub)
+				resp, err = s.SemanticSearch(ctx, &apiv1.SemanticSearchRequest{
+					Query:                        "recipe",
+					Limit:                        500,
+					MaxChunksPerPage:             50,
+					FrontmatterKeyIncludeFilters: []string{"category"},
+				})
+			})
+
+			It("should clamp request bounds and push matching include page IDs to the searcher", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stub.calls).To(HaveLen(1))
+				Expect(stub.calls[0].maxChunksPerPage).To(Equal(10))
+				Expect(stub.calls[0].includePageIDs).To(ConsistOf("tagged_page"))
+				Expect(resp.GetResults()).To(HaveLen(1))
+			})
+		})
+
+		When("the bounded refill query fails after returning partial authorized results", func() {
+			var (
+				resp *apiv1.SemanticSearchResponse
+				err  error
+			)
+
+			BeforeEach(func() {
+				fmByID := make(map[string]map[string]any)
+				firstBatch := make([]semantic.SearchHit, 0, 20)
+				fmByID["allowed_first"] = map[string]any{"identifier": "allowed_first", "title": "Allowed"}
+				firstBatch = append(firstBatch, semantic.SearchHit{PageID: "allowed_first", Text: "visible", Score: 0.99})
+				for i := range 19 {
+					id := fmt.Sprintf("restricted_%02d", i)
+					fmByID[id] = map[string]any{
+						"identifier": id,
+						"wiki": map[string]any{
+							"authorization": map[string]any{
+								"owners":             []any{"owner@example.com"},
+								"allow_agent_access": false,
+							},
+						},
+					}
+					firstBatch = append(firstBatch, semantic.SearchHit{PageID: id, Text: "hidden", Score: 0.9})
+				}
+
+				stub := &stubSemanticSearcher{
+					ready:   true,
+					results: []semantic.SearchResult{{Hits: firstBatch, IndexReady: true}},
+					errs:    []error{nil, semantic.ErrDeadlineExceeded},
+				}
+				mock := &MockPageReaderMutator{FrontmatterByID: fmByID}
+				s := mustNewServer(mock, nil, nil).WithSemanticSearcher(stub)
+
+				agentCtx := tailscale.ContextWithIdentity(ctx, tailscale.NewAgentIdentity("owner@example.com", "Owner", ""))
+				resp, err = s.SemanticSearch(agentCtx, &apiv1.SemanticSearchRequest{Query: "notes", Limit: 5})
+			})
+
+			It("should degrade gracefully and return the authorized initial results", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.GetResults()).To(HaveLen(1))
+				Expect(resp.GetResults()[0].GetIdentifier()).To(Equal("allowed_first"))
+			})
 		})
 	})
 })

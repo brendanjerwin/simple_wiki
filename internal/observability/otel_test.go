@@ -3,13 +3,19 @@ package observability_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/brendanjerwin/simple_wiki/internal/observability"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -105,6 +111,69 @@ var _ = Describe("TelemetryProvider", func() {
 			It("should allow shutdown without error", func() {
 				err := provider.Shutdown(context.Background())
 				Expect(err).ToNot(HaveOccurred())
+			})
+		})
+
+		When("OTEL_ENABLED is true with a local OTLP collector endpoint", func() {
+			var (
+				provider *observability.TelemetryProvider
+				initErr  error
+				carrier  propagation.MapCarrier
+			)
+
+			BeforeEach(func() {
+				otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusOK)
+				}))
+
+				origProp := otel.GetTextMapPropagator()
+				origTP := otel.GetTracerProvider()
+				origMP := otel.GetMeterProvider()
+				origEnabled, hadEnabled := os.LookupEnv("OTEL_ENABLED")
+				origEndpoint, hadEndpoint := os.LookupEnv("OTEL_EXPORTER_OTLP_ENDPOINT")
+
+				Expect(os.Setenv("OTEL_ENABLED", "true")).To(Succeed())
+				Expect(os.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", otlpSrv.URL)).To(Succeed())
+
+				DeferCleanup(func() {
+					if provider != nil {
+						Expect(provider.Shutdown(context.Background())).To(Succeed())
+					}
+					otlpSrv.Close()
+					otel.SetTextMapPropagator(origProp)
+					otel.SetTracerProvider(origTP)
+					otel.SetMeterProvider(origMP)
+					if hadEnabled {
+						Expect(os.Setenv("OTEL_ENABLED", origEnabled)).To(Succeed())
+					} else {
+						Expect(os.Unsetenv("OTEL_ENABLED")).To(Succeed())
+					}
+					if hadEndpoint {
+						Expect(os.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", origEndpoint)).To(Succeed())
+					} else {
+						Expect(os.Unsetenv("OTEL_EXPORTER_OTLP_ENDPOINT")).To(Succeed())
+					}
+				})
+
+				provider, initErr = observability.Initialize(context.Background(), "test-version")
+				Expect(initErr).ToNot(HaveOccurred())
+
+				member, err := baggage.NewMember("tenant", "wiki")
+				Expect(err).ToNot(HaveOccurred())
+				bag, err := baggage.New(member)
+				Expect(err).ToNot(HaveOccurred())
+
+				ctx, span := observability.Tracer("test/propagator").Start(baggage.ContextWithBaggage(context.Background(), bag), "op")
+				carrier = propagation.MapCarrier{}
+				otel.GetTextMapPropagator().Inject(ctx, carrier)
+				span.End()
+			})
+
+			It("should enable telemetry and register W3C TraceContext and Baggage propagators", func() {
+				Expect(initErr).ToNot(HaveOccurred())
+				Expect(provider.IsEnabled()).To(BeTrue())
+				Expect(carrier.Get("traceparent")).NotTo(BeEmpty())
+				Expect(carrier.Get("baggage")).To(Equal("tenant=wiki"))
 			})
 		})
 	})

@@ -3,6 +3,8 @@ package semantic_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -22,10 +24,16 @@ type stubPage struct {
 type stubPageReader struct {
 	mu    sync.RWMutex
 	pages map[wikipage.PageIdentifier]stubPage
+	mdErr map[wikipage.PageIdentifier]error
+	fmErr map[wikipage.PageIdentifier]error
 }
 
 func newStubPageReader() *stubPageReader {
-	return &stubPageReader{pages: make(map[wikipage.PageIdentifier]stubPage)}
+	return &stubPageReader{
+		pages: make(map[wikipage.PageIdentifier]stubPage),
+		mdErr: make(map[wikipage.PageIdentifier]error),
+		fmErr: make(map[wikipage.PageIdentifier]error),
+	}
 }
 
 func (r *stubPageReader) setPage(id wikipage.PageIdentifier, fm wikipage.FrontMatter, md string) {
@@ -40,9 +48,24 @@ func (r *stubPageReader) deletePage(id wikipage.PageIdentifier) {
 	delete(r.pages, id)
 }
 
+func (r *stubPageReader) setMarkdownError(id wikipage.PageIdentifier, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mdErr[id] = err
+}
+
+func (r *stubPageReader) setFrontmatterError(id wikipage.PageIdentifier, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fmErr[id] = err
+}
+
 func (r *stubPageReader) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.FrontMatter, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if err, ok := r.fmErr[id]; ok {
+		return "", nil, err
+	}
 	p, ok := r.pages[id]
 	if !ok {
 		return "", nil, os.ErrNotExist
@@ -53,6 +76,9 @@ func (r *stubPageReader) ReadFrontMatter(id wikipage.PageIdentifier) (wikipage.P
 func (r *stubPageReader) ReadMarkdown(id wikipage.PageIdentifier) (wikipage.PageIdentifier, wikipage.Markdown, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if err, ok := r.mdErr[id]; ok {
+		return "", "", err
+	}
 	p, ok := r.pages[id]
 	if !ok {
 		return "", "", os.ErrNotExist
@@ -64,21 +90,48 @@ func (r *stubPageReader) ReadMarkdown(id wikipage.PageIdentifier) (wikipage.Page
 // synonyms onto shared concept axes (e.g., "auth"/"oidc"/"token" -> axis 0;
 // "groceries"/"milk"/"pantry" -> axis 1) so paraphrase recall tests work offline.
 type conceptEmbedder struct {
-	mu    sync.Mutex
-	calls int
+	mu           sync.Mutex
+	calls        int
+	mode         semantic.EmbeddingMode
+	err          error
+	wrongCountOn bool
 }
 
-func (*conceptEmbedder) Mode() semantic.EmbeddingMode { return semantic.EmbeddingModeMultiVector }
-func (*conceptEmbedder) ModelAlias() string           { return "wiki-embed" }
+func (e *conceptEmbedder) Mode() semantic.EmbeddingMode {
+	if e.mode != "" {
+		return e.mode
+	}
+	return semantic.EmbeddingModeMultiVector
+}
+
+func (*conceptEmbedder) ModelAlias() string { return "wiki-embed" }
 
 func (e *conceptEmbedder) Embed(_ context.Context, _ semantic.InputType, texts []string) ([]semantic.Embedding, error) {
 	e.mu.Lock()
 	e.calls++
+	injectErr := e.err
+	wrongCount := e.wrongCountOn
+	mode := e.Mode()
 	e.mu.Unlock()
+
+	if injectErr != nil {
+		return nil, injectErr
+	}
+	if wrongCount {
+		return nil, nil
+	}
 
 	out := make([]semantic.Embedding, len(texts))
 	for i, text := range texts {
 		lower := strings.ToLower(text)
+		if mode == semantic.EmbeddingModeDense {
+			vec := []float32{0, 0, 1}
+			if strings.Contains(lower, "auth") || strings.Contains(lower, "oidc") {
+				vec = []float32{1, 0, 0}
+			}
+			out[i] = semantic.Embedding{Mode: semantic.EmbeddingModeDense, Dense: vec}
+			continue
+		}
 		var tokenVecs [][]float32
 		if strings.Contains(lower, "auth") || strings.Contains(lower, "oidc") || strings.Contains(lower, "token") || strings.Contains(lower, "jwt") {
 			tokenVecs = append(tokenVecs, []float32{1, 0, 0})
@@ -101,6 +154,15 @@ func (e *conceptEmbedder) CallCount() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.calls
+}
+
+type scrollOnlyErrorStore struct {
+	*semantic.FakeVectorStore
+	scrollAllErr error
+}
+
+func (s *scrollOnlyErrorStore) ScrollAllMetas(_ context.Context) ([]semantic.StoredPointMeta, error) {
+	return nil, s.scrollAllErr
 }
 
 var _ = Describe("SemanticIndex", func() {
@@ -285,6 +347,205 @@ var _ = Describe("SemanticIndex", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stats.PagesToIndex).To(ConsistOf(wikipage.PageIdentifier("drifted"), wikipage.PageIdentifier("brand_new")))
 				Expect(stats.OrphansDeleted).To(Equal(1))
+			})
+		})
+
+		When("collection is empty and only observability_metrics exists", func() {
+			var (
+				stats semantic.BackfillStats
+				err   error
+			)
+
+			BeforeEach(func() {
+				reader.setPage("observability_metrics", wikipage.FrontMatter{"title": "Metrics"}, "# Metrics\n\nAuto page.")
+				stats, err = idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"observability_metrics"})
+			})
+
+			It("should skip observability_metrics and report SkippedReady", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stats.PagesToIndex).To(BeEmpty())
+				Expect(stats.SkippedReady).To(BeTrue())
+			})
+		})
+
+		When("reconciliation encounters unreadable pages, opted-out stale points, and orphan delete errors", func() {
+			var (
+				stats semantic.BackfillStats
+				err   error
+			)
+
+			BeforeEach(func() {
+				reader.setPage("keep", wikipage.FrontMatter{"title": "Keep"}, "# Keep\n\nBody")
+				reader.setPage("opted", wikipage.FrontMatter{"title": "Opted"}, "# Opted\n\nWas indexed")
+				reader.setPage("orphan_fail", wikipage.FrontMatter{"title": "Orphan"}, "# Orphan\n\nGone")
+				Expect(idx.AddPageToIndex("keep")).To(Succeed())
+				Expect(idx.AddPageToIndex("opted")).To(Succeed())
+				Expect(idx.AddPageToIndex("orphan_fail")).To(Succeed())
+
+				reader.setPage("opted", wikipage.FrontMatter{
+					"title": "Opted",
+					"wiki":  map[string]any{"semantic": map[string]any{"opt_out": true}},
+				}, "# Opted\n\nNow opted out")
+				reader.deletePage("orphan_fail")
+				reader.setMarkdownError("broken_page", errors.New("disk read failed"))
+				store.DeleteErr = semantic.ErrUpstreamUnavailable
+
+				stats, err = idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"keep", "opted", "broken_page", ""})
+			})
+
+			It("should queue the newly opted-out page for cleanup and record read and orphan delete error counts", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stats.PagesToIndex).To(ConsistOf(wikipage.PageIdentifier("opted")))
+				Expect(stats.PageReadErrors).To(Equal(2))
+				Expect(stats.OrphanDeleteErrors).To(Equal(1))
+			})
+		})
+
+		When("store queries fail during PlanBackfill", func() {
+			It("should propagate CollectionHasPoints and ScrollAllMetas errors", func() {
+				store.ScrollErr = semantic.ErrUpstreamUnavailable
+				_, err := idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"p1"})
+				Expect(err).To(MatchError(semantic.ErrUpstreamUnavailable))
+
+				store.ScrollErr = nil
+				reader.setPage("p1", wikipage.FrontMatter{"title": "P1"}, "# P1\n\nBody")
+				Expect(idx.AddPageToIndex("p1")).To(Succeed())
+
+				chunker, createErr := semantic.NewChunker(semantic.DefaultChunkTargetChars, semantic.DefaultChunkOverlapChars)
+				Expect(createErr).NotTo(HaveOccurred())
+				wrapStore := &scrollOnlyErrorStore{FakeVectorStore: store, scrollAllErr: semantic.ErrDeadlineExceeded}
+				wrapIdx, createErr := semantic.NewIndex(reader, chunker, embedder, wrapStore, nil)
+				Expect(createErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(wrapIdx.Close()).To(Succeed()) })
+
+				_, err = wrapIdx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"p1"})
+				Expect(err).To(MatchError(semantic.ErrDeadlineExceeded))
+			})
+		})
+	})
+
+	Describe("constructor validation, dense mode, edge cases, and error propagation", func() {
+		When("NewIndex receives nil dependencies", func() {
+			It("should return ErrInvalidInput for each missing collaborator", func() {
+				chunker, err := semantic.NewChunker(semantic.DefaultChunkTargetChars, semantic.DefaultChunkOverlapChars)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, errReader := semantic.NewIndex(nil, chunker, embedder, store, nil)
+				Expect(errReader).To(MatchError(semantic.ErrInvalidInput))
+
+				_, errChunker := semantic.NewIndex(reader, nil, embedder, store, nil)
+				Expect(errChunker).To(MatchError(semantic.ErrInvalidInput))
+
+				_, errEmbedder := semantic.NewIndex(reader, chunker, nil, store, nil)
+				Expect(errEmbedder).To(MatchError(semantic.ErrInvalidInput))
+
+				_, errStore := semantic.NewIndex(reader, chunker, embedder, nil, nil)
+				Expect(errStore).To(MatchError(semantic.ErrInvalidInput))
+			})
+		})
+
+		When("indexing and searching in dense mode with default score threshold and filters", func() {
+			var (
+				res semantic.SearchResult
+				err error
+			)
+
+			BeforeEach(func() {
+				denseEmbedder := &conceptEmbedder{mode: semantic.EmbeddingModeDense}
+				denseStore := semantic.NewFakeVectorStore()
+				chunker, createErr := semantic.NewChunker(semantic.DefaultChunkTargetChars, semantic.DefaultChunkOverlapChars)
+				Expect(createErr).NotTo(HaveOccurred())
+
+				threshold := float32(0.5)
+				denseIdx, createErr := semantic.NewIndex(reader, chunker, denseEmbedder, denseStore, &threshold)
+				Expect(createErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(denseIdx.Close()).To(Succeed()) })
+
+				reader.setPage("dense_auth", wikipage.FrontMatter{"title": "Dense Auth"}, "# Auth\n\nOIDC flow")
+				reader.setPage("dense_other", wikipage.FrontMatter{"title": "Other"}, "# Other\n\nGardening tips")
+				Expect(denseIdx.AddPageToIndex("dense_auth")).To(Succeed())
+				Expect(denseIdx.AddPageToIndex("dense_other")).To(Succeed())
+
+				res, err = denseIdx.Search(context.Background(), "oidc auth", 0, 0, nil, []string{"dense_auth"}, []string{"dense_other"})
+			})
+
+			It("should apply default limits and default score threshold to return only matching hits", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(res.Hits).To(HaveLen(1))
+				Expect(res.Hits[0].PageID).To(Equal("dense_auth"))
+			})
+		})
+
+		When("AddPageToIndex handles missing pages, empty pages, and multi-batch chunking", func() {
+			It("should delete points for missing or empty pages and batch large pages across embedder calls", func() {
+				Expect(idx.AddPageToIndex("")).To(MatchError(ContainSubstring("invalid identifier")))
+
+				reader.setPage("gone", wikipage.FrontMatter{"title": "Gone"}, "# Gone\n\nText")
+				Expect(idx.AddPageToIndex("gone")).To(Succeed())
+				reader.deletePage("gone")
+				Expect(idx.AddPageToIndex("gone")).To(Succeed())
+				Expect(store.PointCount()).To(Equal(0))
+
+				reader.setPage("empty_only", wikipage.FrontMatter{"title": "Empty"}, "```wiki-page-app\nroot = Text(\"x\")\n```")
+				Expect(idx.AddPageToIndex("empty_only")).To(Succeed())
+				Expect(store.PointCount()).To(Equal(0))
+
+				var manySections strings.Builder
+				for i := range 10 {
+					fmt.Fprintf(&manySections, "## Section %d\n\nContent for section %d.\n\n", i, i)
+				}
+				reader.setPage("many_chunks", wikipage.FrontMatter{"title": "Many"}, manySections.String())
+				callsBefore := embedder.CallCount()
+				Expect(idx.AddPageToIndex("many_chunks")).To(Succeed())
+				Expect(embedder.CallCount() - callsBefore).To(Equal(2))
+			})
+		})
+
+		When("dependencies return errors during AddPageToIndex, RemovePageFromIndex, and Search", func() {
+			It("should propagate read, embed, ensure, scroll, upsert, delete, and search failures", func() {
+				reader.setMarkdownError("io_md", errors.New("md read error"))
+				Expect(idx.AddPageToIndex("io_md")).To(MatchError(ContainSubstring("md read error")))
+
+				reader.setPage("io_fm", wikipage.FrontMatter{}, "# Body\n\nText")
+				reader.setFrontmatterError("io_fm", errors.New("fm read error"))
+				Expect(idx.AddPageToIndex("io_fm")).To(MatchError(ContainSubstring("fm read error")))
+
+				reader.setFrontmatterError("gone_fm", os.ErrNotExist)
+				reader.setPage("gone_fm", wikipage.FrontMatter{}, "# Body\n\nText")
+				Expect(idx.AddPageToIndex("gone_fm")).To(Succeed())
+
+				reader.setPage("ok_page", wikipage.FrontMatter{"title": "OK"}, "# OK\n\nContent")
+				embedder.err = semantic.ErrUpstreamUnavailable
+				Expect(idx.AddPageToIndex("ok_page")).To(MatchError(semantic.ErrUpstreamUnavailable))
+				_, searchErr := idx.Search(context.Background(), "query", 5, 2, nil, nil, nil)
+				Expect(searchErr).To(MatchError(semantic.ErrUpstreamUnavailable))
+
+				embedder.err = nil
+				embedder.wrongCountOn = true
+				Expect(idx.AddPageToIndex("ok_page")).To(MatchError(semantic.ErrUpstreamUnavailable))
+				_, countErr := idx.Search(context.Background(), "query", 5, 2, nil, nil, nil)
+				Expect(countErr).To(MatchError(semantic.ErrUpstreamUnavailable))
+
+				embedder.wrongCountOn = false
+				store.EnsureErr = semantic.ErrSchemaMismatch
+				Expect(idx.AddPageToIndex("ok_page")).To(MatchError(semantic.ErrSchemaMismatch))
+
+				store.EnsureErr = nil
+				store.ScrollErr = semantic.ErrUpstreamUnavailable
+				Expect(idx.AddPageToIndex("ok_page")).To(MatchError(semantic.ErrUpstreamUnavailable))
+
+				store.ScrollErr = nil
+				store.UpsertErr = semantic.ErrUpstreamUnavailable
+				Expect(idx.AddPageToIndex("ok_page")).To(MatchError(semantic.ErrUpstreamUnavailable))
+
+				store.UpsertErr = nil
+				store.QueryErr = semantic.ErrDeadlineExceeded
+				_, queryErr := idx.Search(context.Background(), "query", 5, 2, nil, nil, nil)
+				Expect(queryErr).To(MatchError(semantic.ErrDeadlineExceeded))
+
+				store.QueryErr = nil
+				store.DeleteErr = semantic.ErrUpstreamUnavailable
+				Expect(idx.RemovePageFromIndex("ok_page")).To(MatchError(semantic.ErrUpstreamUnavailable))
 			})
 		})
 	})
