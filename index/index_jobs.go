@@ -87,3 +87,39 @@ func (b *BleveIndexJob) Execute() error {
 func (*BleveIndexJob) GetName() string {
 	return "BleveIndex"
 }
+
+// SemanticIndexJobName is the queue name used for semantic embedding index jobs.
+const SemanticIndexJobName = "SemanticIndex"
+
+// SemanticIndexJob wraps semantic index operations as a job.
+type SemanticIndexJob struct {
+	index      IndexOperator
+	identifier wikipage.PageIdentifier
+	operation  Operation
+}
+
+// NewSemanticIndexJob creates a new SemanticIndexJob.
+func NewSemanticIndexJob(index IndexOperator, identifier wikipage.PageIdentifier, operation Operation) *SemanticIndexJob {
+	return &SemanticIndexJob{
+		index:      index,
+		identifier: identifier,
+		operation:  operation,
+	}
+}
+
+// Execute implements the Job interface for SemanticIndexJob.
+func (s *SemanticIndexJob) Execute() error {
+	switch s.operation {
+	case Add:
+		return s.index.AddPageToIndex(s.identifier)
+	case Remove:
+		return s.index.RemovePageFromIndex(s.identifier)
+	default:
+		return fmt.Errorf("unknown operation type: %d", s.operation)
+	}
+}
+
+// GetName implements the Job interface for SemanticIndexJob.
+func (*SemanticIndexJob) GetName() string {
+	return SemanticIndexJobName
+}

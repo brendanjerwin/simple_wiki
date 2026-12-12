@@ -816,5 +816,26 @@ identifier = "test"
 				Expect(err).To(HaveOccurred())
 			})
 		})
+
+		When("registering OnFrontmatterReady callbacks on an empty data directory", func() {
+			var (
+				beforeReadyCalled bool
+				afterReadyCalled  bool
+			)
+
+			BeforeEach(func() {
+				beforeReadyCalled = false
+				afterReadyCalled = false
+				s.OnFrontmatterReady(nil)
+				s.OnFrontmatterReady(func() { beforeReadyCalled = true })
+				Expect(s.InitializeIndexing()).To(Succeed())
+				s.OnFrontmatterReady(func() { afterReadyCalled = true })
+			})
+
+			It("should fire callbacks registered both before and after initial indexing completes", func() {
+				Expect(beforeReadyCalled).To(BeTrue())
+				Expect(afterReadyCalled).To(BeTrue())
+			})
+		})
 	})
 })

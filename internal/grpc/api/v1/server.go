@@ -172,6 +172,8 @@ type Server struct {
 	tasksAuthURLBuilder     TasksAuthURLBuilder
 	historyReader           PageHistoryReader
 	historySearcher         HistorySearcher
+	pageRestoredIndexer     func(wikipage.PageIdentifier)
+	semanticSearcher        SemanticSearcher
 	agentInventory          AgentInventory
 	agentPageBindingStore   AgentPageBindingStore
 	chatAgentChangeNotifier ChatAgentChangeNotifier
@@ -262,6 +264,20 @@ func (s *Server) WithAgentScheduleStore(store AgentScheduleStore) *Server {
 // UpsertSchedule rejects values above this. Zero means use the server default.
 func (s *Server) WithAgentTurnMaxTimeout(d time.Duration) *Server {
 	s.agentTurnMaxTimeout = d
+	return s
+}
+
+// WithSemanticSearcher attaches the optional semantic vector searcher backing
+// SearchService.SemanticSearch. Nil leaves semantic search disabled (returning FailedPrecondition).
+func (s *Server) WithSemanticSearcher(searcher SemanticSearcher) *Server {
+	s.semanticSearcher = searcher
+	return s
+}
+
+// WithPageRestoredIndexer registers a callback invoked after RestorePageVersion
+// writes a restored revision to disk so search indexes stay in sync.
+func (s *Server) WithPageRestoredIndexer(fn func(wikipage.PageIdentifier)) *Server {
+	s.pageRestoredIndexer = fn
 	return s
 }
 

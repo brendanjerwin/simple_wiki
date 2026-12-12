@@ -3,6 +3,8 @@ package index_test
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jcelliott/lumber"
@@ -18,12 +20,15 @@ import (
 type MockCoordinatorIndexOperator struct {
 	AddPageToIndexFunc      func(identifier wikipage.PageIdentifier) error
 	RemovePageFromIndexFunc func(identifier wikipage.PageIdentifier) error
+	mu                      sync.Mutex
 	addCalled               []wikipage.PageIdentifier
 	removeCalled            []wikipage.PageIdentifier
 }
 
 func (m *MockCoordinatorIndexOperator) AddPageToIndex(identifier wikipage.PageIdentifier) error {
+	m.mu.Lock()
 	m.addCalled = append(m.addCalled, identifier)
+	m.mu.Unlock()
 	if m.AddPageToIndexFunc != nil {
 		return m.AddPageToIndexFunc(identifier)
 	}
@@ -31,11 +36,25 @@ func (m *MockCoordinatorIndexOperator) AddPageToIndex(identifier wikipage.PageId
 }
 
 func (m *MockCoordinatorIndexOperator) RemovePageFromIndex(identifier wikipage.PageIdentifier) error {
+	m.mu.Lock()
 	m.removeCalled = append(m.removeCalled, identifier)
+	m.mu.Unlock()
 	if m.RemovePageFromIndexFunc != nil {
 		return m.RemovePageFromIndexFunc(identifier)
 	}
 	return nil
+}
+
+func (m *MockCoordinatorIndexOperator) AddCalled() []wikipage.PageIdentifier {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.addCalled)
+}
+
+func (m *MockCoordinatorIndexOperator) RemoveCalled() []wikipage.PageIdentifier {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.removeCalled)
 }
 
 var _ = Describe("IndexCoordinator", func() {
@@ -73,16 +92,16 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call AddPageToIndex on frontmatter index", func() {
-				Expect(frontmatterMock.addCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(frontmatterMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should call AddPageToIndex on bleve index", func() {
-				Expect(bleveMock.addCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(bleveMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should not call remove methods", func() {
-				Expect(frontmatterMock.removeCalled).To(BeEmpty())
-				Expect(bleveMock.removeCalled).To(BeEmpty())
+				Expect(frontmatterMock.RemoveCalled()).To(BeEmpty())
+				Expect(bleveMock.RemoveCalled()).To(BeEmpty())
 			})
 		})
 
@@ -100,16 +119,16 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call RemovePageFromIndex on frontmatter index", func() {
-				Expect(frontmatterMock.removeCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(frontmatterMock.RemoveCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should call RemovePageFromIndex on bleve index", func() {
-				Expect(bleveMock.removeCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(bleveMock.RemoveCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should not call add methods", func() {
-				Expect(frontmatterMock.addCalled).To(BeEmpty())
-				Expect(bleveMock.addCalled).To(BeEmpty())
+				Expect(frontmatterMock.AddCalled()).To(BeEmpty())
+				Expect(bleveMock.AddCalled()).To(BeEmpty())
 			})
 		})
 	})
@@ -147,11 +166,11 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call AddPageToIndex for all pages on frontmatter index", func() {
-				Expect(frontmatterMock.addCalled).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
+				Expect(frontmatterMock.AddCalled()).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
 			})
 
 			It("should call AddPageToIndex for all pages on bleve index", func() {
-				Expect(bleveMock.addCalled).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
+				Expect(bleveMock.AddCalled()).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
 			})
 		})
 	})
@@ -217,6 +236,150 @@ var _ = Describe("IndexCoordinator", func() {
 			It("should timeout", func() {
 				Expect(completed).To(BeFalse())
 				Expect(timedOut).To(BeTrue())
+			})
+		})
+	})
+
+	Describe("Semantic index operator fan-out and backfill", func() {
+		When("a semantic index operator is attached", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				enqueueErr   error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+
+				enqueueErr = indexCoordinator.EnqueueIndexJob("agent-note", index.Add)
+				completed, timedOut := indexCoordinator.WaitForCompletionWithTimeout(context.Background(), time.Second)
+				Expect(completed).To(BeTrue())
+				Expect(timedOut).To(BeFalse())
+			})
+
+			It("should not return an error", func() {
+				Expect(enqueueErr).NotTo(HaveOccurred())
+			})
+
+			It("should fan out Add to frontmatter, bleve, and semantic indexes", func() {
+				Expect(frontmatterMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(bleveMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(semanticMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+			})
+		})
+
+		When("running EnqueueSemanticBackfill", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				doneCh       chan struct{}
+				backfillErr  error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+				doneCh = make(chan struct{})
+
+				backfillErr = indexCoordinator.EnqueueSemanticBackfill(
+					[]wikipage.PageIdentifier{"alpha", "beta"},
+					func() { close(doneCh) },
+				)
+				Eventually(doneCh).Should(BeClosed())
+			})
+
+			It("should succeed and index only the semantic operator", func() {
+				Expect(backfillErr).NotTo(HaveOccurred())
+				Expect(semanticMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("alpha"), wikipage.PageIdentifier("beta")))
+				Expect(frontmatterMock.AddCalled()).To(BeEmpty())
+				Expect(bleveMock.AddCalled()).To(BeEmpty())
+			})
+		})
+
+		When("removing a page with a semantic index operator attached and then detaching it", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				removeErr    error
+				detachErr    error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+
+				removeErr = indexCoordinator.EnqueueIndexJob("stale-note", index.Remove)
+				completed, timedOut := indexCoordinator.WaitForCompletionWithTimeout(context.Background(), time.Second)
+				Expect(completed).To(BeTrue())
+				Expect(timedOut).To(BeFalse())
+
+				detachErr = indexCoordinator.SetSemanticIndex(nil)
+				Expect(indexCoordinator.EnqueueIndexJob("after-detach", index.Add)).To(Succeed())
+				completed, timedOut = indexCoordinator.WaitForCompletionWithTimeout(context.Background(), time.Second)
+				Expect(completed).To(BeTrue())
+				Expect(timedOut).To(BeFalse())
+			})
+
+			It("should fan out Remove while attached and stop fanning out after detaching", func() {
+				Expect(removeErr).NotTo(HaveOccurred())
+				Expect(detachErr).NotTo(HaveOccurred())
+				Expect(semanticMock.RemoveCalled()).To(ContainElement(wikipage.PageIdentifier("stale-note")))
+				Expect(semanticMock.AddCalled()).NotTo(ContainElement(wikipage.PageIdentifier("after-detach")))
+			})
+		})
+
+		When("EnqueueSemanticBackfill is called with no operator or an empty page list", func() {
+			var (
+				nilOpErr      error
+				emptyListErr  error
+				nilOpDone     bool
+				emptyListDone bool
+			)
+
+			BeforeEach(func() {
+				nilOpDone = false
+				nilOpErr = indexCoordinator.EnqueueSemanticBackfill([]wikipage.PageIdentifier{"p1"}, func() {
+					nilOpDone = true
+				})
+
+				semanticMock := &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+				emptyListDone = false
+				emptyListErr = indexCoordinator.EnqueueSemanticBackfill(nil, func() {
+					emptyListDone = true
+				})
+			})
+
+			It("should complete cleanly and invoke completion callback for both nil operator and empty page list", func() {
+				Expect(nilOpErr).NotTo(HaveOccurred())
+				Expect(nilOpDone).To(BeTrue())
+				Expect(emptyListErr).NotTo(HaveOccurred())
+				Expect(emptyListDone).To(BeTrue())
+			})
+		})
+
+		When("BulkEnqueuePagesWithCompletion runs while semantic operator is attached", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				doneCh       chan struct{}
+				bulkErr      error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+				doneCh = make(chan struct{})
+				bulkErr = indexCoordinator.BulkEnqueuePagesWithCompletion(
+					[]wikipage.PageIdentifier{"b1", "b2"},
+					index.Add,
+					func() { close(doneCh) },
+				)
+				Eventually(doneCh).Should(BeClosed())
+			})
+
+			It("should index frontmatter and bleve without blindly re-embedding semantic pages", func() {
+				Expect(bulkErr).NotTo(HaveOccurred())
+				Expect(frontmatterMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("b1"), wikipage.PageIdentifier("b2")))
+				Expect(bleveMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("b1"), wikipage.PageIdentifier("b2")))
+				Expect(semanticMock.AddCalled()).To(BeEmpty())
 			})
 		})
 	})

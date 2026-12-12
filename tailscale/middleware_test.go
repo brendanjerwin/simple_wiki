@@ -385,4 +385,57 @@ var _ = Describe("IdentityHTTPMiddlewareWithMetrics", func() {
 			})
 		})
 	})
+
+	Describe("agent header parity on HTTP requests", func() {
+		When("X-Wiki-Is-Agent header is true alongside a resolved identity", func() {
+			var (
+				capturedIdentity tailscale.IdentityValue
+				recorder         *httptest.ResponseRecorder
+			)
+
+			BeforeEach(func() {
+				recorder = httptest.NewRecorder()
+				handler, err := tailscale.IdentityHTTPMiddlewareWithMetrics(nil, testLogger(), &mockMetricsRecorder{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					capturedIdentity = tailscale.IdentityFromContext(r.Context())
+					w.WriteHeader(http.StatusOK)
+				}))
+				Expect(err).NotTo(HaveOccurred())
+
+				req, _ := http.NewRequest("POST", "/mcp", nil)
+				req.Header.Set("Tailscale-User-Login", "brendan@example.com")
+				req.Header.Set("X-Wiki-Is-Agent", "true")
+				req.RemoteAddr = "127.0.0.1:12345"
+				handler.ServeHTTP(recorder, req)
+			})
+
+			It("should upgrade the resolved identity to an agent identity", func() {
+				Expect(capturedIdentity.IsAgent()).To(BeTrue())
+				Expect(capturedIdentity.LoginName()).To(Equal("brendan@example.com"))
+			})
+		})
+
+		When("X-Wiki-Is-Agent header is true on an anonymous request", func() {
+			var (
+				capturedIdentity tailscale.IdentityValue
+				recorder         *httptest.ResponseRecorder
+			)
+
+			BeforeEach(func() {
+				recorder = httptest.NewRecorder()
+				handler, err := tailscale.IdentityHTTPMiddlewareWithMetrics(nil, testLogger(), &mockMetricsRecorder{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					capturedIdentity = tailscale.IdentityFromContext(r.Context())
+					w.WriteHeader(http.StatusOK)
+				}))
+				Expect(err).NotTo(HaveOccurred())
+
+				req, _ := http.NewRequest("POST", "/mcp", nil)
+				req.Header.Set("X-Wiki-Is-Agent", "true")
+				handler.ServeHTTP(recorder, req)
+			})
+
+			It("should mark the identity as agent", func() {
+				Expect(capturedIdentity.IsAgent()).To(BeTrue())
+			})
+		})
+	})
 })

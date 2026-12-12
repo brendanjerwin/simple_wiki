@@ -30,6 +30,9 @@ const (
 	// SearchServiceListPagesByFrontmatterProcedure is the procedure name of the SearchService's
 	// ListPagesByFrontmatter RPC.
 	SearchServiceListPagesByFrontmatterProcedure = "/api.v1.SearchService/ListPagesByFrontmatter"
+	// SearchServiceSemanticSearchProcedure is the procedure name of the SearchService's SemanticSearch
+	// RPC.
+	SearchServiceSemanticSearchProcedure = "/api.v1.SearchService/SemanticSearch"
 )
 
 var (
@@ -47,6 +50,13 @@ var (
 			Procedure:  SearchServiceListPagesByFrontmatterProcedure,
 		}
 	})
+	searchServiceSemanticSearchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_api_v1_search_proto.Services().ByName("SearchService").Methods().ByName("SemanticSearch"),
+			Procedure:  SearchServiceSemanticSearchProcedure,
+		}
+	})
 )
 
 // SearchServiceClient is a client for the api.v1.SearchService service.
@@ -55,6 +65,8 @@ type SearchServiceClient interface {
 	SearchContent(context.Context, *v1.SearchContentRequest) (*v1.SearchContentResponse, error)
 	// ListPagesByFrontmatter — see (api.v1.description).
 	ListPagesByFrontmatter(context.Context, *v1.ListPagesByFrontmatterRequest) (*v1.ListPagesByFrontmatterResponse, error)
+	// SemanticSearch — see (api.v1.description).
+	SemanticSearch(context.Context, *v1.SemanticSearchRequest) (*v1.SemanticSearchResponse, error)
 }
 
 // NewSearchServiceClient constructs a client for the api.v1.SearchService service. Multiple service
@@ -69,6 +81,8 @@ type SearchServiceHandler interface {
 	SearchContent(context.Context, *v1.SearchContentRequest) (*v1.SearchContentResponse, error)
 	// ListPagesByFrontmatter — see (api.v1.description).
 	ListPagesByFrontmatter(context.Context, *v1.ListPagesByFrontmatterRequest) (*v1.ListPagesByFrontmatterResponse, error)
+	// SemanticSearch — see (api.v1.description).
+	SemanticSearch(context.Context, *v1.SemanticSearchRequest) (*v1.SemanticSearchResponse, error)
 }
 
 // RegisterSearchServiceHandler registers svc as the api.v1.SearchService implementation on server.
@@ -77,6 +91,7 @@ func RegisterSearchServiceHandler(server *connect.Server, svc SearchServiceHandl
 	server.Register(
 		connect.Method{Spec: searchServiceSearchContentSpec(), Handler: adapter.searchContent},
 		connect.Method{Spec: searchServiceListPagesByFrontmatterSpec(), Handler: adapter.listPagesByFrontmatter},
+		connect.Method{Spec: searchServiceSemanticSearchSpec(), Handler: adapter.semanticSearch},
 	)
 }
 
@@ -89,6 +104,10 @@ func (UnimplementedSearchServiceHandler) SearchContent(context.Context, *v1.Sear
 
 func (UnimplementedSearchServiceHandler) ListPagesByFrontmatter(context.Context, *v1.ListPagesByFrontmatterRequest) (*v1.ListPagesByFrontmatterResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SearchService.ListPagesByFrontmatter is not implemented")
+}
+
+func (UnimplementedSearchServiceHandler) SemanticSearch(context.Context, *v1.SemanticSearchRequest) (*v1.SemanticSearchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.SearchService.SemanticSearch is not implemented")
 }
 
 type searchServiceClient struct {
@@ -106,6 +125,14 @@ func (c *searchServiceClient) SearchContent(ctx context.Context, req *v1.SearchC
 func (c *searchServiceClient) ListPagesByFrontmatter(ctx context.Context, req *v1.ListPagesByFrontmatterRequest) (*v1.ListPagesByFrontmatterResponse, error) {
 	var res v1.ListPagesByFrontmatterResponse
 	if err := c.client.CallUnary(ctx, searchServiceListPagesByFrontmatterSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *searchServiceClient) SemanticSearch(ctx context.Context, req *v1.SemanticSearchRequest) (*v1.SemanticSearchResponse, error) {
+	var res v1.SemanticSearchResponse
+	if err := c.client.CallUnary(ctx, searchServiceSemanticSearchSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -131,6 +158,18 @@ func (h searchServiceHandler) listPagesByFrontmatter(ctx context.Context, _ conn
 		return err
 	}
 	res, err := h.svc.ListPagesByFrontmatter(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h searchServiceHandler) semanticSearch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SemanticSearchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SemanticSearch(ctx, &req)
 	if err != nil {
 		return err
 	}

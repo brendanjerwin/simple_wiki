@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion8
 const (
 	SearchService_SearchContent_FullMethodName          = "/api.v1.SearchService/SearchContent"
 	SearchService_ListPagesByFrontmatter_FullMethodName = "/api.v1.SearchService/ListPagesByFrontmatter"
+	SearchService_SemanticSearch_FullMethodName         = "/api.v1.SearchService/SemanticSearch"
 )
 
 // SearchServiceClient is the client API for SearchService service.
@@ -33,6 +34,8 @@ type SearchServiceClient interface {
 	SearchContent(ctx context.Context, in *SearchContentRequest, opts ...grpc.CallOption) (*SearchContentResponse, error)
 	// ListPagesByFrontmatter — see (api.v1.description).
 	ListPagesByFrontmatter(ctx context.Context, in *ListPagesByFrontmatterRequest, opts ...grpc.CallOption) (*ListPagesByFrontmatterResponse, error)
+	// SemanticSearch — see (api.v1.description).
+	SemanticSearch(ctx context.Context, in *SemanticSearchRequest, opts ...grpc.CallOption) (*SemanticSearchResponse, error)
 }
 
 type searchServiceClient struct {
@@ -63,6 +66,16 @@ func (c *searchServiceClient) ListPagesByFrontmatter(ctx context.Context, in *Li
 	return out, nil
 }
 
+func (c *searchServiceClient) SemanticSearch(ctx context.Context, in *SemanticSearchRequest, opts ...grpc.CallOption) (*SemanticSearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SemanticSearchResponse)
+	err := c.cc.Invoke(ctx, SearchService_SemanticSearch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SearchServiceServer is the server API for SearchService service.
 // All implementations must embed UnimplementedSearchServiceServer
 // for forward compatibility
@@ -73,6 +86,8 @@ type SearchServiceServer interface {
 	SearchContent(context.Context, *SearchContentRequest) (*SearchContentResponse, error)
 	// ListPagesByFrontmatter — see (api.v1.description).
 	ListPagesByFrontmatter(context.Context, *ListPagesByFrontmatterRequest) (*ListPagesByFrontmatterResponse, error)
+	// SemanticSearch — see (api.v1.description).
+	SemanticSearch(context.Context, *SemanticSearchRequest) (*SemanticSearchResponse, error)
 	mustEmbedUnimplementedSearchServiceServer()
 }
 
@@ -85,6 +100,9 @@ func (UnimplementedSearchServiceServer) SearchContent(context.Context, *SearchCo
 }
 func (UnimplementedSearchServiceServer) ListPagesByFrontmatter(context.Context, *ListPagesByFrontmatterRequest) (*ListPagesByFrontmatterResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListPagesByFrontmatter not implemented")
+}
+func (UnimplementedSearchServiceServer) SemanticSearch(context.Context, *SemanticSearchRequest) (*SemanticSearchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SemanticSearch not implemented")
 }
 func (UnimplementedSearchServiceServer) mustEmbedUnimplementedSearchServiceServer() {}
 
@@ -135,6 +153,24 @@ func _SearchService_ListPagesByFrontmatter_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SearchService_SemanticSearch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SemanticSearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SearchServiceServer).SemanticSearch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SearchService_SemanticSearch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SearchServiceServer).SemanticSearch(ctx, req.(*SemanticSearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SearchService_ServiceDesc is the grpc.ServiceDesc for SearchService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -149,6 +185,10 @@ var SearchService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPagesByFrontmatter",
 			Handler:    _SearchService_ListPagesByFrontmatter_Handler,
+		},
+		{
+			MethodName: "SemanticSearch",
+			Handler:    _SearchService_SemanticSearch_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

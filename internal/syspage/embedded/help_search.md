@@ -51,6 +51,24 @@ Anywhere a `#tag` is rendered as a pill (in page bodies, search results, checkli
 
 To run an explicit `#tag` search and see the full results view, type `#tag` into the search bar in the top menu. Press `Ctrl+K` (or `Cmd+K` on macOS) to focus it without leaving the keyboard. The `#tag` query is the canonical view of "everything tagged X" — there's no separate "tag index" page.
 
+## Semantic Search (Concept & Paraphrase Recall)
+
+When enabled by the operator, `SearchService.SemanticSearch` (`api_v1_SearchService_SemanticSearch` over MCP) searches wiki content by **meaning and paraphrase** rather than exact keywords. It is designed for agent memory recall and natural-language discovery where the exact page title or wording is unknown.
+
+| Tool | Use when |
+| --- | --- |
+| `SearchContent` | You know specific keywords, page identifiers, or `#tag` filters. |
+| `ListPagesByFrontmatter` | You want exact-match queries on structured frontmatter fields with sorting. |
+| `SemanticSearch` | You want concept- or paraphrase-level recall across section-aware page chunks. |
+
+### How Semantic Search Works
+
+- **Section-aware chunks with provenance:** Pages are split along Markdown headings so each returned hit includes `identifier`, live `title`, `heading_path`, `heading_slug` (matching `ReadPageOutline`), `chunk_text`, `chunk_ordinal`, `chunk_count`, and `score`.
+- **Live authorization filtering:** Every hit is checked live against the page's current `wiki.authorization` rules (`allow_agent_access`, `owners`, etc.) before returning. Restricted or deleted pages are omitted without leaking existence.
+- **Filtering & tuning:** Requests support `limit`, `max_chunks_per_page`, optional `min_score`, `frontmatter_key_include_filters`, `frontmatter_key_exclude_filters`, `frontmatter_keys_to_return`, and `exclude_system_pages`.
+- **Opting a page out:** Set `wiki.semantic.opt_out = true` in a page's frontmatter to exclude high-churn or machine-generated pages from semantic indexing.
+- **Readiness and graceful fallback:** `index_ready` reports whether the startup reconciliation backfill has finished. If semantic search is disabled (`FailedPrecondition`) or an upstream embedding/vector service is unreachable (`Unavailable`, `DeadlineExceeded`, `ResourceExhausted`), fall back to `SearchContent`.
+
 ## See Also
 
 - [[help-hashtags]] — full grammar, normalization, and authoring rules for tags.

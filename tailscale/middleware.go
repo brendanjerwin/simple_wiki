@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/brendanjerwin/simple_wiki/internal/observability"
 	"github.com/gin-gonic/gin"
 	"github.com/jcelliott/lumber"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // MetricsRecorder records Tailscale identity metrics.
@@ -85,6 +88,23 @@ func assertTrustedProxyIdentity(r *http.Request, metrics MetricsRecorder) (Ident
 // Method 0: trusted proxy headers; Method 1: Tailscale headers from localhost;
 // Method 2: WhoIs lookup (skipped when resolver is nil).
 func resolveIdentity(r *http.Request, resolver IdentityResolver, metrics MetricsRecorder, logger *lumber.ConsoleLogger) IdentityValue {
+	identity := resolveBaseIdentity(r, resolver, metrics, logger)
+	if assertsHTTPHeaderAgent(r.Header) {
+		identity = upgradeToAgent(identity)
+	}
+	return identity
+}
+
+func assertsHTTPHeaderAgent(header http.Header) bool {
+	for _, v := range header.Values(WikiIsAgentHeader) {
+		if strings.EqualFold(v, "true") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveBaseIdentity(r *http.Request, resolver IdentityResolver, metrics MetricsRecorder, logger *lumber.ConsoleLogger) IdentityValue {
 	// Method 0: trusted proxy.
 	if id, ok := assertTrustedProxyIdentity(r, metrics); ok {
 		return id
@@ -165,8 +185,9 @@ func IdentityHTTPMiddlewareWithMetrics(resolver IdentityResolver, logger *lumber
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 		identity := resolveIdentity(r, resolver, metrics, logger)
-		ctx := ContextWithIdentity(r.Context(), identity)
+		ctx = ContextWithIdentity(ctx, identity)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}), nil
 }

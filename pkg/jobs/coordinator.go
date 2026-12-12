@@ -115,7 +115,6 @@ func (c *JobQueueCoordinator) EnqueueJob(job Job) error {
 // Returns an error if the job could not be dispatched.
 func (c *JobQueueCoordinator) EnqueueJobWithCompletion(job Job, onComplete CompletionCallback) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	queueName := job.GetName()
 
@@ -143,6 +142,10 @@ func (c *JobQueueCoordinator) EnqueueJobWithCompletion(job Job, onComplete Compl
 	}
 	stats.IsActive = true
 
+	// Release c.mu before calling dispatcher.Dispatch so a full queue cannot
+	// deadlock against running workers that acquire c.mu on job completion.
+	c.mu.Unlock()
+
 	// Submit job to dispatcher
 	err := dispatcher.Dispatch(func() {
 		defer func() {
@@ -167,7 +170,9 @@ func (c *JobQueueCoordinator) EnqueueJobWithCompletion(job Job, onComplete Compl
 		}
 	})
 	if err != nil {
+		c.mu.Lock()
 		c.rollbackStats(stats)
+		c.mu.Unlock()
 		return fmt.Errorf("dispatch job with completion %s: %w", queueName, err)
 	}
 	return nil

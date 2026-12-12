@@ -30,7 +30,7 @@ Each service owns a reserved frontmatter namespace or a distinct concern. The de
 | `PageManagementService` | CRUD for wiki pages: markdown content paired with structured frontmatter. Includes server-side rendering, identifier generation, templates, and large-page section reads. |
 | `Frontmatter` | Reads and writes structured frontmatter as a JSON-like object. Writes touching the top-level `agent` namespace are rejected — use `AgentMetadataService` for those. |
 | `AgentMetadataService` | Agent-managed page state: cron schedules, conversation memory, and the rolling background-activity log. The only legitimate mutation path for the `agent.*` frontmatter namespace. |
-| `SearchService` | Discovery over wiki pages: Bleve full-text search plus exact-match frontmatter-key lookups with sort. |
+| `SearchService` | Discovery over wiki pages: Bleve full-text search (`SearchContent`), exact-match frontmatter-key lookups with sort (`ListPagesByFrontmatter`), and section-aware semantic vector search (`SemanticSearch`) with live authorization filtering. |
 | `PageHistoryService` | Version history for every page: list, read, restore, diff, and full-text search across all past versions. |
 | `ChecklistService` | Item-level checklist mutation with server-derived attribution, optimistic concurrency, and sync-token bookkeeping. Owns `wiki.checklists.*`. |
 | `MapService` | First-class wiki maps: markers, polygons, circles, tracks. The only mutation entry point for `maps.<name>` and `agent.maps.<name>`. |
