@@ -182,5 +182,33 @@ var _ = Describe("Chunker", func() {
 				Expect(chunks).To(BeEmpty())
 			})
 		})
+
+		When("an oversized block has a long unbroken token spanning the split boundary", func() {
+			var (
+				chunks []semantic.Chunk
+				marker string
+				err    error
+			)
+
+			BeforeEach(func() {
+				chunker, createErr := semantic.NewChunker(100, 10)
+				Expect(createErr).NotTo(HaveOccurred())
+
+				marker = "UNIQUE_BOUNDARY_TOKEN_9876543210"
+				// 78 chars + space + 32-char marker + trailing text forces word-boundary rollback before start+step.
+				md := strings.Repeat("a", 78) + " " + marker + " " + strings.Repeat("b", 80)
+				chunks, _, err = chunker.ChunkPage("boundary_test", md, wikipage.FrontMatter{"title": "Boundary"})
+			})
+
+			It("should not drop the boundary token across chunks", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(len(chunks)).To(BeNumerically(">=", 2))
+				combined := ""
+				for _, c := range chunks {
+					combined += "\n" + c.Text
+				}
+				Expect(combined).To(ContainSubstring(marker))
+			})
+		})
 	})
 })

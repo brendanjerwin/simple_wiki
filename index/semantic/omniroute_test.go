@@ -45,12 +45,12 @@ var _ = Describe("OmniRouteEmbedder", func() {
 	Describe("multi-vector embedding via /v1/multimodal-embeddings", func() {
 		When("OmniRoute returns nested per-token float arrays", func() {
 			var (
-				server        *httptest.Server
-				receivedPath  string
-				receivedAuth  string
-				receivedBody  map[string]any
-				embeddings    []semantic.Embedding
-				err           error
+				server       *httptest.Server
+				receivedPath string
+				receivedAuth string
+				receivedBody map[string]any
+				embeddings   []semantic.Embedding
+				err          error
 			)
 
 			BeforeEach(func() {
@@ -242,6 +242,39 @@ var _ = Describe("OmniRouteEmbedder", func() {
 
 			It("should fail fast with ErrRateLimited without retrying", func() {
 				Expect(err).To(MatchError(semantic.ErrRateLimited))
+				Expect(attempts.Load()).To(Equal(int32(1)))
+			})
+		})
+
+		When("document indexing receives HTTP 401 Unauthorized", func() {
+			var (
+				server   *httptest.Server
+				attempts atomic.Int32
+				err      error
+			)
+
+			BeforeEach(func() {
+				server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					attempts.Add(1)
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":{"type":"auth_error","message":"invalid api key"}}`))
+				}))
+
+				embedder, createErr := semantic.NewOmniRouteEmbedder(
+					server.URL, "bad-key", "wiki-embed", semantic.EmbeddingModeMultiVector,
+					time.Second, 5*time.Second, 20*time.Millisecond, server.Client(),
+				)
+				Expect(createErr).NotTo(HaveOccurred())
+
+				_, err = embedder.Embed(context.Background(), semantic.InputTypeDocument, []string{"do not retry 401"})
+			})
+
+			AfterEach(func() {
+				server.Close()
+			})
+
+			It("should fail immediately in a single attempt without retrying", func() {
+				Expect(err).To(MatchError(semantic.ErrUpstreamUnavailable))
 				Expect(attempts.Load()).To(Equal(int32(1)))
 			})
 		})

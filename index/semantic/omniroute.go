@@ -24,12 +24,18 @@ import (
 const (
 	omniRouteDensePath       = "/v1/embeddings"
 	omniRouteMultiVectorPath = "/v1/multimodal-embeddings"
+	semanticTracerName       = "simple_wiki/semantic"
+	omniRouteHTTPErrorFormat = "%w: omniroute HTTP %d (%s)"
 
-	defaultQueryTimeout    = 2 * time.Second
-	defaultIndexTimeout    = 30 * time.Second
-	defaultIndexMaxBackoff = 15 * time.Second
-	maxIndexAttempts       = 4
-	maxErrorBodyBytes      = 8192
+	defaultQueryTimeout               = 2 * time.Second
+	defaultIndexTimeout               = 30 * time.Second
+	defaultIndexMaxBackoff            = 15 * time.Second
+	defaultBackoffInitialInterval     = 200 * time.Millisecond
+	defaultBackoffRandomizationFactor = 0.5
+	defaultPerCallIndexTimeout        = 10 * time.Second
+	maxIndexAttempts                  = 4
+	maxErrorBodyBytes                 = 8192
+	maxErrorSummaryChars              = 200
 )
 
 // OmniRouteEmbedder sends all embedding requests exclusively to OmniRoute using a
@@ -113,7 +119,7 @@ func (e *OmniRouteEmbedder) Embed(ctx context.Context, inputType InputType, text
 		return nil, fmt.Errorf("%w: invalid input_type %q", ErrInvalidInput, inputType)
 	}
 
-	tracer := observability.Tracer("simple_wiki/semantic")
+	tracer := observability.Tracer(semanticTracerName)
 	ctx, span := tracer.Start(ctx, "semantic.embed")
 	defer span.End()
 
@@ -124,34 +130,41 @@ func (e *OmniRouteEmbedder) Embed(ctx context.Context, inputType InputType, text
 		attribute.Int("semantic.batch_size", len(texts)),
 	)
 
+	var (
+		out []Embedding
+		err error
+	)
 	if inputType == InputTypeQuery {
 		callCtx, cancel := context.WithTimeout(ctx, e.queryTimeout)
 		defer cancel()
-		out, err := e.embedOnce(callCtx, inputType, texts)
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-		}
-		return out, err
+		out, err = e.embedOnce(callCtx, inputType, texts)
+	} else {
+		out, err = e.embedWithRetry(ctx, inputType, texts)
 	}
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	return out, nil
+}
 
+func (e *OmniRouteEmbedder) embedWithRetry(ctx context.Context, inputType InputType, texts []string) ([]Embedding, error) {
 	overallCtx, cancelOverall := context.WithTimeout(ctx, e.indexTimeout)
 	defer cancelOverall()
 
 	expBackoff := backoff.NewExponentialBackOff()
-	expBackoff.InitialInterval = 200 * time.Millisecond
+	expBackoff.InitialInterval = defaultBackoffInitialInterval
 	expBackoff.MaxInterval = e.indexMaxBackoff
-	expBackoff.RandomizationFactor = 0.5
+	expBackoff.RandomizationFactor = defaultBackoffRandomizationFactor
 
-	var result []Embedding
 	var lastErr error
-	for attempt := 0; attempt < maxIndexAttempts; attempt++ {
+	for attempt := range maxIndexAttempts {
 		if overallCtx.Err() != nil {
-			lastErr = fmt.Errorf("%w: %w", ErrDeadlineExceeded, overallCtx.Err())
-			break
+			return nil, fmt.Errorf("%w: %w", ErrDeadlineExceeded, overallCtx.Err())
 		}
 
-		perCallTimeout := min(e.indexTimeout/2, 10*time.Second)
+		perCallTimeout := min(e.indexTimeout/2, defaultPerCallIndexTimeout)
 		if perCallTimeout <= 0 {
 			perCallTimeout = e.indexTimeout
 		}
@@ -159,9 +172,7 @@ func (e *OmniRouteEmbedder) Embed(ctx context.Context, inputType InputType, text
 		embeddings, err := e.embedOnce(callCtx, inputType, texts)
 		cancelCall()
 		if err == nil {
-			result = embeddings
-			lastErr = nil
-			break
+			return embeddings, nil
 		}
 		lastErr = err
 		if !isRetryableEmbedError(err) || attempt == maxIndexAttempts-1 {
@@ -173,18 +184,12 @@ func (e *OmniRouteEmbedder) Embed(ctx context.Context, inputType InputType, text
 		select {
 		case <-overallCtx.Done():
 			timer.Stop()
-			lastErr = fmt.Errorf("%w: %w", ErrDeadlineExceeded, overallCtx.Err())
-			attempt = maxIndexAttempts
+			return nil, fmt.Errorf("%w: %w", ErrDeadlineExceeded, overallCtx.Err())
 		case <-timer.C:
 		}
 	}
 
-	if lastErr != nil {
-		span.RecordError(lastErr)
-		span.SetStatus(codes.Error, lastErr.Error())
-		return nil, lastErr
-	}
-	return result, nil
+	return nil, lastErr
 }
 
 type retryAfterError struct {
@@ -195,7 +200,18 @@ type retryAfterError struct {
 func (r *retryAfterError) Error() string { return r.err.Error() }
 func (r *retryAfterError) Unwrap() error { return r.err }
 
+type nonRetryableEmbedError struct {
+	err error
+}
+
+func (n *nonRetryableEmbedError) Error() string { return n.err.Error() }
+func (n *nonRetryableEmbedError) Unwrap() error { return n.err }
+
 func isRetryableEmbedError(err error) bool {
+	var nonRetryable *nonRetryableEmbedError
+	if errors.As(err, &nonRetryable) {
+		return false
+	}
 	return errors.Is(err, ErrUpstreamUnavailable) || errors.Is(err, ErrRateLimited) || errors.Is(err, ErrDeadlineExceeded)
 }
 
@@ -205,7 +221,7 @@ func retryDelayForError(err error, fallback time.Duration) time.Duration {
 		return ra.retryAfter
 	}
 	if fallback <= 0 {
-		return 200 * time.Millisecond
+		return defaultBackoffInitialInterval
 	}
 	return fallback
 }
@@ -221,13 +237,15 @@ type omniRouteDenseRequest struct {
 	Input []string `json:"input"`
 }
 
+type omniRouteErrorDetail struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    any    `json:"code"`
+}
+
 type omniRouteErrorEnvelope struct {
-	Error struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-		Code    any    `json:"code"`
-	} `json:"error"`
-	Detail string `json:"detail"`
+	Error  omniRouteErrorDetail `json:"error"`
+	Detail string               `json:"detail"`
 }
 
 type omniRouteResponseItem struct {
@@ -302,17 +320,21 @@ func classifyOmniRouteHTTPError(resp *http.Response) error {
 
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(errSummary), "rate_limit"):
-		baseErr := fmt.Errorf("%w: omniroute HTTP %d (%s)", ErrRateLimited, resp.StatusCode, errSummary)
+		baseErr := fmt.Errorf(omniRouteHTTPErrorFormat, ErrRateLimited, resp.StatusCode, errSummary)
 		if ra := parseRetryAfterHeader(resp.Header.Get("Retry-After")); ra > 0 {
 			return &retryAfterError{retryAfter: ra, err: baseErr}
 		}
 		return baseErr
 	case resp.StatusCode >= http.StatusInternalServerError:
-		return fmt.Errorf("%w: omniroute HTTP %d (%s)", ErrUpstreamUnavailable, resp.StatusCode, errSummary)
+		return fmt.Errorf(omniRouteHTTPErrorFormat, ErrUpstreamUnavailable, resp.StatusCode, errSummary)
 	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
-		return fmt.Errorf("%w: omniroute HTTP %d (%s)", ErrInvalidInput, resp.StatusCode, errSummary)
+		return fmt.Errorf(omniRouteHTTPErrorFormat, ErrInvalidInput, resp.StatusCode, errSummary)
+	case resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError:
+		return &nonRetryableEmbedError{
+			err: fmt.Errorf(omniRouteHTTPErrorFormat, ErrUpstreamUnavailable, resp.StatusCode, errSummary),
+		}
 	default:
-		return fmt.Errorf("%w: omniroute HTTP %d (%s)", ErrUpstreamUnavailable, resp.StatusCode, errSummary)
+		return fmt.Errorf(omniRouteHTTPErrorFormat, ErrUpstreamUnavailable, resp.StatusCode, errSummary)
 	}
 }
 
@@ -336,8 +358,8 @@ func extractOmniRouteErrorSummary(bodyBytes []byte, readErr error) string {
 	if trimmed == "" {
 		return "empty error body"
 	}
-	if len(trimmed) > 200 {
-		return trimmed[:200]
+	if len(trimmed) > maxErrorSummaryChars {
+		return trimmed[:maxErrorSummaryChars]
 	}
 	return trimmed
 }

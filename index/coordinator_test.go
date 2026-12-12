@@ -3,6 +3,8 @@ package index_test
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jcelliott/lumber"
@@ -18,12 +20,15 @@ import (
 type MockCoordinatorIndexOperator struct {
 	AddPageToIndexFunc      func(identifier wikipage.PageIdentifier) error
 	RemovePageFromIndexFunc func(identifier wikipage.PageIdentifier) error
+	mu                      sync.Mutex
 	addCalled               []wikipage.PageIdentifier
 	removeCalled            []wikipage.PageIdentifier
 }
 
 func (m *MockCoordinatorIndexOperator) AddPageToIndex(identifier wikipage.PageIdentifier) error {
+	m.mu.Lock()
 	m.addCalled = append(m.addCalled, identifier)
+	m.mu.Unlock()
 	if m.AddPageToIndexFunc != nil {
 		return m.AddPageToIndexFunc(identifier)
 	}
@@ -31,11 +36,25 @@ func (m *MockCoordinatorIndexOperator) AddPageToIndex(identifier wikipage.PageId
 }
 
 func (m *MockCoordinatorIndexOperator) RemovePageFromIndex(identifier wikipage.PageIdentifier) error {
+	m.mu.Lock()
 	m.removeCalled = append(m.removeCalled, identifier)
+	m.mu.Unlock()
 	if m.RemovePageFromIndexFunc != nil {
 		return m.RemovePageFromIndexFunc(identifier)
 	}
 	return nil
+}
+
+func (m *MockCoordinatorIndexOperator) AddCalled() []wikipage.PageIdentifier {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.addCalled)
+}
+
+func (m *MockCoordinatorIndexOperator) RemoveCalled() []wikipage.PageIdentifier {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.removeCalled)
 }
 
 var _ = Describe("IndexCoordinator", func() {
@@ -73,16 +92,16 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call AddPageToIndex on frontmatter index", func() {
-				Expect(frontmatterMock.addCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(frontmatterMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should call AddPageToIndex on bleve index", func() {
-				Expect(bleveMock.addCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(bleveMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should not call remove methods", func() {
-				Expect(frontmatterMock.removeCalled).To(BeEmpty())
-				Expect(bleveMock.removeCalled).To(BeEmpty())
+				Expect(frontmatterMock.RemoveCalled()).To(BeEmpty())
+				Expect(bleveMock.RemoveCalled()).To(BeEmpty())
 			})
 		})
 
@@ -100,16 +119,16 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call RemovePageFromIndex on frontmatter index", func() {
-				Expect(frontmatterMock.removeCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(frontmatterMock.RemoveCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should call RemovePageFromIndex on bleve index", func() {
-				Expect(bleveMock.removeCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+				Expect(bleveMock.RemoveCalled()).To(ContainElement(wikipage.PageIdentifier("test-page")))
 			})
 
 			It("should not call add methods", func() {
-				Expect(frontmatterMock.addCalled).To(BeEmpty())
-				Expect(bleveMock.addCalled).To(BeEmpty())
+				Expect(frontmatterMock.AddCalled()).To(BeEmpty())
+				Expect(bleveMock.AddCalled()).To(BeEmpty())
 			})
 		})
 	})
@@ -147,11 +166,11 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should call AddPageToIndex for all pages on frontmatter index", func() {
-				Expect(frontmatterMock.addCalled).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
+				Expect(frontmatterMock.AddCalled()).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
 			})
 
 			It("should call AddPageToIndex for all pages on bleve index", func() {
-				Expect(bleveMock.addCalled).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
+				Expect(bleveMock.AddCalled()).To(ContainElements(wikipage.PageIdentifier("page1"), wikipage.PageIdentifier("page2"), wikipage.PageIdentifier("page3")))
 			})
 		})
 	})
@@ -243,9 +262,9 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 
 			It("should fan out Add to frontmatter, bleve, and semantic indexes", func() {
-				Expect(frontmatterMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
-				Expect(bleveMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
-				Expect(semanticMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(frontmatterMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(bleveMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(semanticMock.AddCalled()).To(ContainElement(wikipage.PageIdentifier("agent-note")))
 			})
 		})
 
@@ -270,9 +289,9 @@ var _ = Describe("IndexCoordinator", func() {
 
 			It("should succeed and index only the semantic operator", func() {
 				Expect(backfillErr).NotTo(HaveOccurred())
-				Expect(semanticMock.addCalled).To(ConsistOf(wikipage.PageIdentifier("alpha"), wikipage.PageIdentifier("beta")))
-				Expect(frontmatterMock.addCalled).To(BeEmpty())
-				Expect(bleveMock.addCalled).To(BeEmpty())
+				Expect(semanticMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("alpha"), wikipage.PageIdentifier("beta")))
+				Expect(frontmatterMock.AddCalled()).To(BeEmpty())
+				Expect(bleveMock.AddCalled()).To(BeEmpty())
 			})
 		})
 	})

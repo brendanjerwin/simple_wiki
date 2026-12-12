@@ -461,15 +461,10 @@ func createMultiplexedHandler(
 	// Wrap the MCP and AG-UI handlers with Tailscale identity middleware so that
 	// callers receive the same identity context as Gin routes and gRPC requests.
 	if identityResolver != nil || identityOptions.TrustMetadata {
-		mcpHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, mcpHandler)
+		mcpHandler, aguiHandler, err = wrapHTTPHandlersWithIdentity(identityResolver, logger, counters, mcpHandler, aguiHandler)
 		if err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("failed to create MCP identity middleware: %w", err)
-		}
-		aguiHandler, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, aguiHandler)
-		if err != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("failed to create AG-UI identity middleware: %w", err)
+			return nil, nil, err
 		}
 	}
 
@@ -482,6 +477,24 @@ func createMultiplexedHandler(
 	outerMux.Handle("/", rpcHandler)
 
 	return outerMux, cleanup, nil
+}
+
+func wrapHTTPHandlersWithIdentity(
+	identityResolver tailscale.IdentityResolver,
+	logger *lumber.ConsoleLogger,
+	counters observability.RequestCounter,
+	mcpHandler http.Handler,
+	aguiHandler http.Handler,
+) (wrappedMCP http.Handler, wrappedAGUI http.Handler, err error) {
+	wrappedMCP, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, mcpHandler)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create MCP identity middleware: %w", err)
+	}
+	wrappedAGUI, err = tailscale.IdentityHTTPMiddlewareWithMetrics(identityResolver, logger, counters, aguiHandler)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create AG-UI identity middleware: %w", err)
+	}
+	return wrappedMCP, wrappedAGUI, nil
 }
 
 // setupWikiMetrics creates and configures the wiki metrics recorder.

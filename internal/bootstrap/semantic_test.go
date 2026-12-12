@@ -110,20 +110,20 @@ var _ = Describe("parseSemanticEnv", func() {
 		BeforeEach(func() {
 			parsed, err = parseSemanticEnv(mapLookup(map[string]string{
 				envSemanticSearchEnabled: "true",
-				envOmniRouteBaseURL:      "http://omniroute.local:20128",
+				envOmniRouteBaseURL:      "http://omniroute.example.test:8080",
 				envOmniRouteAPIKey:       "test-secret-key",
-				envEmbedModel:            "wiki-embed",
-				envQdrantAddr:            "192.168.1.10:6334",
+				envEmbedModel:            "test-embed-alias",
+				envQdrantAddr:            "192.0.2.10:6334",
 			}))
 		})
 
 		It("should enable semantic search with expected defaults", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(parsed.enabled).To(BeTrue())
-			Expect(parsed.omniRouteBaseURL).To(Equal("http://omniroute.local:20128"))
+			Expect(parsed.omniRouteBaseURL).To(Equal("http://omniroute.example.test:8080"))
 			Expect(parsed.omniRouteAPIKey).To(Equal("test-secret-key"))
-			Expect(parsed.embedModel).To(Equal("wiki-embed"))
-			Expect(parsed.qdrantAddr).To(Equal("192.168.1.10:6334"))
+			Expect(parsed.embedModel).To(Equal("test-embed-alias"))
+			Expect(parsed.qdrantAddr).To(Equal("192.0.2.10:6334"))
 			Expect(parsed.qdrantCollection).To(Equal(defaultSemanticCollection))
 			Expect(parsed.qdrantUseTLS).To(BeFalse())
 			Expect(parsed.embedMode).To(Equal(semantic.EmbeddingModeMultiVector))
@@ -142,10 +142,10 @@ var _ = Describe("parseSemanticEnv", func() {
 		BeforeEach(func() {
 			parsed, err = parseSemanticEnv(mapLookup(map[string]string{
 				envSemanticSearchEnabled:  "1",
-				envOmniRouteBaseURL:       "http://omniroute.local:20128",
+				envOmniRouteBaseURL:       "http://omniroute.example.test:8080",
 				envOmniRouteAPIKey:        "test-secret-key",
-				envEmbedModel:             "wiki-embed",
-				envQdrantAddr:             "qdrant.lan:443",
+				envEmbedModel:             "test-embed-alias",
+				envQdrantAddr:             "qdrant.example.test:443",
 				envQdrantAPIKey:           "qdrant-secret",
 				envQdrantUseTLS:           "true",
 				envQdrantCollection:       "wiki_chunks_v2",
@@ -176,10 +176,10 @@ var _ = Describe("parseSemanticEnv", func() {
 		BeforeEach(func() {
 			_, err = parseSemanticEnv(mapLookup(map[string]string{
 				envSemanticSearchEnabled: "true",
-				envOmniRouteBaseURL:      "http://omniroute.local:20128",
+				envOmniRouteBaseURL:      "http://omniroute.example.test:8080",
 				envOmniRouteAPIKey:       "test-secret-key",
-				envEmbedModel:            "wiki-embed",
-				envQdrantAddr:            "192.168.1.10:6334",
+				envEmbedModel:            "test-embed-alias",
+				envQdrantAddr:            "192.0.2.10:6334",
 				envEmbedMode:             "sparse",
 			}))
 		})
@@ -195,10 +195,10 @@ var _ = Describe("parseSemanticEnv", func() {
 		BeforeEach(func() {
 			_, err = parseSemanticEnv(mapLookup(map[string]string{
 				envSemanticSearchEnabled: "true",
-				envOmniRouteBaseURL:      "http://omniroute.local:20128",
+				envOmniRouteBaseURL:      "http://omniroute.example.test:8080",
 				envOmniRouteAPIKey:       "test-secret-key",
-				envEmbedModel:            "wiki-embed",
-				envQdrantAddr:            "192.168.1.10:6334",
+				envEmbedModel:            "test-embed-alias",
+				envQdrantAddr:            "192.0.2.10:6334",
 				envEmbedScoreThreshold:   "not-a-number",
 			}))
 		})
@@ -248,7 +248,8 @@ var _ = Describe("wireSemanticIndex startup backfill and live save fan-out", fun
 		semanticIdx, err = semantic.NewIndex(site, chunker, &stubBootstrapEmbedder{}, store, nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		cleanup = wireSemanticIndex(site, grpcSrv, semanticIdx, logger)
+		cleanup, err = wireSemanticIndex(site, grpcSrv, semanticIdx, logger)
+		Expect(err).NotTo(HaveOccurred())
 
 		Eventually(semanticIdx.IsReady, 5*time.Second, 20*time.Millisecond).Should(BeTrue())
 	})
@@ -263,10 +264,20 @@ var _ = Describe("wireSemanticIndex startup backfill and live save fan-out", fun
 		Expect(os.RemoveAll(dataDir)).To(Succeed())
 	})
 
-	It("should backfill existing pages into the semantic store once frontmatter is ready", func() {
-		metas, err := store.ScrollPageMetas(context.Background(), "note_one")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(metas).NotTo(BeEmpty())
+	When("initial indexing completes on pre-existing pages", func() {
+		var (
+			metas []semantic.StoredPointMeta
+			err   error
+		)
+
+		BeforeEach(func() {
+			metas, err = store.ScrollPageMetas(context.Background(), "note_one")
+		})
+
+		It("should backfill existing pages into the semantic store once frontmatter is ready", func() {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(metas).NotTo(BeEmpty())
+		})
 	})
 
 	When("a new memory page is written via the wiki's normal page write API", func() {

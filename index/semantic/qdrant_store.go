@@ -20,11 +20,15 @@ import (
 )
 
 const (
-	defaultQdrantGRPCPort   = 6334
-	defaultMaxGRPCSendBytes = 16 * 1024 * 1024 // 16 MB (above grpc-go's 4 MB default for multi-vector matrices)
-	targetUpsertBatchBytes  = 2 * 1024 * 1024  // 2 MB estimated vector bytes per sub-batch
-	defaultScrollPageSize   = 256
-	defaultQdrantOpTimeout  = 15 * time.Second
+	defaultQdrantGRPCPort         = 6334
+	maxTCPPort                    = 65535
+	defaultMaxGRPCSendBytes       = 16 * 1024 * 1024 // 16 MB (above grpc-go's 4 MB default for multi-vector matrices)
+	targetUpsertBatchBytes        = 2 * 1024 * 1024  // 2 MB estimated vector bytes per sub-batch
+	estimatedPayloadOverheadBytes = 256
+	defaultScrollPageSize         = 256
+	defaultQdrantQueryTimeout     = 500 * time.Millisecond
+	defaultQdrantOpTimeout        = 15 * time.Second
+	qdrantErrFormat               = "%w: qdrant %s: %w"
 
 	multiVectorFieldName = "tokens"
 	denseVectorFieldName = "dense"
@@ -47,10 +51,10 @@ type QdrantStore struct {
 	queryTimeout   time.Duration
 	indexTimeout   time.Duration
 
-	mu        sync.RWMutex
-	ensured   bool
-	ensuredM  EmbeddingMode
-	ensuredD  int
+	mu       sync.RWMutex
+	ensured  bool
+	ensuredM EmbeddingMode
+	ensuredD int
 }
 
 // ParseQdrantAddr parses a host[:port] Qdrant gRPC address (including IPv6 or bare hostname,
@@ -81,7 +85,7 @@ func ParseQdrantAddr(rawAddr string) (host string, port int, err error) {
 		return "", 0, fmt.Errorf("%w: empty qdrant host in %q", ErrInvalidInput, addr)
 	}
 	p, parseErr := strconv.Atoi(pStr)
-	if parseErr != nil || p <= 0 || p > 65535 {
+	if parseErr != nil || p <= 0 || p > maxTCPPort {
 		return "", 0, fmt.Errorf("%w: invalid qdrant port %q in %q", ErrInvalidInput, pStr, addr)
 	}
 	return h, p, nil
@@ -106,7 +110,7 @@ func NewQdrantStore(
 		return nil, fmt.Errorf("%w: qdrant collection name is required", ErrInvalidInput)
 	}
 	if queryTimeout <= 0 {
-		queryTimeout = 500 * time.Millisecond
+		queryTimeout = defaultQdrantQueryTimeout
 	}
 	if indexTimeout <= 0 {
 		indexTimeout = defaultQdrantOpTimeout
@@ -426,6 +430,9 @@ func (s *QdrantStore) QueryGroups(ctx context.Context, query VectorQuery) ([]Sea
 
 	groups, err := s.client.QueryGroups(callCtx, req)
 	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, nil
+		}
 		return nil, wrapQdrantError("QueryGroups", err)
 	}
 
@@ -538,7 +545,7 @@ func estimateStoredChunkBytes(sc StoredChunk) int {
 			vecBytes += len(tok) * bytesPerFloat32
 		}
 	}
-	return vecBytes + len(sc.Chunk.Text) + 256
+	return vecBytes + len(sc.Chunk.Text) + estimatedPayloadOverheadBytes
 }
 
 func storedChunkToPointStruct(sc StoredChunk) *qdrant.PointStruct {
@@ -654,7 +661,7 @@ func payloadStringList(payload map[string]*qdrant.Value, key string) []string {
 
 func wrapQdrantError(op string, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: qdrant %s: %w", ErrDeadlineExceeded, op, err)
+		return fmt.Errorf(qdrantErrFormat, ErrDeadlineExceeded, op, err)
 	}
 	if errors.Is(err, context.Canceled) {
 		return fmt.Errorf("qdrant %s cancelled: %w", op, err)
@@ -662,14 +669,16 @@ func wrapQdrantError(op string, err error) error {
 	if st, ok := status.FromError(err); ok {
 		switch st.Code() {
 		case codes.DeadlineExceeded:
-			return fmt.Errorf("%w: qdrant %s: %w", ErrDeadlineExceeded, op, err)
+			return fmt.Errorf(qdrantErrFormat, ErrDeadlineExceeded, op, err)
 		case codes.ResourceExhausted:
-			return fmt.Errorf("%w: qdrant %s: %w", ErrRateLimited, op, err)
+			return fmt.Errorf(qdrantErrFormat, ErrRateLimited, op, err)
 		case codes.InvalidArgument:
-			return fmt.Errorf("%w: qdrant %s: %w", ErrInvalidInput, op, err)
+			return fmt.Errorf(qdrantErrFormat, ErrInvalidInput, op, err)
 		case codes.Unavailable:
-			return fmt.Errorf("%w: qdrant %s: %w", ErrUpstreamUnavailable, op, err)
+			return fmt.Errorf(qdrantErrFormat, ErrUpstreamUnavailable, op, err)
+		default:
+			return fmt.Errorf(qdrantErrFormat, ErrUpstreamUnavailable, op, err)
 		}
 	}
-	return fmt.Errorf("%w: qdrant %s: %w", ErrUpstreamUnavailable, op, err)
+	return fmt.Errorf(qdrantErrFormat, ErrUpstreamUnavailable, op, err)
 }

@@ -5,12 +5,16 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/index/semantic"
+	"github.com/brendanjerwin/simple_wiki/internal/observability"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 	"github.com/brendanjerwin/simple_wiki/wikiidentifiers"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -21,6 +25,7 @@ const (
 	defaultSemanticMaxChunksPerPage = 2
 	maxSemanticChunksPerPage        = 10
 	semanticOverfetchFactor         = 3
+	minSemanticOverfetchGroups      = 20
 	maxSemanticOverfetchGroups      = 100
 	maxPushedFilterPageIDs          = 500
 )
@@ -59,101 +64,157 @@ func (s *Server) callerCanReadStrict(ctx context.Context, id wikipage.PageIdenti
 
 // SemanticSearch implements the SearchService.SemanticSearch RPC.
 func (s *Server) SemanticSearch(ctx context.Context, req *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+	ctx, span := observability.Tracer("simple_wiki/grpc").Start(ctx, "SearchService.SemanticSearch")
+	defer span.End()
+
 	if s.semanticSearcher == nil {
-		return nil, status.Error(codes.FailedPrecondition, "semantic search is not enabled; use SearchContent for keyword search")
+		err := status.Error(codes.FailedPrecondition, "semantic search is not enabled; use SearchContent for keyword search")
+		span.SetStatus(otelcodes.Error, err.Error())
+		return nil, err
 	}
 
 	limit, maxChunksPerPage, err := validateSemanticSearchRequest(req)
 	if err != nil {
+		span.SetStatus(otelcodes.Error, err.Error())
 		return nil, err
 	}
 
-	includeFilterSets := s.buildIncludeFilterSets(req.GetFrontmatterKeyIncludeFilters())
-	excludedPages := s.buildExcludedPagesSet(req.GetFrontmatterKeyExcludeFilters())
-	if req.GetExcludeSystemPages() {
-		excludedPages = s.addSystemPagesToExcludedSet(excludedPages)
-	}
-
-	pushedInclude, includeEmpty := computePushedIncludeIDs(includeFilterSets)
-	if includeEmpty {
+	filters := s.prepareSemanticFilters(req)
+	if filters.includeEmpty {
 		return &apiv1.SemanticSearchResponse{
 			Results:    []*apiv1.SemanticSearchResult{},
 			IndexReady: s.semanticSearcher.IsReady(),
 		}, nil
 	}
-	pushedExclude := computePushedExcludeIDs(excludedPages)
 
-	overfetchGroups := min(max(limit*semanticOverfetchFactor, 20), maxSemanticOverfetchGroups)
+	overfetchGroups := min(max(limit*semanticOverfetchFactor, minSemanticOverfetchGroups), maxSemanticOverfetchGroups)
+	queryText := strings.TrimSpace(req.GetQuery())
 	searchOut, err := s.semanticSearcher.Search(
-		ctx,
-		strings.TrimSpace(req.GetQuery()),
-		overfetchGroups,
-		maxChunksPerPage,
-		req.MinScore,
-		pushedInclude,
-		pushedExclude,
+		ctx, queryText, overfetchGroups, maxChunksPerPage, req.MinScore, filters.pushedInclude, filters.pushedExclude,
 	)
 	if err != nil {
-		return nil, s.mapSemanticSearchError(err)
+		mappedErr := s.mapSemanticSearchError(err)
+		span.RecordError(mappedErr)
+		span.SetStatus(otelcodes.Error, mappedErr.Error())
+		return nil, mappedErr
 	}
 
+	authStart := time.Now()
 	authCache := make(map[wikipage.PageIdentifier]bool)
 	results, checkedPageIDs, err := s.filterAndBuildSemanticResults(
-		ctx,
-		searchOut.Hits,
-		includeFilterSets,
-		excludedPages,
-		req.GetFrontmatterKeysToReturn(),
-		limit,
-		maxChunksPerPage,
-		authCache,
+		ctx, searchOut.Hits, filters.includeSets, filters.excludedPages, req.GetFrontmatterKeysToReturn(), limit, maxChunksPerPage, authCache,
 	)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to convert semantic search results: %v", err)
 	}
+	searchOut.SearchDurationMs += time.Since(authStart).Milliseconds()
 
-	// If live authorization dropped results below limit and we had a full overfetched batch,
-	// run at most one bounded refill query excluding already-checked pages.
+	refilled := false
 	if len(results) < limit && len(checkedPageIDs) >= overfetchGroups && ctx.Err() == nil {
-		refillExclude := mergeUniqueStrings(pushedExclude, checkedPageIDs)
-		refillOut, refillErr := s.semanticSearcher.Search(
-			ctx,
-			strings.TrimSpace(req.GetQuery()),
-			overfetchGroups,
-			maxChunksPerPage,
-			req.MinScore,
-			pushedInclude,
-			refillExclude,
+		refilled = true
+		more, refillEmbedMs, refillSearchMs, refillConvErr := s.refillSemanticResults(
+			ctx, queryText, req, overfetchGroups, limit-len(results), maxChunksPerPage,
+			filters.pushedInclude, mergeUniqueStrings(filters.pushedExclude, checkedPageIDs),
+			filters.includeSets, filters.excludedPages, authCache, len(results),
 		)
-		if refillErr != nil {
-			if s.logger != nil {
-				s.logger.Warn("SemanticSearch refill query failed, returning %d initial results: %v", len(results), refillErr)
-			}
-		} else {
-			more, _, convErr := s.filterAndBuildSemanticResults(
-				ctx,
-				refillOut.Hits,
-				includeFilterSets,
-				excludedPages,
-				req.GetFrontmatterKeysToReturn(),
-				limit-len(results),
-				maxChunksPerPage,
-				authCache,
-			)
-			if convErr != nil {
-				return nil, status.Errorf(codes.Internal, "failed to convert semantic search refill results: %v", convErr)
-			}
-			results = append(results, more...)
-			searchOut.SearchDurationMs += refillOut.SearchDurationMs
+		if refillConvErr != nil {
+			return nil, refillConvErr
 		}
+		results = append(results, more...)
+		searchOut.EmbedDurationMs += refillEmbedMs
+		searchOut.SearchDurationMs += refillSearchMs
 	}
 
+	span.SetAttributes(
+		attribute.Int("semantic.limit", limit),
+		attribute.Int("semantic.results_count", len(results)),
+		attribute.Bool("semantic.index_ready", searchOut.IndexReady),
+		attribute.Bool("semantic.refilled", refilled),
+	)
 	return &apiv1.SemanticSearchResponse{
 		Results:          results,
 		IndexReady:       searchOut.IndexReady,
 		EmbedDurationMs:  searchOut.EmbedDurationMs,
 		SearchDurationMs: searchOut.SearchDurationMs,
 	}, nil
+}
+
+type semanticFilterPlan struct {
+	includeSets   []map[wikipage.PageIdentifier]bool
+	excludedPages map[wikipage.PageIdentifier]bool
+	pushedInclude []string
+	pushedExclude []string
+	includeEmpty  bool
+}
+
+func (s *Server) prepareSemanticFilters(req *apiv1.SemanticSearchRequest) semanticFilterPlan {
+	includeSets := s.buildIncludeFilterSets(req.GetFrontmatterKeyIncludeFilters())
+	excludedPages := s.buildExcludedPagesSet(req.GetFrontmatterKeyExcludeFilters())
+	if req.GetExcludeSystemPages() {
+		excludedPages = s.addSystemPagesToExcludedSet(excludedPages)
+	}
+	pushedInclude, includeEmpty := computePushedIncludeIDs(includeSets)
+	if includeEmpty {
+		return semanticFilterPlan{
+			includeSets:   includeSets,
+			excludedPages: excludedPages,
+			includeEmpty:  true,
+		}
+	}
+	return semanticFilterPlan{
+		includeSets:   includeSets,
+		excludedPages: excludedPages,
+		pushedInclude: pushedInclude,
+		pushedExclude: computePushedExcludeIDs(excludedPages),
+	}
+}
+
+// refillSemanticResults runs at most one bounded refill query excluding pages already
+// checked in the initial pass when live authorization drops results below limit.
+func (s *Server) refillSemanticResults(
+	ctx context.Context,
+	queryText string,
+	req *apiv1.SemanticSearchRequest,
+	overfetchGroups int,
+	remainingLimit int,
+	maxChunksPerPage int,
+	pushedInclude []string,
+	refillExclude []string,
+	includeFilterSets []map[wikipage.PageIdentifier]bool,
+	excludedPages map[wikipage.PageIdentifier]bool,
+	authCache map[wikipage.PageIdentifier]bool,
+	initialCount int,
+) (results []*apiv1.SemanticSearchResult, embedDurationMs int64, searchDurationMs int64, err error) {
+	refillOut, refillErr := s.semanticSearcher.Search(
+		ctx,
+		queryText,
+		overfetchGroups,
+		maxChunksPerPage,
+		req.MinScore,
+		pushedInclude,
+		refillExclude,
+	)
+	if refillErr != nil {
+		if s.logger != nil {
+			s.logger.Warn("SemanticSearch refill query failed, returning %d initial results: %v", initialCount, refillErr)
+		}
+		return nil, 0, 0, nil
+	}
+	authStart := time.Now()
+	more, _, convErr := s.filterAndBuildSemanticResults(
+		ctx,
+		refillOut.Hits,
+		includeFilterSets,
+		excludedPages,
+		req.GetFrontmatterKeysToReturn(),
+		remainingLimit,
+		maxChunksPerPage,
+		authCache,
+	)
+	if convErr != nil {
+		return nil, 0, 0, status.Errorf(codes.Internal, "failed to convert semantic search refill results: %v", convErr)
+	}
+	return more, refillOut.EmbedDurationMs, refillOut.SearchDurationMs + time.Since(authStart).Milliseconds(), nil
 }
 
 func validateSemanticSearchRequest(req *apiv1.SemanticSearchRequest) (limit int, maxChunksPerPage int, err error) {

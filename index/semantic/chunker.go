@@ -20,6 +20,10 @@ const (
 	DefaultChunkTargetChars = 1600
 	// DefaultChunkOverlapChars is the starting overlap between consecutive chunks inside an oversized section.
 	DefaultChunkOverlapChars = 200
+
+	chunkBreakWindowNumerator   = 3
+	chunkBreakWindowDenominator = 4
+	newlineSeparator            = "\n"
 )
 
 // semanticPointNamespace is a fixed UUIDv5 namespace for deterministic chunk point IDs.
@@ -258,17 +262,12 @@ func splitOversizedBlock(text string, targetChars, overlapChars int) []string {
 		return []string{text}
 	}
 
-	step := targetChars - overlapChars
-	if step <= 0 {
-		step = targetChars
-	}
-
 	var out []string
-	for start := 0; start < len(runes); start += step {
+	for start := 0; start < len(runes); {
 		end := min(start+targetChars, len(runes))
 		if end < len(runes) {
 			// Prefer splitting at a nearby newline or space in the last quarter of the window.
-			minBreak := start + (targetChars*3)/4
+			minBreak := start + (targetChars*chunkBreakWindowNumerator)/chunkBreakWindowDenominator
 			for idx := end; idx > minBreak; idx-- {
 				if runes[idx-1] == '\n' || runes[idx-1] == ' ' {
 					end = idx
@@ -283,6 +282,11 @@ func splitOversizedBlock(text string, targetChars, overlapChars int) []string {
 		if end == len(runes) {
 			break
 		}
+		nextStart := end - overlapChars
+		if nextStart <= start {
+			nextStart = end
+		}
+		start = nextStart
 	}
 	return out
 }
@@ -308,7 +312,7 @@ func runeTail(text string, maxRunes int) string {
 // stripResidualHTMLPreservingFences unwraps literal HTML outside fenced code blocks
 // while keeping code fence examples intact and unescaping HTML entities.
 func stripResidualHTMLPreservingFences(md string) string {
-	lines := strings.Split(md, "\n")
+	lines := strings.Split(md, newlineSeparator)
 	var out strings.Builder
 	var proseBuf strings.Builder
 	inFence := false
@@ -401,6 +405,8 @@ func unwrapHTMLFragment(text string) string {
 			}
 		case html.CommentToken, html.DoctypeToken:
 			// Drop HTML comments and doctypes.
+		default:
+			// Ignore any unrecognized HTML token types.
 		}
 	}
 }
@@ -415,7 +421,7 @@ func isBlockHTMLTag(tag string) bool {
 }
 
 func normalizeBlankLines(text string) string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", newlineSeparator), newlineSeparator)
 	var out []string
 	blankCount := 0
 	for _, line := range lines {
@@ -429,7 +435,7 @@ func normalizeBlankLines(text string) string {
 		blankCount = 0
 		out = append(out, strings.TrimRight(line, " \t"))
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	return strings.TrimSpace(strings.Join(out, newlineSeparator))
 }
 
 func extractTitle(fm wikipage.FrontMatter, fallback string) string {

@@ -79,22 +79,31 @@ func (*conceptStubEmbedder) ModelAlias() string { return "wiki-embed-stub" }
 
 func (*conceptStubEmbedder) Mode() semantic.EmbeddingMode { return semantic.EmbeddingModeMultiVector }
 
+const conceptAxisBaseline float32 = 0.05
+
+const (
+	conceptAxisBaking     = 0
+	conceptAxisFinance    = 1
+	conceptAxisPlumbing   = 2
+	conceptAxisSystemHelp = 3
+)
+
 func (*conceptStubEmbedder) Embed(_ context.Context, _ semantic.InputType, texts []string) ([]semantic.Embedding, error) {
 	out := make([]semantic.Embedding, 0, len(texts))
 	for _, t := range texts {
 		lower := strings.ToLower(t)
-		vec := []float32{0.05, 0.05, 0.05, 0.05}
+		vec := []float32{conceptAxisBaseline, conceptAxisBaseline, conceptAxisBaseline, conceptAxisBaseline}
 		if strings.Contains(lower, "sourdough") || strings.Contains(lower, "fermentation") || strings.Contains(lower, "bread") {
-			vec[0] = 1.0
+			vec[conceptAxisBaking] = 1.0
 		}
 		if strings.Contains(lower, "payroll") || strings.Contains(lower, "compensation") || strings.Contains(lower, "salary") {
-			vec[1] = 1.0
+			vec[conceptAxisFinance] = 1.0
 		}
 		if strings.Contains(lower, "plumbing") || strings.Contains(lower, "shutoff") || strings.Contains(lower, "water valve") {
-			vec[2] = 1.0
+			vec[conceptAxisPlumbing] = 1.0
 		}
 		if strings.Contains(lower, "system help") || strings.Contains(lower, "documentation") {
-			vec[3] = 1.0
+			vec[conceptAxisSystemHelp] = 1.0
 		}
 		out = append(out, semantic.Embedding{
 			Mode:  semantic.EmbeddingModeMultiVector,
@@ -131,7 +140,7 @@ var _ = Describe("SemanticSearch RPC", func() {
 		ctx = context.Background()
 	})
 
-	Describe("when semantic search is disabled", func() {
+	When("semantic search is disabled", func() {
 		var err error
 
 		BeforeEach(func() {
@@ -295,10 +304,10 @@ var _ = Describe("SemanticSearch RPC", func() {
 
 			BeforeEach(func() {
 				resp, err = server.SemanticSearch(ctx, &apiv1.SemanticSearchRequest{
-					Query:                    "bread fermentation timing",
-					Limit:                    2,
-					FrontmatterKeysToReturn:  []string{"category"},
-					ExcludeSystemPages:       proto.Bool(true),
+					Query:                   "bread fermentation timing",
+					Limit:                   2,
+					FrontmatterKeysToReturn: []string{"category"},
+					ExcludeSystemPages:      proto.Bool(true),
 				})
 			})
 

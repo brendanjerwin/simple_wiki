@@ -10,20 +10,20 @@ import (
 // FakeVectorStore is an in-memory VectorStore implementation with real MaxSim and Cosine
 // scoring, grouping, and filter support for deterministic tests without live Qdrant.
 type FakeVectorStore struct {
-	mu             sync.RWMutex
-	created        bool
-	mode           EmbeddingMode
-	dimension      int
-	points         map[string]StoredChunk
-	QueryErr       error
-	UpsertErr      error
-	DeleteErr      error
-	EnsureErr      error
-	ScrollErr      error
-	EnsureCalls    int
-	UpsertCalls    int
-	DeleteCalls    int
-	QueryCalls     int
+	mu          sync.RWMutex
+	created     bool
+	mode        EmbeddingMode
+	dimension   int
+	points      map[string]StoredChunk
+	QueryErr    error
+	UpsertErr   error
+	DeleteErr   error
+	EnsureErr   error
+	ScrollErr   error
+	EnsureCalls int
+	UpsertCalls int
+	DeleteCalls int
+	QueryCalls  int
 }
 
 // NewFakeVectorStore returns an empty in-memory FakeVectorStore.
@@ -154,6 +154,11 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 		return nil, nil
 	}
 
+	byPage := f.collectScoredHitsByPage(query)
+	return rankAndFlattenPageGroups(byPage, query.GroupLimit, query.MaxChunksPerDoc), nil
+}
+
+func (f *FakeVectorStore) collectScoredHitsByPage(query VectorQuery) map[string][]SearchHit {
 	includeSet := toStringSet(query.IncludePageIDs)
 	excludeSet := toStringSet(query.ExcludePageIDs)
 
@@ -166,12 +171,7 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 			continue
 		}
 
-		var score float32
-		if query.Embedding.Mode == EmbeddingModeDense {
-			score = CosineSimilarity(query.Embedding.Dense, sc.Embedding.Dense)
-		} else {
-			score = MaxSimScore(query.Embedding.Multi, sc.Embedding.Multi)
-		}
+		score := scoreEmbeddingMatch(query.Embedding, sc.Embedding)
 		if query.ScoreThreshold != nil && score < *query.ScoreThreshold {
 			continue
 		}
@@ -187,16 +187,27 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 			Score:       score,
 		})
 	}
+	return byPage
+}
 
-	type pageGroup struct {
-		topScore float32
-		hits     []SearchHit
+func scoreEmbeddingMatch(queryEmb, docEmb Embedding) float32 {
+	if queryEmb.Mode == EmbeddingModeDense {
+		return CosineSimilarity(queryEmb.Dense, docEmb.Dense)
 	}
-	groups := make([]pageGroup, 0, len(byPage))
-	maxPerDoc := query.MaxChunksPerDoc
+	return MaxSimScore(queryEmb.Multi, docEmb.Multi)
+}
+
+type fakePageGroup struct {
+	topScore float32
+	hits     []SearchHit
+}
+
+func rankAndFlattenPageGroups(byPage map[string][]SearchHit, groupLimit, maxPerDoc int) []SearchHit {
 	if maxPerDoc <= 0 {
 		maxPerDoc = 1
 	}
+
+	groups := make([]fakePageGroup, 0, len(byPage))
 	for _, hits := range byPage {
 		sort.SliceStable(hits, func(i, j int) bool {
 			if hits[i].Score != hits[j].Score {
@@ -207,7 +218,7 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 		if len(hits) > maxPerDoc {
 			hits = hits[:maxPerDoc]
 		}
-		groups = append(groups, pageGroup{topScore: hits[0].Score, hits: hits})
+		groups = append(groups, fakePageGroup{topScore: hits[0].Score, hits: hits})
 	}
 
 	sort.SliceStable(groups, func(i, j int) bool {
@@ -217,8 +228,8 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 		return groups[i].hits[0].PageID < groups[j].hits[0].PageID
 	})
 
-	if query.GroupLimit > 0 && len(groups) > query.GroupLimit {
-		groups = groups[:query.GroupLimit]
+	if groupLimit > 0 && len(groups) > groupLimit {
+		groups = groups[:groupLimit]
 	}
 
 	var results []SearchHit
@@ -231,7 +242,7 @@ func (f *FakeVectorStore) QueryGroups(_ context.Context, query VectorQuery) ([]S
 		}
 		return results[i].PageID < results[j].PageID
 	})
-	return results, nil
+	return results
 }
 
 // Close is a no-op for FakeVectorStore.

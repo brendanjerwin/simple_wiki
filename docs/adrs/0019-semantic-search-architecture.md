@@ -33,7 +33,7 @@ Add `index/semantic.Index` implementing `index.IndexOperator` (`AddPageToIndex` 
 
 - **Shared heading parser (`pkg/markdown`):** Extracted fenced-code-block-aware ATX heading, collapsible `##^`, and Goldmark slug logic from `internal/grpc/api/v1/page_outline.go` so `SemanticSearch` `heading_slug` values match `ReadPageOutline` anchors byte-for-byte.
 - **Page-local template expansion (`templating.ExecuteIndexTemplate`):** Renders page-local macros (`Checklist`, `Survey`, `.Title`, `.Description`, `.Map.*`) into clean text/markdown before chunking while stubbing cross-page aggregators (`Blog`, `ShowInventoryContentsOf`, `FindBy*`) and UI embeds so indexing never reads other pages or embeds raw HTML widgets.
-- **Chunking & provenance:** Strips inline Page App fences, unwraps literal HTML outside fenced code blocks, splits on headings with UTF-8 rune-safe overlap splitting for oversized sections, prepends a contextual embedding header (`Title`, `Section`, `Tags`), computes a SHA-256 content hash for skip-if-unchanged short-circuiting, and assigns deterministic UUIDv5 point IDs (`page_id + chunk_ordinal`).
+- **Chunking & provenance:** Strips inline Page App fences, unwraps literal HTML outside fenced code blocks, splits on headings with UTF-8 rune-safe overlap splitting for oversized sections, prepends a contextual embedding header (`Title`, `Section`, `Tags`), computes a SHA-256 content hash for skip-if-unchanged short-circuiting, and assigns deterministic content-addressed UUIDv5 point IDs (`schema_version`, `page_id`, `heading_path`, chunk hash, duplicate index).
 
 ### 3. OmniRoute Client & Qdrant Derived Vector Store
 

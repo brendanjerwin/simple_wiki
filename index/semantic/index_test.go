@@ -68,8 +68,8 @@ type conceptEmbedder struct {
 	calls int
 }
 
-func (e *conceptEmbedder) Mode() semantic.EmbeddingMode { return semantic.EmbeddingModeMultiVector }
-func (e *conceptEmbedder) ModelAlias() string           { return "wiki-embed" }
+func (*conceptEmbedder) Mode() semantic.EmbeddingMode { return semantic.EmbeddingModeMultiVector }
+func (*conceptEmbedder) ModelAlias() string           { return "wiki-embed" }
 
 func (e *conceptEmbedder) Embed(_ context.Context, _ semantic.InputType, texts []string) ([]semantic.Embedding, error) {
 	e.mu.Lock()

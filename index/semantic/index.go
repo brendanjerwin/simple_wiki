@@ -2,7 +2,6 @@ package semantic
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -22,6 +21,7 @@ const (
 	defaultMaxBatchChunksDense = 16
 	defaultSearchLimit         = 10
 	defaultMaxChunksPerPage    = 2
+	observabilityMetricsPageID = "observability_metrics"
 )
 
 // SearchResult captures the outcome and timing telemetry of a semantic search execution.
@@ -34,10 +34,12 @@ type SearchResult struct {
 
 // BackfillStats summarizes the work performed by a startup backfill or reconciliation pass.
 type BackfillStats struct {
-	PagesScanned   int
-	PagesToIndex   []wikipage.PageIdentifier
-	OrphansDeleted int
-	SkippedReady   bool
+	PagesScanned       int
+	PagesToIndex       []wikipage.PageIdentifier
+	OrphansDeleted     int
+	OrphanDeleteErrors int
+	PageReadErrors     int
+	SkippedReady       bool
 }
 
 // Index is a semantic search index operator that chunks wiki pages, requests embeddings
@@ -96,7 +98,7 @@ func NewIndex(
 
 	baseCtx, cancel := context.WithCancel(context.Background())
 
-	meter := observability.Meter("simple_wiki/semantic")
+	meter := observability.Meter(semanticTracerName)
 	searchHist, _ := meter.Float64Histogram(
 		"semantic_search_duration_seconds",
 		metric.WithDescription("Duration of semantic search queries"),
@@ -147,7 +149,10 @@ func (idx *Index) Close() error {
 
 func (idx *Index) pageMutex(canonicalID string) *sync.Mutex {
 	mu, _ := idx.pageLocks.LoadOrStore(canonicalID, &sync.Mutex{})
-	return mu.(*sync.Mutex)
+	if locked, ok := mu.(*sync.Mutex); ok {
+		return locked
+	}
+	return &sync.Mutex{}
 }
 
 // AddPageToIndex implements index.IndexOperator. It reads the page, skips opted-out or
@@ -159,7 +164,7 @@ func (idx *Index) AddPageToIndex(requestedIdentifier wikipage.PageIdentifier) er
 
 // AddPageToIndexWithContext executes AddPageToIndex with an explicit context.
 func (idx *Index) AddPageToIndexWithContext(ctx context.Context, requestedIdentifier wikipage.PageIdentifier) error {
-	tracer := observability.Tracer("simple_wiki/semantic")
+	tracer := observability.Tracer(semanticTracerName)
 	ctx, span := tracer.Start(ctx, "semantic.index_page")
 	defer span.End()
 
@@ -172,23 +177,14 @@ func (idx *Index) AddPageToIndexWithContext(ctx context.Context, requestedIdenti
 	mu.Lock()
 	defer mu.Unlock()
 
-	identifier, rawMD, err := idx.pageReader.ReadMarkdown(requestedIdentifier)
+	rawMD, fm, exists, err := idx.readPageForIndexing(requestedIdentifier)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return idx.removePageLocked(ctx, mungedID)
-		}
-		return fmt.Errorf("semantic indexer read markdown %q: %w", requestedIdentifier, err)
+		return err
 	}
-
-	_, fm, err := idx.pageReader.ReadFrontMatter(identifier)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return idx.removePageLocked(ctx, mungedID)
-		}
-		return fmt.Errorf("semantic indexer read frontmatter %q: %w", requestedIdentifier, err)
+	if !exists {
+		return idx.removePageLocked(ctx, mungedID)
 	}
-
-	if IsOptedOut(fm) {
+	if isSkippedPage(mungedID, fm) {
 		idx.recordIndexOp(ctx, "opt_out_skip")
 		return idx.removePageLocked(ctx, mungedID)
 	}
@@ -205,7 +201,6 @@ func (idx *Index) AddPageToIndexWithContext(ctx context.Context, requestedIdenti
 		idx.recordIndexOp(ctx, "skipped_unchanged")
 		return nil
 	}
-
 	if len(chunks) == 0 {
 		if rmErr := idx.removePageLocked(ctx, mungedID); rmErr != nil {
 			return rmErr
@@ -215,38 +210,52 @@ func (idx *Index) AddPageToIndexWithContext(ctx context.Context, requestedIdenti
 		return nil
 	}
 
-	// Embed chunks in bounded batches through OmniRoute.
+	if err := idx.embedAndUpsertChunks(ctx, mungedID, chunks); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+	idx.setCachedHash(mungedID, contentHash)
+	idx.recordIndexOp(ctx, "upserted")
+	return nil
+}
+
+func (idx *Index) readPageForIndexing(requestedIdentifier wikipage.PageIdentifier) (wikipage.Markdown, wikipage.FrontMatter, bool, error) {
+	identifier, rawMD, err := idx.pageReader.ReadMarkdown(requestedIdentifier)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil, false, nil
+		}
+		return "", nil, false, fmt.Errorf("semantic indexer read markdown %q: %w", requestedIdentifier, err)
+	}
+	_, fm, err := idx.pageReader.ReadFrontMatter(identifier)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil, false, nil
+		}
+		return "", nil, false, fmt.Errorf("semantic indexer read frontmatter %q: %w", requestedIdentifier, err)
+	}
+	return rawMD, fm, true, nil
+}
+
+func (idx *Index) embedAndUpsertChunks(ctx context.Context, mungedID string, chunks []Chunk) error {
 	storedChunks, dim, err := idx.embedChunks(ctx, chunks)
 	if err != nil {
 		idx.recordIndexOp(ctx, "embed_error")
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("semantic indexer embed %q: %w", mungedID, err)
 	}
-
 	if err := idx.store.EnsureCollection(ctx, idx.embedder.Mode(), dim); err != nil {
 		idx.recordIndexOp(ctx, "ensure_collection_error")
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("semantic indexer ensure collection for %q: %w", mungedID, err)
 	}
-
 	obsoleteIDs, err := idx.findObsoletePointIDs(ctx, mungedID, chunks)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("semantic indexer diff existing points for %q: %w", mungedID, err)
 	}
-
 	if err := idx.store.ReplacePageChunks(ctx, mungedID, storedChunks, obsoleteIDs); err != nil {
 		idx.recordIndexOp(ctx, "upsert_error")
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("semantic indexer replace chunks for %q: %w", mungedID, err)
 	}
-
-	idx.setCachedHash(mungedID, contentHash)
-	idx.recordIndexOp(ctx, "upserted")
 	return nil
 }
 
@@ -343,7 +352,7 @@ func (idx *Index) findObsoletePointIDs(ctx context.Context, mungedID string, new
 // deletes offline-removed orphan pages, warms the in-memory hash cache, and returns only
 // missing or drifted pages to enqueue.
 func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdentifier) (BackfillStats, error) {
-	tracer := observability.Tracer("simple_wiki/semantic")
+	tracer := observability.Tracer(semanticTracerName)
 	ctx, span := tracer.Start(ctx, "semantic.plan_backfill")
 	defer span.End()
 
@@ -357,7 +366,15 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 	}
 
 	if !exists || !hasPoints {
-		stats.PagesToIndex = append(stats.PagesToIndex, pageIDs...)
+		for _, id := range pageIDs {
+			if munged, mErr := wikiidentifiers.MungeIdentifier(string(id)); mErr == nil && munged == observabilityMetricsPageID {
+				continue
+			}
+			stats.PagesToIndex = append(stats.PagesToIndex, id)
+		}
+		if len(stats.PagesToIndex) == 0 {
+			stats.SkippedReady = true
+		}
 		return stats, nil
 	}
 
@@ -368,6 +385,16 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 		return stats, fmt.Errorf("scroll stored point metadata: %w", err)
 	}
 
+	idx.reconcileAgainstStoredMetas(ctx, pageIDs, storedMetas, &stats)
+	return stats, nil
+}
+
+func (idx *Index) reconcileAgainstStoredMetas(
+	ctx context.Context,
+	pageIDs []wikipage.PageIdentifier,
+	storedMetas []StoredPointMeta,
+	stats *BackfillStats,
+) {
 	byPage := make(map[string][]StoredPointMeta)
 	for _, meta := range storedMetas {
 		byPage[meta.PageID] = append(byPage[meta.PageID], meta)
@@ -377,13 +404,14 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 	for _, id := range pageIDs {
 		mungedID, mungeErr := wikiidentifiers.MungeIdentifier(string(id))
 		if mungeErr != nil {
+			stats.PageReadErrors++
 			continue
 		}
 		diskSet[mungedID] = true
 
 		needsIndex, cachedHash, checkErr := idx.pageNeedsReindex(id, mungedID, byPage[mungedID])
 		if checkErr != nil {
-			// Skip unreadable pages without failing the whole reconciliation scan.
+			stats.PageReadErrors++
 			continue
 		}
 		if needsIndex {
@@ -396,7 +424,9 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 	// Purge points whose backing wiki pages no longer exist on disk.
 	for storedPageID := range byPage {
 		if !diskSet[storedPageID] {
-			if delErr := idx.store.DeletePage(ctx, storedPageID); delErr == nil {
+			if delErr := idx.store.DeletePage(ctx, storedPageID); delErr != nil {
+				stats.OrphanDeleteErrors++
+			} else {
 				stats.OrphansDeleted++
 			}
 		}
@@ -405,7 +435,10 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 	if len(stats.PagesToIndex) == 0 {
 		stats.SkippedReady = true
 	}
-	return stats, nil
+}
+
+func isSkippedPage(mungedID string, fm wikipage.FrontMatter) bool {
+	return mungedID == observabilityMetricsPageID || IsOptedOut(fm)
 }
 
 func (idx *Index) pageNeedsReindex(rawID wikipage.PageIdentifier, mungedID string, metas []StoredPointMeta) (bool, string, error) {
@@ -417,7 +450,7 @@ func (idx *Index) pageNeedsReindex(rawID wikipage.PageIdentifier, mungedID strin
 	if err != nil {
 		return false, "", err
 	}
-	if IsOptedOut(fm) {
+	if isSkippedPage(mungedID, fm) {
 		return len(metas) > 0, "", nil
 	}
 
@@ -456,7 +489,7 @@ func (idx *Index) Search(
 	excludePageIDs []string,
 ) (SearchResult, error) {
 	startTotal := time.Now()
-	tracer := observability.Tracer("simple_wiki/semantic")
+	tracer := observability.Tracer(semanticTracerName)
 	ctx, span := tracer.Start(ctx, "semantic.search")
 	defer span.End()
 
@@ -548,9 +581,4 @@ func (idx *Index) recordSearchDuration(ctx context.Context, start time.Time, out
 			attribute.String("outcome", outcome),
 		),
 	)
-}
-
-// IsNotFoundError reports whether err indicates a missing page or unknown resource.
-func IsNotFoundError(err error) bool {
-	return errors.Is(err, os.ErrNotExist)
 }

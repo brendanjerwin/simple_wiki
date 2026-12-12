@@ -17,26 +17,27 @@ import (
 )
 
 const (
-	envSemanticSearchEnabled    = "SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED"
-	envOmniRouteBaseURL         = "SIMPLE_WIKI_OMNIROUTE_BASE_URL"
-	envOmniRouteAPIKey          = "SIMPLE_WIKI_OMNIROUTE_API_KEY"
-	envEmbedModel               = "SIMPLE_WIKI_EMBED_MODEL"
-	envQdrantAddr               = "SIMPLE_WIKI_QDRANT_ADDR"
-	envQdrantAPIKey             = "SIMPLE_WIKI_QDRANT_API_KEY"
-	envQdrantUseTLS             = "SIMPLE_WIKI_QDRANT_USE_TLS"
-	envQdrantCollection         = "SIMPLE_WIKI_QDRANT_COLLECTION"
-	envEmbedMode                = "SIMPLE_WIKI_EMBED_MODE"
-	envEmbedScoreThreshold      = "SIMPLE_WIKI_EMBED_SCORE_THRESHOLD"
-	envEmbedChunkTargetChars    = "SIMPLE_WIKI_EMBED_CHUNK_TARGET_CHARS"
-	envEmbedChunkOverlapChars   = "SIMPLE_WIKI_EMBED_CHUNK_OVERLAP_CHARS"
-	defaultSemanticCollection   = "wiki_chunks"
-	defaultChunkTargetChars     = 1600
-	defaultChunkOverlapChars    = 200
-	semanticQueryEmbedTimeout   = 2 * time.Second
-	semanticIndexEmbedTimeout   = 30 * time.Second
-	semanticIndexMaxBackoff     = 15 * time.Second
-	semanticQdrantQueryTimeout  = 500 * time.Millisecond
-	semanticQdrantIndexTimeout  = 15 * time.Second
+	envSemanticSearchEnabled   = "SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED"
+	envOmniRouteBaseURL        = "SIMPLE_WIKI_OMNIROUTE_BASE_URL"
+	envOmniRouteAPIKey         = "SIMPLE_WIKI_OMNIROUTE_API_KEY"
+	envEmbedModel              = "SIMPLE_WIKI_EMBED_MODEL"
+	envQdrantAddr              = "SIMPLE_WIKI_QDRANT_ADDR"
+	envQdrantAPIKey            = "SIMPLE_WIKI_QDRANT_API_KEY"
+	envQdrantUseTLS            = "SIMPLE_WIKI_QDRANT_USE_TLS"
+	envQdrantCollection        = "SIMPLE_WIKI_QDRANT_COLLECTION"
+	envEmbedMode               = "SIMPLE_WIKI_EMBED_MODE"
+	envEmbedScoreThreshold     = "SIMPLE_WIKI_EMBED_SCORE_THRESHOLD"
+	envEmbedChunkTargetChars   = "SIMPLE_WIKI_EMBED_CHUNK_TARGET_CHARS"
+	envEmbedChunkOverlapChars  = "SIMPLE_WIKI_EMBED_CHUNK_OVERLAP_CHARS"
+	defaultSemanticCollection  = "wiki_chunks"
+	defaultChunkTargetChars    = 1600
+	defaultChunkOverlapChars   = 200
+	float32BitSize             = 32
+	semanticQueryEmbedTimeout  = 2 * time.Second
+	semanticIndexEmbedTimeout  = 30 * time.Second
+	semanticIndexMaxBackoff    = 15 * time.Second
+	semanticQdrantQueryTimeout = 500 * time.Millisecond
+	semanticQdrantIndexTimeout = 15 * time.Second
 )
 
 // parsedSemanticEnv holds environment values read from SIMPLE_WIKI_* vars.
@@ -112,13 +113,20 @@ func parseSemanticEnv(lookup func(string) string) (parsedSemanticEnv, error) {
 		return env, nil
 	}
 
+	if err := parseOptionalSemanticEnv(lookup, &env); err != nil {
+		return parsedSemanticEnv{}, err
+	}
+	return env, nil
+}
+
+func parseOptionalSemanticEnv(lookup func(string) string, env *parsedSemanticEnv) error {
 	if env.qdrantCollection == "" {
 		env.qdrantCollection = defaultSemanticCollection
 	}
 
 	useTLS, err := parseEnvBool(lookup(envQdrantUseTLS))
 	if err != nil {
-		return parsedSemanticEnv{}, fmt.Errorf("%s: %w", envQdrantUseTLS, err)
+		return fmt.Errorf("%s: %w", envQdrantUseTLS, err)
 	}
 	env.qdrantUseTLS = useTLS
 
@@ -127,14 +135,14 @@ func parseSemanticEnv(lookup func(string) string) (parsedSemanticEnv, error) {
 		case semantic.EmbeddingModeMultiVector, semantic.EmbeddingModeDense:
 			env.embedMode = semantic.EmbeddingMode(rawMode)
 		default:
-			return parsedSemanticEnv{}, fmt.Errorf("%s: unsupported mode %q (expected multivector or dense)", envEmbedMode, rawMode)
+			return fmt.Errorf("%s: unsupported mode %q (expected multivector or dense)", envEmbedMode, rawMode)
 		}
 	}
 
 	if rawThreshold := strings.TrimSpace(lookup(envEmbedScoreThreshold)); rawThreshold != "" {
-		val, parseErr := strconv.ParseFloat(rawThreshold, 32)
+		val, parseErr := strconv.ParseFloat(rawThreshold, float32BitSize)
 		if parseErr != nil {
-			return parsedSemanticEnv{}, fmt.Errorf("%s: invalid float %q: %w", envEmbedScoreThreshold, rawThreshold, parseErr)
+			return fmt.Errorf("%s: invalid float %q: %w", envEmbedScoreThreshold, rawThreshold, parseErr)
 		}
 		f32 := float32(val)
 		env.scoreThreshold = &f32
@@ -143,7 +151,7 @@ func parseSemanticEnv(lookup func(string) string) (parsedSemanticEnv, error) {
 	if rawTarget := strings.TrimSpace(lookup(envEmbedChunkTargetChars)); rawTarget != "" {
 		val, parseErr := strconv.Atoi(rawTarget)
 		if parseErr != nil || val <= 0 {
-			return parsedSemanticEnv{}, fmt.Errorf("%s: must be a positive integer, got %q", envEmbedChunkTargetChars, rawTarget)
+			return fmt.Errorf("%s: must be a positive integer, got %q", envEmbedChunkTargetChars, rawTarget)
 		}
 		env.chunkTargetChars = val
 	}
@@ -151,12 +159,12 @@ func parseSemanticEnv(lookup func(string) string) (parsedSemanticEnv, error) {
 	if rawOverlap := strings.TrimSpace(lookup(envEmbedChunkOverlapChars)); rawOverlap != "" {
 		val, parseErr := strconv.Atoi(rawOverlap)
 		if parseErr != nil || val < 0 {
-			return parsedSemanticEnv{}, fmt.Errorf("%s: must be a non-negative integer, got %q", envEmbedChunkOverlapChars, rawOverlap)
+			return fmt.Errorf("%s: must be a non-negative integer, got %q", envEmbedChunkOverlapChars, rawOverlap)
 		}
 		env.chunkOverlapChars = val
 	}
 
-	return env, nil
+	return nil
 }
 
 // setupSemanticSearch reads SIMPLE_WIKI_* env vars and, when enabled and fully
@@ -226,7 +234,7 @@ func setupSemanticSearch(
 		return nil, fmt.Errorf("create semantic index: %w", err)
 	}
 
-	return wireSemanticIndex(site, grpcAPIServer, semanticIdx, logger), nil
+	return wireSemanticIndex(site, grpcAPIServer, semanticIdx, logger)
 }
 
 // wireSemanticIndex attaches a constructed semantic.Index to the site's
@@ -238,8 +246,13 @@ func wireSemanticIndex(
 	grpcAPIServer *grpcapi.Server,
 	semanticIdx *semantic.Index,
 	logger *lumber.ConsoleLogger,
-) func() {
-	site.IndexCoordinator.SetSemanticIndex(semanticIdx)
+) (func(), error) {
+	if err := site.IndexCoordinator.SetSemanticIndex(semanticIdx); err != nil {
+		if closeErr := semanticIdx.Close(); closeErr != nil {
+			logger.Warn("Error closing semantic index after registration failure: %v", closeErr)
+		}
+		return nil, fmt.Errorf("register semantic index with coordinator: %w", err)
+	}
 	grpcAPIServer.WithSemanticSearcher(semanticIdx)
 
 	backfillCtx, cancelBackfill := context.WithCancel(context.Background())
@@ -254,7 +267,7 @@ func wireSemanticIndex(
 		if closeErr := semanticIdx.Close(); closeErr != nil {
 			logger.Warn("Error closing semantic index: %v", closeErr)
 		}
-	}
+	}, nil
 }
 
 func runSemanticBackfill(
@@ -290,6 +303,13 @@ func runSemanticBackfill(
 			logger.Warn("Semantic backfill planning failed (index remains unready until next restart/write): %v", err)
 		}
 		return
+	}
+
+	if stats.PageReadErrors > 0 || stats.OrphanDeleteErrors > 0 {
+		logger.Warn(
+			"Semantic backfill reconciliation encountered non-fatal errors (page_read_errors=%d, orphan_delete_errors=%d)",
+			stats.PageReadErrors, stats.OrphanDeleteErrors,
+		)
 	}
 
 	if len(stats.PagesToIndex) == 0 {
