@@ -52,7 +52,7 @@ Follows the existing Google Tasks and trusted-proxy deployment pattern:
 
 - Feature flag & required vars when enabled: `SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED`, `SIMPLE_WIKI_OMNIROUTE_BASE_URL`, `SIMPLE_WIKI_OMNIROUTE_API_KEY`, `SIMPLE_WIKI_EMBED_MODEL`, `SIMPLE_WIKI_QDRANT_ADDR`. When disabled or any required var is absent, semantic search stays off gracefully with zero network calls and `SemanticSearch` returns `FailedPrecondition`.
 - Optional deployment/tuning vars: `SIMPLE_WIKI_QDRANT_API_KEY`, `SIMPLE_WIKI_QDRANT_USE_TLS`, `SIMPLE_WIKI_QDRANT_COLLECTION`, `SIMPLE_WIKI_EMBED_MODE`, `SIMPLE_WIKI_EMBED_SCORE_THRESHOLD`, `SIMPLE_WIKI_EMBED_CHUNK_TARGET_CHARS`, `SIMPLE_WIKI_EMBED_CHUNK_OVERLAP_CHARS`.
-- `deployment/simple_wiki.service` contains only `Environment=NAME=${NAME}` placeholders; `.github/workflows/deploy.yml` injects GitHub repo Secrets via `envsubst` and `deployment/deploy.sh` installs the unit at `chmod 600`.
+- `deployment/simple_wiki.service` contains only `Environment=NAME=${NAME}` placeholders; `deployment/render-service.sh` interpolates them from GitHub repo Secrets for both deployment workflows (`release.yml` on `release: created` and `deploy.yml` on `workflow_dispatch`) and fails on any leftover placeholder, `deployment/verify-deployment-package.sh` re-checks the uploaded package, and `deployment/deploy.sh` installs the unit at `chmod 600` only after that pre-flight passes.
 
 ## Consequences
 

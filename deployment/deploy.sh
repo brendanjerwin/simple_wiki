@@ -21,6 +21,20 @@ if [[ ! -d "/srv/wiki" ]]; then
   exit 1
 fi
 
+# Refuse to touch the running service when the uploaded package is broken.
+# v3.182.0 shipped a unit with a literal ${SIMPLE_WIKI_SEMANTIC_SEARCH_ENABLED}
+# placeholder (release.yml never rendered it), the binary refused to start on
+# "invalid boolean value", and the rollback put back a binary that read the same
+# broken unit — a 4-minute outage. Fail here instead, before stopping anything.
+if [[ ! -f /tmp/deployment-package/verify-deployment-package.sh ]]; then
+  echo "❌ ERROR: Missing /tmp/deployment-package/verify-deployment-package.sh; refusing to stop the service" >&2
+  exit 1
+fi
+if ! bash /tmp/deployment-package/verify-deployment-package.sh /tmp/deployment-package; then
+  echo "❌ ERROR: Deployment package failed pre-flight; refusing to stop the service" >&2
+  exit 1
+fi
+
 # Create new data backup with timestamp before pruning older backups.
 # Use rsync --link-dest against the previous backup snapshot (NOT live data/)
 # when available so unchanged uploaded blobs/pages are hard-linked in seconds
@@ -43,10 +57,12 @@ fi
 
 # Clean up old data backups, keeping only the 2 most recent
 sudo bash -c 'ls -1td data_bak_* 2>/dev/null | tail -n +3 | xargs -r rm -rf || true'
-
-# Backup current binary
-echo "Backing up current binary"
+# Back up current binary and unit so a rollback reverts BOTH halves of the
+# deployment: restoring only the binary leaves the failed unit installed, which
+# is what kept production down after v3.182.0.
+echo "Backing up current binary and systemd unit"
 sudo cp /srv/wiki/bin/simple_wiki /srv/wiki/bin/simple_wiki.backup || true
+sudo cp /etc/systemd/system/simple_wiki.service /srv/wiki/simple_wiki.service.backup || true
 
 # Stop the service
 echo "Stopping simple_wiki service"
@@ -101,13 +117,17 @@ else
   sudo systemctl status simple_wiki --no-pager >&2 || true
 
   echo "Attempting rollback..." >&2
-  if [[ -f /srv/wiki/bin/simple_wiki.backup ]]; then
-    echo "Restoring from backup: simple_wiki.backup"
+  if [[ -f /srv/wiki/bin/simple_wiki.backup && -f /srv/wiki/simple_wiki.service.backup ]]; then
+    echo "Restoring binary and systemd unit from backup"
     sudo cp /srv/wiki/bin/simple_wiki.backup /srv/wiki/bin/simple_wiki
-    sudo systemctl start simple_wiki
-    echo "Rollback completed - previous version restored"
+    sudo cp /srv/wiki/simple_wiki.service.backup /etc/systemd/system/simple_wiki.service
+    sudo chown root:root /etc/systemd/system/simple_wiki.service
+    sudo chmod 600 /etc/systemd/system/simple_wiki.service
+    sudo systemctl daemon-reload
+    sudo systemctl restart simple_wiki
+    echo "Rollback completed - previous binary and unit restored"
   else
-    echo "❌ ERROR: No backup binary found at /srv/wiki/bin/simple_wiki.backup" >&2
+    echo "❌ ERROR: No backup binary at /srv/wiki/bin/simple_wiki.backup or no unit backup at /srv/wiki/simple_wiki.service.backup" >&2
     echo "Manual intervention required to restore service" >&2
   fi
   exit 1
