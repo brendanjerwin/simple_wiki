@@ -123,8 +123,12 @@ func (s *Server) RestorePageVersion(ctx context.Context, req *apiv1.RestorePageV
 	}
 
 	identity := tailscale.IdentityFromContext(ctx)
-	if err := s.historyReader.RestoreVersion(wikipage.PageIdentifier(req.GetPage()), req.GetVersionId(), identity); err != nil {
+	pageID := wikipage.PageIdentifier(req.GetPage())
+	if err := s.historyReader.RestoreVersion(pageID, req.GetVersionId(), identity); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to restore version %s for %s: %v", req.GetVersionId(), req.GetPage(), err)
+	}
+	if s.pageRestoredIndexer != nil {
+		s.pageRestoredIndexer(pageID)
 	}
 
 	return &apiv1.RestorePageVersionResponse{}, nil

@@ -103,6 +103,10 @@ type Site struct {
 	AgentScheduleQueueCap int
 	AgentTurnHardTimeout  time.Duration
 	AgentTurnMaxTimeout   time.Duration
+
+	frontmatterReadyMu        sync.Mutex
+	frontmatterReady          bool
+	frontmatterReadyCallbacks []func()
 	// caldavServer dispatches CalDAV-shaped HTTP traffic. The
 	// caldavGateway middleware (registered before route matching)
 	// forwards qualifying requests here; everything else falls through
@@ -353,11 +357,46 @@ func (s *Site) InitializeAgentScheduling() {
 	)
 }
 
+// OnFrontmatterReady registers a callback invoked once initial frontmatter indexing completes.
+// If initial frontmatter indexing has already completed, cb is invoked immediately.
+func (s *Site) OnFrontmatterReady(cb func()) {
+	if cb == nil {
+		return
+	}
+	s.frontmatterReadyMu.Lock()
+	alreadyReady := s.frontmatterReady
+	if !alreadyReady {
+		s.frontmatterReadyCallbacks = append(s.frontmatterReadyCallbacks, cb)
+	}
+	s.frontmatterReadyMu.Unlock()
+
+	if alreadyReady {
+		cb()
+	}
+}
+
+func (s *Site) markFrontmatterReady() {
+	s.frontmatterReadyMu.Lock()
+	if s.frontmatterReady {
+		s.frontmatterReadyMu.Unlock()
+		return
+	}
+	s.frontmatterReady = true
+	callbacks := s.frontmatterReadyCallbacks
+	s.frontmatterReadyCallbacks = nil
+	s.frontmatterReadyMu.Unlock()
+
+	for _, cb := range callbacks {
+		cb()
+	}
+}
+
 // onInitialIndexingComplete is the callback fired by IndexCoordinator after
 // the initial bulk-enqueue jobs all finish. It chains the inventory
 // normalization job and loads agent schedules now that the frontmatter index
 // is fully populated.
 func (s *Site) onInitialIndexingComplete() {
+	defer s.markFrontmatterReady()
 	normJob, err := NewInventoryNormalizationJob(s, s.FrontmatterIndexQueryer, s.Logger)
 	if err != nil {
 		s.Logger.Error("Failed to create inventory normalization job: %v", err)
@@ -468,6 +507,7 @@ func (s *Site) startInitialIndexing() error {
 	}
 	if len(listing.Entries) == 0 {
 		s.Logger.Info("No pages found to index.")
+		s.markFrontmatterReady()
 		return nil
 	}
 
@@ -987,14 +1027,18 @@ func (s *Site) DeletePageBy(identifier wikipage.PageIdentifier, deletedBy string
 		s.AgentScheduler.UnregisterPage(string(identifier))
 	}
 
-	// Enqueue removal jobs for both frontmatter and bleve indexes
-	if s.IndexCoordinator != nil {
-		if err := s.IndexCoordinator.EnqueueIndexJob(identifier, index.Remove); err != nil {
-			s.Logger.Error("Failed to enqueue index removal job for %s: %v", identifier, err)
+	deleteErr := s.ensureStore().SoftDeletePageBy(identifier, deletedBy, wikipage.AnonymousIdentity)
+	if deleteErr == nil || os.IsNotExist(deleteErr) {
+		// Enqueue removal jobs for all registered indexes after the file move completes
+		// (or to clean up orphaned index entries when the page is already missing on disk).
+		if s.IndexCoordinator != nil {
+			if err := s.IndexCoordinator.EnqueueIndexJob(identifier, index.Remove); err != nil {
+				s.Logger.Error("Failed to enqueue index removal job for %s: %v", identifier, err)
+			}
 		}
 	}
 
-	return s.ensureStore().SoftDeletePageBy(identifier, deletedBy, wikipage.AnonymousIdentity)
+	return deleteErr
 }
 
 // ListTrash returns pages currently available for restore.

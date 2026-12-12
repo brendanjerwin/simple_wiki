@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api/v1/search.proto.
  */
 export const file_api_v1_search: GenFile = /*@__PURE__*/
-  fileDesc("ChNhcGkvdjEvc2VhcmNoLnByb3RvEgZhcGkudjEipgEKFFNlYXJjaENvbnRlbnRSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEicKH2Zyb250bWF0dGVyX2tleV9pbmNsdWRlX2ZpbHRlcnMYAiADKAkSJwofZnJvbnRtYXR0ZXJfa2V5X2V4Y2x1ZGVfZmlsdGVycxgDIAMoCRItCiVmcm9udG1hdHRlcl9rZXlzX3RvX3JldHVybl9pbl9yZXN1bHRzGAQgAygJIl4KFVNlYXJjaENvbnRlbnRSZXNwb25zZRIlCgdyZXN1bHRzGAEgAygLMhQuYXBpLnYxLlNlYXJjaFJlc3VsdBIeChZ0b3RhbF91bmZpbHRlcmVkX2NvdW50GAIgASgFIpMCCgxTZWFyY2hSZXN1bHQSEgoKaWRlbnRpZmllchgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghmcmFnbWVudBgDIAEoCRIpCgpoaWdobGlnaHRzGAQgAygLMhUuYXBpLnYxLkhpZ2hsaWdodFNwYW4SOgoLZnJvbnRtYXR0ZXIYBSADKAsyJS5hcGkudjEuU2VhcmNoUmVzdWx0LkZyb250bWF0dGVyRW50cnkSMwoRaW52ZW50b3J5X2NvbnRleHQYBiABKAsyGC5hcGkudjEuSW52ZW50b3J5Q29udGV4dBoyChBGcm9udG1hdHRlckVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiXAoQSW52ZW50b3J5Q29udGV4dBIcChRpc19pbnZlbnRvcnlfcmVsYXRlZBgBIAEoCBIqCgRwYXRoGAIgAygLMhwuYXBpLnYxLkNvbnRhaW5lclBhdGhFbGVtZW50IkgKFENvbnRhaW5lclBhdGhFbGVtZW50EhIKCmlkZW50aWZpZXIYASABKAkSDQoFdGl0bGUYAiABKAkSDQoFZGVwdGgYAyABKAUiKwoNSGlnaGxpZ2h0U3BhbhINCgVzdGFydBgBIAEoBRILCgNlbmQYAiABKAUi0AEKHUxpc3RQYWdlc0J5RnJvbnRtYXR0ZXJSZXF1ZXN0EhEKCW1hdGNoX2tleRgBIAEoCRITCgttYXRjaF92YWx1ZRgCIAEoCRITCgtzb3J0X2J5X2tleRgDIAEoCRIWCg5zb3J0X2FzY2VuZGluZxgEIAEoCBITCgttYXhfcmVzdWx0cxgFIAEoBRIiChpmcm9udG1hdHRlcl9rZXlzX3RvX3JldHVybhgGIAMoCRIhChljb250ZW50X2V4Y2VycHRfbWF4X2NoYXJzGAcgASgFIlEKHkxpc3RQYWdlc0J5RnJvbnRtYXR0ZXJSZXNwb25zZRIvCgdyZXN1bHRzGAEgAygLMh4uYXBpLnYxLkZyb250bWF0dGVyUXVlcnlSZXN1bHQi0gEKFkZyb250bWF0dGVyUXVlcnlSZXN1bHQSEgoKaWRlbnRpZmllchgBIAEoCRJRChJmcm9udG1hdHRlcl92YWx1ZXMYAiADKAsyNS5hcGkudjEuRnJvbnRtYXR0ZXJRdWVyeVJlc3VsdC5Gcm9udG1hdHRlclZhbHVlc0VudHJ5EhcKD2NvbnRlbnRfZXhjZXJwdBgDIAEoCRo4ChZGcm9udG1hdHRlclZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEyvQgKDVNlYXJjaFNlcnZpY2US0gIKDVNlYXJjaENvbnRlbnQSHC5hcGkudjEuU2VhcmNoQ29udGVudFJlcXVlc3QaHS5hcGkudjEuU2VhcmNoQ29udGVudFJlc3BvbnNlIoMCirUY+gFTZWFyY2hlcyB0aGUgd2lraSBjb250ZW50IGFuZCByZXR1cm5zIG1hdGNoaW5nIHJlc3VsdHMuIEJhY2tlZCBieSB0aGUgQmxldmUgZnVsbC10ZXh0IGluZGV4IG92ZXIgcGFnZSB0aXRsZXMgYW5kIGJvZGllcy4gU3VwcG9ydHMgaW5jbHVkZS9leGNsdWRlIGZpbHRlcmluZyBieSBwcmVzZW5jZSBvZiBmcm9udG1hdHRlciBrZXlzIGFuZCBjYW4gcmV0dXJuIHNlbGVjdGVkIGZyb250bWF0dGVyIHZhbHVlcyBhbG9uZ3NpZGUgZWFjaCBoaXQumLUYARL7AgoWTGlzdFBhZ2VzQnlGcm9udG1hdHRlchIlLmFwaS52MS5MaXN0UGFnZXNCeUZyb250bWF0dGVyUmVxdWVzdBomLmFwaS52MS5MaXN0UGFnZXNCeUZyb250bWF0dGVyUmVzcG9uc2UikQKKtRiIAkxpc3RzIHBhZ2VzIG1hdGNoaW5nIGEgZnJvbnRtYXR0ZXIga2V5LXZhbHVlIHBhaXIsIHNvcnRlZCBieSBhbm90aGVyIGZyb250bWF0dGVyIGtleS4gQmFja2VkIGJ5IHRoZSBzdHJ1Y3R1cmVkLWZpZWxkIGZyb250bWF0dGVyIGluZGV4IChub3QgQmxldmUgZnVsbC10ZXh0KS4gVXNlIHRoaXMgZm9yIGV4YWN0LW1hdGNoIGxvb2t1cHMgc3VjaCBhcyAnYWxsIGJsb2cgcG9zdHMgd2l0aCBzdGF0dXM9cHVibGlzaGVkLCBzb3J0ZWQgYnkgcHVibGlzaGVkLWRhdGUnLpi1GAEa2AKqtRjTAkRpc2NvdmVyeSBvdmVyIHdpa2kgcGFnZXMuIFNlYXJjaENvbnRlbnQgcnVucyBhIEJsZXZlIGZ1bGwtdGV4dCBxdWVyeSBhY3Jvc3MgcGFnZSBib2RpZXMgYW5kIHRpdGxlcyB3aXRoIG9wdGlvbmFsIGZyb250bWF0dGVyLWtleSBpbmNsdWRlL2V4Y2x1ZGUgZmlsdGVycyBhbmQgaW5saW5lIGhpZ2hsaWdodGluZy4gTGlzdFBhZ2VzQnlGcm9udG1hdHRlciBxdWVyaWVzIHRoZSBzdHJ1Y3R1cmVkIGZyb250bWF0dGVyIGluZGV4IHRvIGZpbmQgcGFnZXMgd2hvc2UgZnJvbnRtYXR0ZXIgZG90LXBhdGggbWF0Y2hlcyBhbiBleGFjdCB2YWx1ZSwgd2l0aCBzb3J0YWJsZSwgYm91bmRlZCByZXN1bHRzLkI6WjhnaXRodWIuY29tL2JyZW5kYW5qZXJ3aW4vc2ltcGxlX3dpa2kvZ2VuL2dvL2FwaS92MTthcGl2MWIGcHJvdG8z", [file_api_v1_mcp_options]);
+  fileDesc("ChNhcGkvdjEvc2VhcmNoLnByb3RvEgZhcGkudjEipgEKFFNlYXJjaENvbnRlbnRSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEicKH2Zyb250bWF0dGVyX2tleV9pbmNsdWRlX2ZpbHRlcnMYAiADKAkSJwofZnJvbnRtYXR0ZXJfa2V5X2V4Y2x1ZGVfZmlsdGVycxgDIAMoCRItCiVmcm9udG1hdHRlcl9rZXlzX3RvX3JldHVybl9pbl9yZXN1bHRzGAQgAygJIl4KFVNlYXJjaENvbnRlbnRSZXNwb25zZRIlCgdyZXN1bHRzGAEgAygLMhQuYXBpLnYxLlNlYXJjaFJlc3VsdBIeChZ0b3RhbF91bmZpbHRlcmVkX2NvdW50GAIgASgFIpMCCgxTZWFyY2hSZXN1bHQSEgoKaWRlbnRpZmllchgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghmcmFnbWVudBgDIAEoCRIpCgpoaWdobGlnaHRzGAQgAygLMhUuYXBpLnYxLkhpZ2hsaWdodFNwYW4SOgoLZnJvbnRtYXR0ZXIYBSADKAsyJS5hcGkudjEuU2VhcmNoUmVzdWx0LkZyb250bWF0dGVyRW50cnkSMwoRaW52ZW50b3J5X2NvbnRleHQYBiABKAsyGC5hcGkudjEuSW52ZW50b3J5Q29udGV4dBoyChBGcm9udG1hdHRlckVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiXAoQSW52ZW50b3J5Q29udGV4dBIcChRpc19pbnZlbnRvcnlfcmVsYXRlZBgBIAEoCBIqCgRwYXRoGAIgAygLMhwuYXBpLnYxLkNvbnRhaW5lclBhdGhFbGVtZW50IkgKFENvbnRhaW5lclBhdGhFbGVtZW50EhIKCmlkZW50aWZpZXIYASABKAkSDQoFdGl0bGUYAiABKAkSDQoFZGVwdGgYAyABKAUiKwoNSGlnaGxpZ2h0U3BhbhINCgVzdGFydBgBIAEoBRILCgNlbmQYAiABKAUi0AEKHUxpc3RQYWdlc0J5RnJvbnRtYXR0ZXJSZXF1ZXN0EhEKCW1hdGNoX2tleRgBIAEoCRITCgttYXRjaF92YWx1ZRgCIAEoCRITCgtzb3J0X2J5X2tleRgDIAEoCRIWCg5zb3J0X2FzY2VuZGluZxgEIAEoCBITCgttYXhfcmVzdWx0cxgFIAEoBRIiChpmcm9udG1hdHRlcl9rZXlzX3RvX3JldHVybhgGIAMoCRIhChljb250ZW50X2V4Y2VycHRfbWF4X2NoYXJzGAcgASgFIlEKHkxpc3RQYWdlc0J5RnJvbnRtYXR0ZXJSZXNwb25zZRIvCgdyZXN1bHRzGAEgAygLMh4uYXBpLnYxLkZyb250bWF0dGVyUXVlcnlSZXN1bHQi0gEKFkZyb250bWF0dGVyUXVlcnlSZXN1bHQSEgoKaWRlbnRpZmllchgBIAEoCRJRChJmcm9udG1hdHRlcl92YWx1ZXMYAiADKAsyNS5hcGkudjEuRnJvbnRtYXR0ZXJRdWVyeVJlc3VsdC5Gcm9udG1hdHRlclZhbHVlc0VudHJ5EhcKD2NvbnRlbnRfZXhjZXJwdBgDIAEoCRo4ChZGcm9udG1hdHRlclZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiqgIKFVNlbWFudGljU2VhcmNoUmVxdWVzdBINCgVxdWVyeRgBIAEoCRINCgVsaW1pdBgCIAEoBRIbChNtYXhfY2h1bmtzX3Blcl9wYWdlGAMgASgFEhYKCW1pbl9zY29yZRgEIAEoAkgAiAEBEicKH2Zyb250bWF0dGVyX2tleV9pbmNsdWRlX2ZpbHRlcnMYBSADKAkSJwofZnJvbnRtYXR0ZXJfa2V5X2V4Y2x1ZGVfZmlsdGVycxgGIAMoCRIiChpmcm9udG1hdHRlcl9rZXlzX3RvX3JldHVybhgHIAMoCRIhChRleGNsdWRlX3N5c3RlbV9wYWdlcxgIIAEoCEgBiAEBQgwKCl9taW5fc2NvcmVCFwoVX2V4Y2x1ZGVfc3lzdGVtX3BhZ2VzIpMBChZTZW1hbnRpY1NlYXJjaFJlc3BvbnNlEi0KB3Jlc3VsdHMYASADKAsyHC5hcGkudjEuU2VtYW50aWNTZWFyY2hSZXN1bHQSEwoLaW5kZXhfcmVhZHkYAiABKAgSGQoRZW1iZWRfZHVyYXRpb25fbXMYAyABKAMSGgoSc2VhcmNoX2R1cmF0aW9uX21zGAQgASgDIuECChRTZW1hbnRpY1NlYXJjaFJlc3VsdBISCgppZGVudGlmaWVyGAEgASgJEg0KBXRpdGxlGAIgASgJEhIKCmNodW5rX3RleHQYAyABKAkSFAoMaGVhZGluZ19wYXRoGAQgAygJEhQKDGhlYWRpbmdfc2x1ZxgFIAEoCRIVCg1jaHVua19vcmRpbmFsGAYgASgFEhMKC2NodW5rX2NvdW50GAcgASgFEg0KBXNjb3JlGAggASgCEkIKC2Zyb250bWF0dGVyGAkgAygLMi0uYXBpLnYxLlNlbWFudGljU2VhcmNoUmVzdWx0LkZyb250bWF0dGVyRW50cnkSMwoRaW52ZW50b3J5X2NvbnRleHQYCiABKAsyGC5hcGkudjEuSW52ZW50b3J5Q29udGV4dBoyChBGcm9udG1hdHRlckVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEyxw0KDVNlYXJjaFNlcnZpY2US0gIKDVNlYXJjaENvbnRlbnQSHC5hcGkudjEuU2VhcmNoQ29udGVudFJlcXVlc3QaHS5hcGkudjEuU2VhcmNoQ29udGVudFJlc3BvbnNlIoMCirUY+gFTZWFyY2hlcyB0aGUgd2lraSBjb250ZW50IGFuZCByZXR1cm5zIG1hdGNoaW5nIHJlc3VsdHMuIEJhY2tlZCBieSB0aGUgQmxldmUgZnVsbC10ZXh0IGluZGV4IG92ZXIgcGFnZSB0aXRsZXMgYW5kIGJvZGllcy4gU3VwcG9ydHMgaW5jbHVkZS9leGNsdWRlIGZpbHRlcmluZyBieSBwcmVzZW5jZSBvZiBmcm9udG1hdHRlciBrZXlzIGFuZCBjYW4gcmV0dXJuIHNlbGVjdGVkIGZyb250bWF0dGVyIHZhbHVlcyBhbG9uZ3NpZGUgZWFjaCBoaXQumLUYARL7AgoWTGlzdFBhZ2VzQnlGcm9udG1hdHRlchIlLmFwaS52MS5MaXN0UGFnZXNCeUZyb250bWF0dGVyUmVxdWVzdBomLmFwaS52MS5MaXN0UGFnZXNCeUZyb250bWF0dGVyUmVzcG9uc2UikQKKtRiIAkxpc3RzIHBhZ2VzIG1hdGNoaW5nIGEgZnJvbnRtYXR0ZXIga2V5LXZhbHVlIHBhaXIsIHNvcnRlZCBieSBhbm90aGVyIGZyb250bWF0dGVyIGtleS4gQmFja2VkIGJ5IHRoZSBzdHJ1Y3R1cmVkLWZpZWxkIGZyb250bWF0dGVyIGluZGV4IChub3QgQmxldmUgZnVsbC10ZXh0KS4gVXNlIHRoaXMgZm9yIGV4YWN0LW1hdGNoIGxvb2t1cHMgc3VjaCBhcyAnYWxsIGJsb2cgcG9zdHMgd2l0aCBzdGF0dXM9cHVibGlzaGVkLCBzb3J0ZWQgYnkgcHVibGlzaGVkLWRhdGUnLpi1GAESgwQKDlNlbWFudGljU2VhcmNoEh0uYXBpLnYxLlNlbWFudGljU2VhcmNoUmVxdWVzdBoeLmFwaS52MS5TZW1hbnRpY1NlYXJjaFJlc3BvbnNlIrEDirUYqANTZWFyY2hlcyB3aWtpIHBhZ2VzIGJ5IHNlbWFudGljIG1lYW5pbmcgYW5kIHBhcmFwaHJhc2Ugd2hlbiBleGFjdCBrZXl3b3JkcyBhcmUgdW5rbm93biAoZm9yIGV4YW1wbGUsIGFnZW50IG1lbW9yeSByZWNhbGwpLiBSZXR1cm5zIHJhbmtlZCBzZWN0aW9uLWF3YXJlIGNodW5rcyB3aXRoIHBhZ2UgcHJvdmVuYW5jZSAoaWRlbnRpZmllciwgdGl0bGUsIGhlYWRpbmcgcGF0aCwgaGVhZGluZyBzbHVnKSBmaWx0ZXJlZCBsaXZlIGFnYWluc3Qgd2lraS5hdXRob3JpemF0aW9uLiBSZXR1cm5zIEZhaWxlZFByZWNvbmRpdGlvbiB3aGVuIHNlbWFudGljIHNlYXJjaCBpcyBkaXNhYmxlZCwgb3IgVW5hdmFpbGFibGUvRGVhZGxpbmVFeGNlZWRlZCBvbiB1cHN0cmVhbSBvdXRhZ2Ugc28gY2FsbGVycyBjYW4gZmFsbCBiYWNrIHRvIFNlYXJjaENvbnRlbnQumLUYARrcA6q1GNcDRGlzY292ZXJ5IG92ZXIgd2lraSBwYWdlcy4gU2VhcmNoQ29udGVudCBydW5zIGEgQmxldmUgZnVsbC10ZXh0IHF1ZXJ5IGFjcm9zcyBwYWdlIGJvZGllcyBhbmQgdGl0bGVzIHdpdGggb3B0aW9uYWwgZnJvbnRtYXR0ZXIta2V5IGluY2x1ZGUvZXhjbHVkZSBmaWx0ZXJzIGFuZCBpbmxpbmUgaGlnaGxpZ2h0aW5nLiBMaXN0UGFnZXNCeUZyb250bWF0dGVyIHF1ZXJpZXMgdGhlIHN0cnVjdHVyZWQgZnJvbnRtYXR0ZXIgaW5kZXggdG8gZmluZCBwYWdlcyB3aG9zZSBmcm9udG1hdHRlciBkb3QtcGF0aCBtYXRjaGVzIGFuIGV4YWN0IHZhbHVlLCB3aXRoIHNvcnRhYmxlLCBib3VuZGVkIHJlc3VsdHMuIFNlbWFudGljU2VhcmNoIHJ1bnMgY29uY2VwdC0gYW5kIHBhcmFwaHJhc2UtbGV2ZWwgdmVjdG9yIHNlYXJjaCBhY3Jvc3Mgc2VjdGlvbi1hd2FyZSBwYWdlIGNodW5rcyB3aXRoIGxpdmUgYXV0aG9yaXphdGlvbiBmaWx0ZXJpbmcuQjpaOGdpdGh1Yi5jb20vYnJlbmRhbmplcndpbi9zaW1wbGVfd2lraS9nZW4vZ28vYXBpL3YxO2FwaXYxYgZwcm90bzM", [file_api_v1_mcp_options]);
 
 /**
  * The request message for searching content.
@@ -344,6 +344,200 @@ export const FrontmatterQueryResultSchema: GenMessage<FrontmatterQueryResult> = 
   messageDesc(file_api_v1_search, 8);
 
 /**
+ * Request for semantic vector search over wiki chunks.
+ *
+ * @generated from message api.v1.SemanticSearchRequest
+ */
+export type SemanticSearchRequest = Message<"api.v1.SemanticSearchRequest"> & {
+  /**
+   * Natural-language query text (required)
+   *
+   * @generated from field: string query = 1;
+   */
+  query: string;
+
+  /**
+   * Max total chunks returned (0 = server default 10, max 50)
+   *
+   * @generated from field: int32 limit = 2;
+   */
+  limit: number;
+
+  /**
+   * Max chunks per unique page (0 = server default 2, max 10)
+   *
+   * @generated from field: int32 max_chunks_per_page = 3;
+   */
+  maxChunksPerPage: number;
+
+  /**
+   * Optional similarity score floor (omit to use server default)
+   *
+   * @generated from field: optional float min_score = 4;
+   */
+  minScore?: number;
+
+  /**
+   * Optional: filter results to only pages that have ALL of these frontmatter keys
+   *
+   * @generated from field: repeated string frontmatter_key_include_filters = 5;
+   */
+  frontmatterKeyIncludeFilters: string[];
+
+  /**
+   * Optional: filter OUT results that have ANY of these frontmatter keys
+   *
+   * @generated from field: repeated string frontmatter_key_exclude_filters = 6;
+   */
+  frontmatterKeyExcludeFilters: string[];
+
+  /**
+   * Optional: frontmatter dot-paths whose values should be returned in each result
+   *
+   * @generated from field: repeated string frontmatter_keys_to_return = 7;
+   */
+  frontmatterKeysToReturn: string[];
+
+  /**
+   * Optional: when true, exclude wiki.system=true embedded help pages
+   *
+   * @generated from field: optional bool exclude_system_pages = 8;
+   */
+  excludeSystemPages?: boolean;
+};
+
+/**
+ * Describes the message api.v1.SemanticSearchRequest.
+ * Use `create(SemanticSearchRequestSchema)` to create a new message.
+ */
+export const SemanticSearchRequestSchema: GenMessage<SemanticSearchRequest> = /*@__PURE__*/
+  messageDesc(file_api_v1_search, 9);
+
+/**
+ * Response containing ranked semantic search chunks.
+ *
+ * @generated from message api.v1.SemanticSearchResponse
+ */
+export type SemanticSearchResponse = Message<"api.v1.SemanticSearchResponse"> & {
+  /**
+   * @generated from field: repeated api.v1.SemanticSearchResult results = 1;
+   */
+  results: SemanticSearchResult[];
+
+  /**
+   * False while initial startup backfill is still in progress
+   *
+   * @generated from field: bool index_ready = 2;
+   */
+  indexReady: boolean;
+
+  /**
+   * OmniRoute query embedding latency in milliseconds
+   *
+   * @generated from field: int64 embed_duration_ms = 3;
+   */
+  embedDurationMs: bigint;
+
+  /**
+   * Qdrant search and live authorization latency in milliseconds
+   *
+   * @generated from field: int64 search_duration_ms = 4;
+   */
+  searchDurationMs: bigint;
+};
+
+/**
+ * Describes the message api.v1.SemanticSearchResponse.
+ * Use `create(SemanticSearchResponseSchema)` to create a new message.
+ */
+export const SemanticSearchResponseSchema: GenMessage<SemanticSearchResponse> = /*@__PURE__*/
+  messageDesc(file_api_v1_search, 10);
+
+/**
+ * A single section-aware chunk hit from SemanticSearch.
+ *
+ * @generated from message api.v1.SemanticSearchResult
+ */
+export type SemanticSearchResult = Message<"api.v1.SemanticSearchResult"> & {
+  /**
+   * Canonical page identifier
+   *
+   * @generated from field: string identifier = 1;
+   */
+  identifier: string;
+
+  /**
+   * Live page title (falls back to identifier)
+   *
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * Clean chunk prose
+   *
+   * @generated from field: string chunk_text = 3;
+   */
+  chunkText: string;
+
+  /**
+   * Ordered outer-to-inner heading titles
+   *
+   * @generated from field: repeated string heading_path = 4;
+   */
+  headingPath: string[];
+
+  /**
+   * Goldmark anchor slug matching ReadPageOutline
+   *
+   * @generated from field: string heading_slug = 5;
+   */
+  headingSlug: string;
+
+  /**
+   * 0-based chunk index within the page
+   *
+   * @generated from field: int32 chunk_ordinal = 6;
+   */
+  chunkOrdinal: number;
+
+  /**
+   * Total chunks for the page
+   *
+   * @generated from field: int32 chunk_count = 7;
+   */
+  chunkCount: number;
+
+  /**
+   * Similarity score (MaxSim or Cosine depending on index mode)
+   *
+   * @generated from field: float score = 8;
+   */
+  score: number;
+
+  /**
+   * Requested frontmatter values (dot-path -> value)
+   *
+   * @generated from field: map<string, string> frontmatter = 9;
+   */
+  frontmatter: { [key: string]: string };
+
+  /**
+   * Inventory context if result is an inventory item
+   *
+   * @generated from field: api.v1.InventoryContext inventory_context = 10;
+   */
+  inventoryContext?: InventoryContext;
+};
+
+/**
+ * Describes the message api.v1.SemanticSearchResult.
+ * Use `create(SemanticSearchResultSchema)` to create a new message.
+ */
+export const SemanticSearchResultSchema: GenMessage<SemanticSearchResult> = /*@__PURE__*/
+  messageDesc(file_api_v1_search, 11);
+
+/**
  * SearchService — see (api.v1.service_description).
  *
  * @generated from service api.v1.SearchService
@@ -368,6 +562,16 @@ export const SearchService: GenService<{
     methodKind: "unary";
     input: typeof ListPagesByFrontmatterRequestSchema;
     output: typeof ListPagesByFrontmatterResponseSchema;
+  },
+  /**
+   * SemanticSearch — see (api.v1.description).
+   *
+   * @generated from rpc api.v1.SearchService.SemanticSearch
+   */
+  semanticSearch: {
+    methodKind: "unary";
+    input: typeof SemanticSearchRequestSchema;
+    output: typeof SemanticSearchResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_api_v1_search, 0);

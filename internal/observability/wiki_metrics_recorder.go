@@ -329,6 +329,12 @@ func (r *WikiMetricsRecorder) buildFrontmatter(fm map[string]any) {
 	}
 	history["opt_out"] = true
 	wiki["history"] = history
+	semantic, _ := wiki["semantic"].(map[string]any)
+	if semantic == nil {
+		semantic = map[string]any{}
+	}
+	semantic["opt_out"] = true
+	wiki["semantic"] = semantic
 	fm["wiki"] = wiki
 	fm[observabilityPrefix] = map[string]any{
 		"http": map[string]any{

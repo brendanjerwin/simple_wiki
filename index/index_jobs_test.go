@@ -303,3 +303,67 @@ var _ = Describe("BleveIndexJob", func() {
 		})
 	})
 })
+
+var _ = Describe("SemanticIndexJob", func() {
+	var (
+		mockIndex *MockIndexOperator
+		job       *index.SemanticIndexJob
+	)
+
+	BeforeEach(func() {
+		mockIndex = &MockIndexOperator{}
+	})
+
+	Describe("GetName", func() {
+		BeforeEach(func() {
+			job = index.NewSemanticIndexJob(mockIndex, "test-page", index.Add)
+		})
+
+		It("should return SemanticIndex", func() {
+			Expect(job.GetName()).To(Equal(index.SemanticIndexJobName))
+		})
+	})
+
+	Describe("Execute", func() {
+		When("operation is Add", func() {
+			var err error
+
+			BeforeEach(func() {
+				job = index.NewSemanticIndexJob(mockIndex, "test-page", index.Add)
+				err = job.Execute()
+			})
+
+			It("should call AddPageToIndex without error", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(mockIndex.addCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+			})
+		})
+
+		When("operation is Remove", func() {
+			var err error
+
+			BeforeEach(func() {
+				job = index.NewSemanticIndexJob(mockIndex, "test-page", index.Remove)
+				err = job.Execute()
+			})
+
+			It("should call RemovePageFromIndex without error", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(mockIndex.removeCalled).To(ContainElement(wikipage.PageIdentifier("test-page")))
+			})
+		})
+
+		When("operation is invalid", func() {
+			var err error
+
+			BeforeEach(func() {
+				job = index.NewSemanticIndexJob(mockIndex, "test-page", index.Operation(42))
+				err = job.Execute()
+			})
+
+			It("should return an unknown operation error", func() {
+				Expect(err).To(MatchError("unknown operation type: 42"))
+			})
+		})
+	})
+})

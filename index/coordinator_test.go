@@ -220,4 +220,60 @@ var _ = Describe("IndexCoordinator", func() {
 			})
 		})
 	})
+
+	Describe("Semantic index operator fan-out and backfill", func() {
+		When("a semantic index operator is attached", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				enqueueErr   error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+
+				enqueueErr = indexCoordinator.EnqueueIndexJob("agent-note", index.Add)
+				completed, timedOut := indexCoordinator.WaitForCompletionWithTimeout(context.Background(), time.Second)
+				Expect(completed).To(BeTrue())
+				Expect(timedOut).To(BeFalse())
+			})
+
+			It("should not return an error", func() {
+				Expect(enqueueErr).NotTo(HaveOccurred())
+			})
+
+			It("should fan out Add to frontmatter, bleve, and semantic indexes", func() {
+				Expect(frontmatterMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(bleveMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+				Expect(semanticMock.addCalled).To(ContainElement(wikipage.PageIdentifier("agent-note")))
+			})
+		})
+
+		When("running EnqueueSemanticBackfill", func() {
+			var (
+				semanticMock *MockCoordinatorIndexOperator
+				doneCh       chan struct{}
+				backfillErr  error
+			)
+
+			BeforeEach(func() {
+				semanticMock = &MockCoordinatorIndexOperator{}
+				Expect(indexCoordinator.SetSemanticIndex(semanticMock)).To(Succeed())
+				doneCh = make(chan struct{})
+
+				backfillErr = indexCoordinator.EnqueueSemanticBackfill(
+					[]wikipage.PageIdentifier{"alpha", "beta"},
+					func() { close(doneCh) },
+				)
+				Eventually(doneCh).Should(BeClosed())
+			})
+
+			It("should succeed and index only the semantic operator", func() {
+				Expect(backfillErr).NotTo(HaveOccurred())
+				Expect(semanticMock.addCalled).To(ConsistOf(wikipage.PageIdentifier("alpha"), wikipage.PageIdentifier("beta")))
+				Expect(frontmatterMock.addCalled).To(BeEmpty())
+				Expect(bleveMock.addCalled).To(BeEmpty())
+			})
+		})
+	})
 })

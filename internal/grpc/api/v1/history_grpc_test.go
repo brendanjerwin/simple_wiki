@@ -325,6 +325,30 @@ var _ = Describe("PageHistoryService handlers", func() {
 				Expect(resp).NotTo(BeNil())
 			})
 		})
+
+		When("restore succeeds with a pageRestoredIndexer configured", func() {
+			var (
+				indexedID wikipage.PageIdentifier
+				err       error
+			)
+
+			BeforeEach(func() {
+				indexedID = ""
+				hr := &MockPageHistoryReader{}
+				s := newHistoryServer(hr, nil).WithPageRestoredIndexer(func(id wikipage.PageIdentifier) {
+					indexedID = id
+				})
+				_, err = s.RestorePageVersion(ctx, &apiv1.RestorePageVersionRequest{Page: "my-page", VersionId: "v1"})
+			})
+
+			It("should not error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should notify the pageRestoredIndexer with the restored page identifier", func() {
+				Expect(indexedID).To(Equal(wikipage.PageIdentifier("my-page")))
+			})
+		})
 	})
 
 	Describe("DiffPageVersions", func() {

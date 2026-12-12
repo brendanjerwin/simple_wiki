@@ -13,7 +13,9 @@ service SearchService {
       "across page bodies and titles with optional frontmatter-key include/"
       "exclude filters and inline highlighting. ListPagesByFrontmatter queries "
       "the structured frontmatter index to find pages whose frontmatter "
-      "dot-path matches an exact value, with sortable, bounded results.";
+      "dot-path matches an exact value, with sortable, bounded results. "
+      "SemanticSearch runs concept- and paraphrase-level vector search across "
+      "section-aware page chunks with live authorization filtering.";
 
   // SearchContent — see (api.v1.description).
   rpc SearchContent(SearchContentRequest) returns (SearchContentResponse) {
@@ -32,6 +34,19 @@ service SearchService {
         "frontmatter key. Backed by the structured-field frontmatter index "
         "(not Bleve full-text). Use this for exact-match lookups such as "
         "'all blog posts with status=published, sorted by published-date'.";
+    option (api.v1.read_only) = true;
+  }
+
+  // SemanticSearch — see (api.v1.description).
+  rpc SemanticSearch(SemanticSearchRequest) returns (SemanticSearchResponse) {
+    option (api.v1.description) =
+        "Searches wiki pages by semantic meaning and paraphrase when exact "
+        "keywords are unknown (for example, agent memory recall). Returns ranked "
+        "section-aware chunks with page provenance (identifier, title, heading "
+        "path, heading slug) filtered live against wiki.authorization. Returns "
+        "FailedPrecondition when semantic search is disabled, or Unavailable/"
+        "DeadlineExceeded on upstream outage so callers can fall back to "
+        "SearchContent.";
     option (api.v1.read_only) = true;
   }
 }
@@ -105,4 +120,42 @@ message FrontmatterQueryResult {
   string identifier = 1; // Page identifier
   map<string, string> frontmatter_values = 2; // Requested frontmatter values
   string content_excerpt = 3; // First N chars of page content, if requested
+}
+
+// Request for semantic vector search over wiki chunks.
+message SemanticSearchRequest {
+  string query = 1; // Natural-language query text (required)
+  int32 limit = 2; // Max total chunks returned (0 = server default 10, max 50)
+  int32 max_chunks_per_page = 3; // Max chunks per unique page (0 = server default 2, max 10)
+  optional float min_score = 4; // Optional similarity score floor (omit to use server default)
+  // Optional: filter results to only pages that have ALL of these frontmatter keys
+  repeated string frontmatter_key_include_filters = 5;
+  // Optional: filter OUT results that have ANY of these frontmatter keys
+  repeated string frontmatter_key_exclude_filters = 6;
+  // Optional: frontmatter dot-paths whose values should be returned in each result
+  repeated string frontmatter_keys_to_return = 7;
+  // Optional: when true, exclude wiki.system=true embedded help pages
+  optional bool exclude_system_pages = 8;
+}
+
+// Response containing ranked semantic search chunks.
+message SemanticSearchResponse {
+  repeated SemanticSearchResult results = 1;
+  bool index_ready = 2; // False while initial startup backfill is still in progress
+  int64 embed_duration_ms = 3; // OmniRoute query embedding latency in milliseconds
+  int64 search_duration_ms = 4; // Qdrant search and live authorization latency in milliseconds
+}
+
+// A single section-aware chunk hit from SemanticSearch.
+message SemanticSearchResult {
+  string identifier = 1; // Canonical page identifier
+  string title = 2; // Live page title (falls back to identifier)
+  string chunk_text = 3; // Clean chunk prose
+  repeated string heading_path = 4; // Ordered outer-to-inner heading titles
+  string heading_slug = 5; // Goldmark anchor slug matching ReadPageOutline
+  int32 chunk_ordinal = 6; // 0-based chunk index within the page
+  int32 chunk_count = 7; // Total chunks for the page
+  float score = 8; // Similarity score (MaxSim or Cosine depending on index mode)
+  map<string, string> frontmatter = 9; // Requested frontmatter values (dot-path -> value)
+  InventoryContext inventory_context = 10; // Inventory context if result is an inventory item
 }
