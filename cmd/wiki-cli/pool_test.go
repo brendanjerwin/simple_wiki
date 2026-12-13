@@ -101,6 +101,10 @@ type mockChatReplier struct {
 	planNotifyCalled bool
 	planNotifyErr    error
 
+	memoriesNotifyReqs   []*apiv1.SendMemoriesNotificationRequest
+	memoriesNotifyCalled bool
+	memoriesNotifyErr    error
+
 	turnStatusCalls []bool
 
 	permReq    *apiv1.RequestPermissionFromUserRequest
@@ -151,6 +155,15 @@ func (m *mockChatReplier) SendPlanNotification(_ context.Context, req *apiv1.Sen
 		return nil, m.planNotifyErr
 	}
 	return &apiv1.SendPlanNotificationResponse{}, nil
+}
+
+func (m *mockChatReplier) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+	m.memoriesNotifyCalled = true
+	m.memoriesNotifyReqs = append(m.memoriesNotifyReqs, req)
+	if m.memoriesNotifyErr != nil {
+		return nil, m.memoriesNotifyErr
+	}
+	return &apiv1.SendMemoriesNotificationResponse{}, nil
 }
 
 func (m *mockChatReplier) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
@@ -6131,6 +6144,186 @@ var _ = Describe("tool payload serialization helpers", func() {
 			Expect(replier.toolNotifyReq.Arguments).To(Equal(`{"path":"/ro"}`))
 			Expect(replier.toolNotifyReq.Result).To(Equal(`"read-only filesystem"`))
 			Expect(replier.toolNotifyReq.ErrorMessage).To(Equal(`"read-only filesystem"`))
+		})
+	})
+
+	Describe("SemanticSearch memories streaming through wikiChatClient", func() {
+		When("a pi-acp turn runs two SemanticSearch mcp proxy calls and an unrelated read tool", func() {
+			var (
+				replier   *mockChatReplier
+				client    *wikiChatClient
+				longChunk string
+			)
+
+			BeforeEach(func() {
+				replier = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-mem-turn"},
+				}
+				client = &wikiChatClient{
+					page:       "kitchen",
+					chatClient: replier,
+				}
+				client.beginTurn("user-msg-1")
+
+				longChunk = strings.Repeat("AA and AAA batteries live in the kitchen junk drawer. ", 400)
+				innerResp1 := string(mustMarshalFixture(map[string]any{
+					"results": []map[string]any{
+						{
+							"identifier":    "household_batteries",
+							"title":         "Household Batteries",
+							"chunk_text":    longChunk,
+							"heading_path":  []string{"Storage", "Batteries"},
+							"heading_slug":  "batteries",
+							"chunk_ordinal": 0,
+							"chunk_count":   2,
+							"score":         0.89,
+						},
+					},
+					"index_ready": true,
+				}))
+				rawOut1 := mustMarshalFixture(map[string]any{
+					"content": []map[string]any{{"type": "text", "text": innerResp1}},
+					"details": map[string]any{
+						"serverName":  "wiki",
+						"mcpToolName": "api_v1_SearchService_SemanticSearch",
+						"rawContent":  []map[string]any{{"type": "text", "text": innerResp1}},
+					},
+				})
+
+				// pi-acp initial tool_call has title="mcp" and partial/empty rawInput.
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-sem-1",
+					Title:      "mcp",
+					Status:     acp.ToolCallStatusPending,
+					RawInput:   json.RawMessage(`{}`),
+				})
+				// tool_execution_start sends full rawInput without title.
+				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
+					ToolCallId: "tc-sem-1",
+					Status:     acp.PatchSet(acp.ToolCallStatusInProgress),
+					RawInput:   acp.PatchSet(json.RawMessage(`{"tool":"wiki_api_v1_SearchService_SemanticSearch","args":"{\"query\":\"where are batteries\"}"}`)),
+				})
+				// tool_execution_end drops title and rawInput, carries rawOutput + content.
+				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
+					ToolCallId: "tc-sem-1",
+					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
+					RawOutput:  acp.PatchSet(rawOut1),
+				})
+
+				// Unrelated non-memory tool should not affect memories.
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-read-1",
+					Title:      "api_v1_PageManagementService_ReadPage",
+					Status:     acp.ToolCallStatusInProgress,
+					RawInput:   json.RawMessage(`{"identifier":"kitchen"}`),
+				})
+				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
+					ToolCallId: "tc-read-1",
+					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
+					RawOutput:  acp.PatchSet(json.RawMessage(`{"content":[{"type":"text","text":"page body"}]}`)),
+				})
+
+				// Second SemanticSearch in the same turn accumulates into one disclosure.
+				rawOut2 := mustMarshalFixture(map[string]any{
+					"content": []map[string]any{{"type": "text", "text": `{"results":[{"identifier":"garage_organizer","title":"Garage Organizer","chunk_text":"Spare 9V batteries in bin B3.","score":0.71}],"index_ready":true}`}},
+				})
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-sem-2",
+					Title:      "api_v1_SearchService_SemanticSearch",
+					Status:     acp.ToolCallStatusInProgress,
+					RawInput:   json.RawMessage(`{"query":"spare 9V batteries"}`),
+				})
+				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
+					ToolCallId: "tc-sem-2",
+					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
+					RawOutput:  acp.PatchSet(rawOut2),
+				})
+			})
+
+			It("should send two cumulative SendMemoriesNotification snapshots without truncating chunk text", func() {
+				Expect(replier.memoriesNotifyCalled).To(BeTrue())
+				Expect(replier.memoriesNotifyReqs).To(HaveLen(2))
+				Expect(replier.memoriesNotifyReqs[0].GetPage()).To(Equal("kitchen"))
+				Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("msg-mem-turn"))
+				Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
+				Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("where are batteries"))
+				Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal(longChunk))
+
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()).To(HaveLen(2))
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()[0].GetQuery()).To(Equal("where are batteries"))
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()[1].GetQuery()).To(Equal("spare 9V batteries"))
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()[1].GetResults()[0].GetChunkText()).To(Equal("Spare 9V batteries in bin B3."))
+			})
+
+			It("should still send standard SendToolCallNotification events for all tools", func() {
+				Expect(replier.toolNotifyCalled).To(BeTrue())
+				Expect(replier.toolNotifyReq.GetToolCallId()).To(Equal("tc-sem-2"))
+			})
+		})
+
+		When("a turn only invokes non-SemanticSearch tools", func() {
+			var replier *mockChatReplier
+
+			BeforeEach(func() {
+				replier = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-no-mem"},
+				}
+				client := &wikiChatClient{
+					page:       "kitchen",
+					chatClient: replier,
+				}
+				client.beginTurn("user-msg-2")
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-sc-1",
+					Title:      "api_v1_SearchService_SearchContent",
+					Status:     acp.ToolCallStatusCompleted,
+					RawInput:   json.RawMessage(`{"query":"batteries"}`),
+					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
+				})
+			})
+
+			It("should never call SendMemoriesNotification", func() {
+				Expect(replier.memoriesNotifyCalled).To(BeFalse())
+				Expect(replier.memoriesNotifyReqs).To(BeEmpty())
+			})
+		})
+
+		When("a new turn begins after a turn with memories", func() {
+			var replier *mockChatReplier
+
+			BeforeEach(func() {
+				replier = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-turn-2"},
+				}
+				client := &wikiChatClient{
+					page:       "kitchen",
+					chatClient: replier,
+				}
+				client.beginTurn("user-1")
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-turn-1",
+					Title:      "api_v1_SearchService_SemanticSearch",
+					Status:     acp.ToolCallStatusCompleted,
+					RawInput:   json.RawMessage(`{"query":"first turn query"}`),
+					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
+				})
+				client.endTurn()
+
+				client.beginTurn("user-2")
+				client.handleToolCall(&acp.SessionUpdateToolCall{
+					ToolCallId: "tc-turn-2",
+					Title:      "api_v1_SearchService_SemanticSearch",
+					Status:     acp.ToolCallStatusCompleted,
+					RawInput:   json.RawMessage(`{"query":"second turn query"}`),
+					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
+				})
+			})
+
+			It("should reset accumulated memories at the start of the new turn", func() {
+				Expect(replier.memoriesNotifyReqs).To(HaveLen(2))
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()).To(HaveLen(1))
+				Expect(replier.memoriesNotifyReqs[1].GetCalls()[0].GetQuery()).To(Equal("second turn query"))
+			})
 		})
 	})
 })

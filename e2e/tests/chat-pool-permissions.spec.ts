@@ -73,6 +73,7 @@ async function setChatPanelMessages(
           sequence: BigInt(m.sequence),
           toolCalls: (m.toolCalls ?? []).map((tc) => ({ kind: '', detail: '', startedAtMs: 0, ...tc })),
           plan: m.plan ?? [],
+          memories: [],
         }));
       });
     },

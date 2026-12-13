@@ -102,6 +102,7 @@ const (
 	sseKeyMessage      = "message"
 	sseKeyCode         = "code"
 	sseKeyInterrupts   = "interrupts"
+	sseKeyActivityType = "activityType"
 )
 
 // agUIRunOutcome accumulates the result of one SSE stream.
@@ -332,7 +333,7 @@ func (a *agUIAgent) consumeSSEStream(ctx context.Context, body io.Reader) (*agUI
 			continue
 		}
 
-		outcome, err := a.dispatchSSEEvent(state, evt)
+		outcome, err := a.dispatchSSEEvent(ctx, state, evt)
 		if err != nil {
 			return nil, err
 		}
@@ -355,7 +356,7 @@ func (a *agUIAgent) consumeSSEStream(ctx context.Context, body io.Reader) (*agUI
 
 // dispatchSSEEvent routes a parsed SSE event to the appropriate handler.
 // Returns a non-nil outcome on terminal events (RUN_FINISHED, RUN_ERROR).
-func (a *agUIAgent) dispatchSSEEvent(state *sseStreamState, evt agui.RawEvent) (*agUIRunOutcome, error) {
+func (a *agUIAgent) dispatchSSEEvent(ctx context.Context, state *sseStreamState, evt agui.RawEvent) (*agUIRunOutcome, error) {
 	switch evt.Type {
 	case agui.EventTypeTextMessageStart, agui.EventTypeTextMessageContent,
 		agui.EventTypeTextMessageEnd, agui.EventTypeTextMessageChunk:
@@ -368,6 +369,9 @@ func (a *agUIAgent) dispatchSSEEvent(state *sseStreamState, evt agui.RawEvent) (
 
 	case agui.EventTypeReasoningMessageContent, agui.EventTypeReasoningMessageChunk:
 		a.handleSSEReasoningEvent(evt)
+
+	case agui.EventTypeActivitySnapshot:
+		a.handleSSEActivitySnapshot(ctx, evt)
 
 	case agui.EventTypeRunFinished:
 		return a.parseRunFinished(evt), nil
@@ -384,7 +388,7 @@ func (a *agUIAgent) dispatchSSEEvent(state *sseStreamState, evt agui.RawEvent) (
 		agui.EventTypeReasoningStart, agui.EventTypeReasoningEnd,
 		agui.EventTypeReasoningMessageStart, agui.EventTypeReasoningMessageEnd,
 		agui.EventTypeStateSnapshot, agui.EventTypeStateDelta,
-		agui.EventTypeMessagesSnapshot, agui.EventTypeActivitySnapshot,
+		agui.EventTypeMessagesSnapshot,
 		agui.EventTypeCustom:
 
 	default:
@@ -519,6 +523,19 @@ func (a *agUIAgent) handleSSEToolEvent(state *sseStreamState, evt agui.RawEvent)
 	default:
 		// Unknown TOOL_CALL_* subtype — no-op.
 	}
+}
+
+// handleSSEActivitySnapshot processes ACTIVITY_SNAPSHOT events (forwarding
+// memories_injected snapshots to wikiChatClient).
+func (a *agUIAgent) handleSSEActivitySnapshot(ctx context.Context, evt agui.RawEvent) {
+	if evt.StringField(sseKeyActivityType) != aguiActivityTypeMemoriesInjected {
+		return
+	}
+	calls, ok := decodeAGUIMemoriesSnapshot(evt.Fields[sseKeyContent])
+	if !ok || len(calls) == 0 {
+		return
+	}
+	a.chatClient.setMemoryCallsAndNotify(ctx, calls)
 }
 
 // handleSSEReasoningEvent processes REASONING_MESSAGE_CONTENT and _CHUNK events.

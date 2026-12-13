@@ -27,6 +27,7 @@ import (
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
+	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	cli "gopkg.in/urfave/cli.v1"
 )
 
@@ -1000,6 +1001,7 @@ type chatReplier interface {
 	EditChatMessage(context.Context, *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error)
 	SendToolCallNotification(context.Context, *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error)
 	SendPlanNotification(context.Context, *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error)
+	SendMemoriesNotification(context.Context, *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error)
 	SendTurnStatus(context.Context, *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error)
 	RequestPermissionFromUser(context.Context, *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error)
 }
@@ -1067,6 +1069,14 @@ type wikiChatClient struct {
 	// update, so without this the detail would flip from the call to its output;
 	// keeping the call detail is what shows "what the agent is using".
 	toolDetails map[string]string
+
+	// toolNames and toolInputs remember the tool name and full untruncated
+	// rawInput per tool-call id across ACP updates (pi-acp drops both on
+	// tool_execution_end), so SemanticSearch calls can be parsed on completion.
+	toolNames  map[string]string
+	toolInputs map[string]json.RawMessage
+	// memoryCalls accumulates SemanticSearch invocations observed in this turn.
+	memoryCalls []chatbuffer.MemorySearchCall
 }
 
 func newWikiChatClient(page, wikiURL string) *wikiChatClient {
@@ -1080,16 +1090,16 @@ func newWikiChatClient(page, wikiURL string) *wikiChatClient {
 	}
 }
 
-func (c *wikiChatClient) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
+func (c *wikiChatClient) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
 	u := n.Update
 
 	switch {
 	case u.AgentMessageChunk != nil:
 		return c.handleAgentMessage(u.AgentMessageChunk)
 	case u.ToolCall != nil:
-		c.handleToolCall(u.ToolCall)
+		c.handleToolCallWithContext(ctx, u.ToolCall)
 	case u.ToolCallUpdate != nil:
-		c.handleToolCallUpdate(u.ToolCallUpdate)
+		c.handleToolCallUpdateWithContext(ctx, u.ToolCallUpdate)
 	case u.AgentThoughtChunk != nil:
 		c.handleThought(u.AgentThoughtChunk)
 	case u.Plan != nil:
@@ -1351,6 +1361,10 @@ func (c *wikiChatClient) sendRichToolCallNotification(
 
 // handleToolCall sends a tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
+	c.handleToolCallWithContext(context.Background(), tc)
+}
+
+func (c *wikiChatClient) handleToolCallWithContext(ctx context.Context, tc *acp.SessionUpdateToolCall) {
 	// Verbose per-notification payload dump, opt-in via WIKI_ACP_DEBUG (pi-acp
 	// streams many partial updates, so this is noisy). The identifying data
 	// lives in rawInput/content/rawOutput, not the generic title.
@@ -1386,11 +1400,20 @@ func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
 			ErrorMessage: errMsg,
 		})
 	}
+	eventName := tc.Title
+	if tc.Name != nil && strings.TrimSpace(*tc.Name) != "" {
+		eventName = *tc.Name
+	}
+	c.maybeRecordMemories(ctx, msgID, string(tc.ToolCallId), eventName, tc.RawInput, tc.Content, tc.RawOutput, string(tc.Status))
 	slog.Info("tool call", logKeyPage, c.page, logKeyTool, tc.Title, "kind", string(tc.Kind), "status", string(tc.Status), "detail", detail)
 }
 
 // handleToolCallUpdate sends an updated tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
+	c.handleToolCallUpdateWithContext(context.Background(), tcu)
+}
+
+func (c *wikiChatClient) handleToolCallUpdateWithContext(ctx context.Context, tcu *acp.SessionToolCallUpdate) {
 	msgID := c.ensureMessageBubble()
 	if msgID == "" {
 		return
@@ -1403,6 +1426,10 @@ func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
 	title := ""
 	if t, ok := tcu.Title.Value(); ok {
 		title = t
+	}
+	name := ""
+	if n, ok := tcu.Name.Value(); ok {
+		name = n
 	}
 	kind := ""
 	if k, ok := tcu.Kind.Value(); ok {
@@ -1440,6 +1467,9 @@ func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
 		Result:       resultText,
 		ErrorMessage: errMsg,
 	})
+
+	eventName := firstNonEmpty(name, title)
+	c.maybeRecordMemories(ctx, msgID, string(tcu.ToolCallId), eventName, rawInput, content, rawOutput, status)
 
 	// One concise summary line per finished tool call (skipping the many partial
 	// streaming updates) so tool usage is greppable for optimization analysis.
@@ -1568,7 +1598,134 @@ func (c *wikiChatClient) beginTurn(replyToID string) {
 	c.replyToID = replyToID
 	c.currentMsg = ""
 	c.toolDetails = make(map[string]string)
+	c.toolNames = make(map[string]string)
+	c.toolInputs = make(map[string]json.RawMessage)
+	c.memoryCalls = nil
 	c.mu.Unlock()
+}
+
+// recordToolMetadata remembers the tool name and full untruncated rawInput
+// for toolCallID across partial ACP updates (pi-acp omits both on completion).
+func (c *wikiChatClient) recordToolMetadata(toolCallID, eventName string, rawInput json.RawMessage) (string, json.RawMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.toolNames == nil {
+		c.toolNames = make(map[string]string)
+	}
+	if c.toolInputs == nil {
+		c.toolInputs = make(map[string]json.RawMessage)
+	}
+	if strings.TrimSpace(eventName) != "" {
+		c.toolNames[toolCallID] = eventName
+	}
+	if isNonEmptyJSONRaw(rawInput) {
+		c.toolInputs[toolCallID] = append(json.RawMessage(nil), rawInput...)
+	}
+	return c.toolNames[toolCallID], c.toolInputs[toolCallID]
+}
+
+// maybeRecordMemories tracks ACP tool metadata and, on terminal completion of a
+// SemanticSearch call, accumulates the parsed payload and emits a cumulative
+// SendMemoriesNotification for the current turn.
+func (c *wikiChatClient) maybeRecordMemories(
+	ctx context.Context,
+	msgID string,
+	toolCallID string,
+	eventName string,
+	rawInput json.RawMessage,
+	content []acp.ToolCallContent,
+	rawOutput json.RawMessage,
+	status string,
+) {
+	trackedName, trackedInput := c.recordToolMetadata(toolCallID, eventName, rawInput)
+	isCompleted := status == string(acp.ToolCallStatusCompleted)
+	isFailed := status == string(acp.ToolCallStatusFailed)
+	if !isCompleted && !isFailed {
+		return
+	}
+
+	call, ok := extractMemorySearchCallFromACP(
+		toolCallID,
+		eventName,
+		trackedName,
+		trackedInput,
+		content,
+		rawOutput,
+		acp.ToolCallStatus(status),
+	)
+	if !ok || msgID == "" {
+		return
+	}
+
+	c.mu.Lock()
+	replaced := false
+	for i := range c.memoryCalls {
+		if c.memoryCalls[i].ToolCallID == call.ToolCallID && call.ToolCallID != "" {
+			c.memoryCalls[i] = call
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		c.memoryCalls = append(c.memoryCalls, call)
+	}
+	snapshot := make([]chatbuffer.MemorySearchCall, len(c.memoryCalls))
+	copy(snapshot, c.memoryCalls)
+	c.mu.Unlock()
+
+	c.sendMemoriesNotification(ctx, msgID, snapshot)
+}
+
+// sendMemoriesNotification delivers the cumulative memories snapshot to the
+// wiki server with explicit per-attempt timeout, overall deadline, and
+// jittered exponential-backoff retries.
+func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID string, calls []chatbuffer.MemorySearchCall) {
+	if c.chatClient == nil || msgID == "" || len(calls) == 0 {
+		return
+	}
+	req := &apiv1.SendMemoriesNotificationRequest{
+		Page:      c.page,
+		MessageId: msgID,
+		Calls:     memorySearchCallsToProto(calls),
+	}
+	err := retryMemoriesNotification(
+		ctx,
+		func(attemptCtx context.Context) error {
+			_, callErr := c.chatClient.SendMemoriesNotification(attemptCtx, req)
+			return callErr
+		},
+		defaultMemoriesNotifyAttemptTimeout,
+		defaultMemoriesNotifyOverallDeadline,
+		defaultMemoriesNotifyBaseBackoff,
+		defaultMemoriesNotifyMaxBackoff,
+		defaultMemoriesNotifyMaxAttempts,
+		nil,
+		nil,
+	)
+	if err != nil {
+		slog.Error("failed to send memories notification", logKeyPage, c.page, "message_id", msgID, "call_count", len(calls), logKeyError, err)
+	}
+}
+
+// setMemoryCallsAndNotify replaces the turn's accumulated memory search calls
+// (e.g. from an AG-UI ACTIVITY_SNAPSHOT) and forwards them to the wiki server.
+func (c *wikiChatClient) setMemoryCallsAndNotify(ctx context.Context, calls []chatbuffer.MemorySearchCall) {
+	if len(calls) == 0 {
+		return
+	}
+	msgID := c.ensureMessageBubble()
+	if msgID == "" {
+		return
+	}
+	stored := make([]chatbuffer.MemorySearchCall, len(calls))
+	copy(stored, calls)
+	snapshot := make([]chatbuffer.MemorySearchCall, len(calls))
+	copy(snapshot, calls)
+	c.mu.Lock()
+	c.memoryCalls = stored
+	c.mu.Unlock()
+
+	c.sendMemoriesNotification(ctx, msgID, snapshot)
 }
 
 // notifyTurnStatus reports to the wiki whether an agent turn is actively in

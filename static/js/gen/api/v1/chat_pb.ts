@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api/v1/chat.proto.
  */
 export const file_api_v1_chat: GenFile = /*@__PURE__*/
-  fileDesc("ChFhcGkvdjEvY2hhdC5wcm90bxIGYXBpLnYxIpYCCgtDaGF0TWVzc2FnZRIKCgJpZBgBIAEoCRIeCgZzZW5kZXIYAiABKA4yDi5hcGkudjEuU2VuZGVyEg8KB2NvbnRlbnQYAyABKAkSLQoJdGltZXN0YW1wGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRwYWdlGAUgASgJEhAKCHNlcXVlbmNlGAYgASgDEhMKC3NlbmRlcl9uYW1lGAcgASgJEhMKC3JlcGx5X3RvX2lkGAggASgJEiMKCXJlYWN0aW9ucxgJIAMoCzIQLmFwaS52MS5SZWFjdGlvbhIQCghhZ2VudF9pZBgKIAEoCRIaChJhZ2VudF9kaXNwbGF5X25hbWUYCyABKAkiKgoIUmVhY3Rpb24SDQoFZW1vamkYASABKAkSDwoHcmVhY3RvchgCIAEoCSLjAwoJQ2hhdEV2ZW50EioKC25ld19tZXNzYWdlGAEgASgLMhMuYXBpLnYxLkNoYXRNZXNzYWdlSAASJwoEZWRpdBgCIAEoCzIXLmFwaS52MS5DaGF0TWVzc2FnZUVkaXRIABIoCghyZWFjdGlvbhgDIAEoCzIULmFwaS52MS5DaGF0UmVhY3Rpb25IABIpCgl0b29sX2NhbGwYBCABKAsyFC5hcGkudjEuQ2hhdFRvb2xDYWxsSAASOwoScGVybWlzc2lvbl9yZXF1ZXN0GAUgASgLMh0uYXBpLnYxLkNoYXRQZXJtaXNzaW9uUmVxdWVzdEgAEisKDGNoYXRfY2xlYXJlZBgGIAEoCzITLmFwaS52MS5DaGF0Q2xlYXJlZEgAEiAKBHBsYW4YByABKAsyEC5hcGkudjEuQ2hhdFBsYW5IABItCgt0dXJuX3N0YXR1cxgIIAEoCzIWLmFwaS52MS5DaGF0VHVyblN0YXR1c0gAEjUKD2JhY2tncm91bmRfdGFzaxgJIAEoCzIaLmFwaS52MS5DaGF0QmFja2dyb3VuZFRhc2tIABIxCg1hZ2VudF9jaGFuZ2VkGAogASgLMhguYXBpLnYxLkNoYXRBZ2VudENoYW5nZWRIAEIHCgVldmVudCJjChBDaGF0QWdlbnRDaGFuZ2VkEgwKBHBhZ2UYASABKAkSEAoIYWdlbnRfaWQYAiABKAkSGgoSYWdlbnRfZGlzcGxheV9uYW1lGAMgASgJEhMKC3N3aXRjaGVkX2J5GAQgASgJIhsKC0NoYXRDbGVhcmVkEgwKBHBhZ2UYASABKAkijAEKFUNoYXRQZXJtaXNzaW9uUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEgwKBHBhZ2UYAiABKAkSDQoFdGl0bGUYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSLQoHb3B0aW9ucxgFIAMoCzIcLmFwaS52MS5DaGF0UGVybWlzc2lvbk9wdGlvbiJNChRDaGF0UGVybWlzc2lvbk9wdGlvbhIRCglvcHRpb25faWQYASABKAkSDQoFbGFiZWwYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkirwEKDENoYXRUb29sQ2FsbBISCgptZXNzYWdlX2lkGAEgASgJEhQKDHRvb2xfY2FsbF9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRIOCgZzdGF0dXMYBCABKAkSDAoEa2luZBgFIAEoCRIOCgZkZXRhaWwYBiABKAkSEQoJYXJndW1lbnRzGAcgASgJEg4KBnJlc3VsdBgIIAEoCRIVCg1lcnJvcl9tZXNzYWdlGAkgASgJIoQBChJDaGF0QmFja2dyb3VuZFRhc2sSEgoKbWVzc2FnZV9pZBgBIAEoCRIUCgx0b29sX2NhbGxfaWQYAiABKAkSDQoFdGl0bGUYAyABKAkSDgoGc3RhdHVzGAQgASgJEg4KBmRldGFpbBgFIAEoCRIVCg1zdGFydGVkX2F0X21zGAYgASgDIkIKDUNoYXRQbGFuRW50cnkSDwoHY29udGVudBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSEAoIcHJpb3JpdHkYAyABKAkiRgoIQ2hhdFBsYW4SEgoKbWVzc2FnZV9pZBgBIAEoCRImCgdlbnRyaWVzGAIgAygLMhUuYXBpLnYxLkNoYXRQbGFuRW50cnkiPwoOQ2hhdFR1cm5TdGF0dXMSDAoEcGFnZRgBIAEoCRIOCgZhY3RpdmUYAiABKAgSDwoHb3V0Y29tZRgDIAEoCSJ8Cg9DaGF0TWVzc2FnZUVkaXQSEgoKbWVzc2FnZV9pZBgBIAEoCRITCgtuZXdfY29udGVudBgCIAEoCRItCgl0aW1lc3RhbXAYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXN0cmVhbWluZxgEIAEoCCJCCgxDaGF0UmVhY3Rpb24SEgoKbWVzc2FnZV9pZBgBIAEoCRINCgVlbW9qaRgCIAEoCRIPCgdyZWFjdG9yGAMgASgJIjcKFlNlbmRDaGF0TWVzc2FnZVJlcXVlc3QSDAoEcGFnZRgBIAEoCRIPCgdjb250ZW50GAIgASgJIi0KF1NlbmRDaGF0TWVzc2FnZVJlc3BvbnNlEhIKCm1lc3NhZ2VfaWQYASABKAkiJAoUU3Vic2NyaWJlQ2hhdFJlcXVlc3QSDAoEcGFnZRgBIAEoCSJ4ChRTZW5kQ2hhdFJlcGx5UmVxdWVzdBIMCgRwYWdlGAEgASgJEg8KB2NvbnRlbnQYAiABKAkSEwoLcmVwbHlfdG9faWQYAyABKAkSEAoIYWdlbnRfaWQYBCABKAkSGgoSYWdlbnRfZGlzcGxheV9uYW1lGAUgASgJIisKFVNlbmRDaGF0UmVwbHlSZXNwb25zZRISCgptZXNzYWdlX2lkGAEgASgJIlQKFkVkaXRDaGF0TWVzc2FnZVJlcXVlc3QSEgoKbWVzc2FnZV9pZBgBIAEoCRITCgtuZXdfY29udGVudBgCIAEoCRIRCglzdHJlYW1pbmcYAyABKAgiGQoXRWRpdENoYXRNZXNzYWdlUmVzcG9uc2UiOgoVUmVhY3RUb01lc3NhZ2VSZXF1ZXN0EhIKCm1lc3NhZ2VfaWQYASABKAkSDQoFZW1vamkYAiABKAkiGAoWUmVhY3RUb01lc3NhZ2VSZXNwb25zZSIgChBDbGVhckNoYXRSZXF1ZXN0EgwKBHBhZ2UYASABKAkiEwoRQ2xlYXJDaGF0UmVzcG9uc2UiJAoUR2V0Q2hhdFN0YXR1c1JlcXVlc3QSDAoEcGFnZRgBIAEoCSKWAQoVR2V0Q2hhdFN0YXR1c1Jlc3BvbnNlEhEKCWNvbm5lY3RlZBgBIAEoCBIQCghzdGFydGluZxgCIAEoCBIWCg5wb29sX2Nvbm5lY3RlZBgDIAEoCBIaChJlZmZlY3RpdmVfYWdlbnRfaWQYBCABKAkSJAocZWZmZWN0aXZlX2FnZW50X2Rpc3BsYXlfbmFtZRgFIAEoCSIwCiBTdWJzY3JpYmVQYWdlQ2hhdE1lc3NhZ2VzUmVxdWVzdBIMCgRwYWdlGAEgASgJIiIKIFN1YnNjcmliZUluc3RhbmNlUmVxdWVzdHNSZXF1ZXN0Ih8KD0luc3RhbmNlUmVxdWVzdBIMCgRwYWdlGAEgASgJItABCh9TZW5kVG9vbENhbGxOb3RpZmljYXRpb25SZXF1ZXN0EgwKBHBhZ2UYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIUCgx0b29sX2NhbGxfaWQYAyABKAkSDQoFdGl0bGUYBCABKAkSDgoGc3RhdHVzGAUgASgJEgwKBGtpbmQYBiABKAkSDgoGZGV0YWlsGAcgASgJEhEKCWFyZ3VtZW50cxgIIAEoCRIOCgZyZXN1bHQYCSABKAkSFQoNZXJyb3JfbWVzc2FnZRgKIAEoCSIiCiBTZW5kVG9vbENhbGxOb3RpZmljYXRpb25SZXNwb25zZSJnChtTZW5kUGxhbk5vdGlmaWNhdGlvblJlcXVlc3QSDAoEcGFnZRgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEiYKB2VudHJpZXMYAyADKAsyFS5hcGkudjEuQ2hhdFBsYW5FbnRyeSIeChxTZW5kUGxhbk5vdGlmaWNhdGlvblJlc3BvbnNlIkYKFVNlbmRUdXJuU3RhdHVzUmVxdWVzdBIMCgRwYWdlGAEgASgJEg4KBmFjdGl2ZRgCIAEoCBIPCgdvdXRjb21lGAMgASgJIhgKFlNlbmRUdXJuU3RhdHVzUmVzcG9uc2UiKAoYQ2FuY2VsQWdlbnRQcm9tcHRSZXF1ZXN0EgwKBHBhZ2UYASABKAkiGwoZQ2FuY2VsQWdlbnRQcm9tcHRSZXNwb25zZSIxCiFTdWJzY3JpYmVQYWdlQ2FuY2VsbGF0aW9uc1JlcXVlc3QSDAoEcGFnZRgBIAEoCSISChBQYWdlQ2FuY2VsbGF0aW9uIkwKGlJlc3BvbmRUb1Blcm1pc3Npb25SZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSGgoSc2VsZWN0ZWRfb3B0aW9uX2lkGAIgASgJIh0KG1Jlc3BvbmRUb1Blcm1pc3Npb25SZXNwb25zZSKXAQogUmVxdWVzdFBlcm1pc3Npb25Gcm9tVXNlclJlcXVlc3QSDAoEcGFnZRgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEg0KBXRpdGxlGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEi0KB29wdGlvbnMYBSADKAsyHC5hcGkudjEuQ2hhdFBlcm1pc3Npb25PcHRpb24iPwohUmVxdWVzdFBlcm1pc3Npb25Gcm9tVXNlclJlc3BvbnNlEhoKEnNlbGVjdGVkX29wdGlvbl9pZBgBIAEoCSI1ChZHZXRDaGF0TWVzc2FnZXNSZXF1ZXN0EgwKBHBhZ2UYASABKAkSDQoFbGltaXQYAiABKAUiQAoXR2V0Q2hhdE1lc3NhZ2VzUmVzcG9uc2USJQoIbWVzc2FnZXMYASADKAsyEy5hcGkudjEuQ2hhdE1lc3NhZ2UiWAoaTm90aWZ5QWdlbnRBdHRhY2hlZFJlcXVlc3QSDAoEcGFnZRgBIAEoCRIQCghhZ2VudF9pZBgCIAEoCRIaChJhZ2VudF9kaXNwbGF5X25hbWUYAyABKAkiHQobTm90aWZ5QWdlbnRBdHRhY2hlZFJlc3BvbnNlIiYKGEdldENoYXRBdHRhY2htZW50UmVxdWVzdBIKCgJpZBgBIAEoCSI8ChlHZXRDaGF0QXR0YWNobWVudFJlc3BvbnNlEgwKBGRhdGEYASABKAwSEQoJbWltZV90eXBlGAIgASgJKjkKBlNlbmRlchIWChJTRU5ERVJfVU5TUEVDSUZJRUQQABIICgRVU0VSEAESDQoJQVNTSVNUQU5UEAIy9A0KC0NoYXRTZXJ2aWNlElAKC1NlbmRNZXNzYWdlEh4uYXBpLnYxLlNlbmRDaGF0TWVzc2FnZVJlcXVlc3QaHy5hcGkudjEuU2VuZENoYXRNZXNzYWdlUmVzcG9uc2UiABJECg1TdWJzY3JpYmVDaGF0EhwuYXBpLnYxLlN1YnNjcmliZUNoYXRSZXF1ZXN0GhEuYXBpLnYxLkNoYXRFdmVudCIAMAESUgoNU2VuZENoYXRSZXBseRIcLmFwaS52MS5TZW5kQ2hhdFJlcGx5UmVxdWVzdBodLmFwaS52MS5TZW5kQ2hhdFJlcGx5UmVzcG9uc2UiBLC1GAESWAoPRWRpdENoYXRNZXNzYWdlEh4uYXBpLnYxLkVkaXRDaGF0TWVzc2FnZVJlcXVlc3QaHy5hcGkudjEuRWRpdENoYXRNZXNzYWdlUmVzcG9uc2UiBLC1GAESVQoOUmVhY3RUb01lc3NhZ2USHS5hcGkudjEuUmVhY3RUb01lc3NhZ2VSZXF1ZXN0Gh4uYXBpLnYxLlJlYWN0VG9NZXNzYWdlUmVzcG9uc2UiBLC1GAESQgoJQ2xlYXJDaGF0EhguYXBpLnYxLkNsZWFyQ2hhdFJlcXVlc3QaGS5hcGkudjEuQ2xlYXJDaGF0UmVzcG9uc2UiABJOCg1HZXRDaGF0U3RhdHVzEhwuYXBpLnYxLkdldENoYXRTdGF0dXNSZXF1ZXN0Gh0uYXBpLnYxLkdldENoYXRTdGF0dXNSZXNwb25zZSIAEl4KGVN1YnNjcmliZVBhZ2VDaGF0TWVzc2FnZXMSKC5hcGkudjEuU3Vic2NyaWJlUGFnZUNoYXRNZXNzYWdlc1JlcXVlc3QaEy5hcGkudjEuQ2hhdE1lc3NhZ2UiADABEmIKGVN1YnNjcmliZUluc3RhbmNlUmVxdWVzdHMSKC5hcGkudjEuU3Vic2NyaWJlSW5zdGFuY2VSZXF1ZXN0c1JlcXVlc3QaFy5hcGkudjEuSW5zdGFuY2VSZXF1ZXN0IgAwARJzChhTZW5kVG9vbENhbGxOb3RpZmljYXRpb24SJy5hcGkudjEuU2VuZFRvb2xDYWxsTm90aWZpY2F0aW9uUmVxdWVzdBooLmFwaS52MS5TZW5kVG9vbENhbGxOb3RpZmljYXRpb25SZXNwb25zZSIEsLUYARJnChRTZW5kUGxhbk5vdGlmaWNhdGlvbhIjLmFwaS52MS5TZW5kUGxhbk5vdGlmaWNhdGlvblJlcXVlc3QaJC5hcGkudjEuU2VuZFBsYW5Ob3RpZmljYXRpb25SZXNwb25zZSIEsLUYARJVCg5TZW5kVHVyblN0YXR1cxIdLmFwaS52MS5TZW5kVHVyblN0YXR1c1JlcXVlc3QaHi5hcGkudjEuU2VuZFR1cm5TdGF0dXNSZXNwb25zZSIEsLUYARJaChFDYW5jZWxBZ2VudFByb21wdBIgLmFwaS52MS5DYW5jZWxBZ2VudFByb21wdFJlcXVlc3QaIS5hcGkudjEuQ2FuY2VsQWdlbnRQcm9tcHRSZXNwb25zZSIAEmUKGlN1YnNjcmliZVBhZ2VDYW5jZWxsYXRpb25zEikuYXBpLnYxLlN1YnNjcmliZVBhZ2VDYW5jZWxsYXRpb25zUmVxdWVzdBoYLmFwaS52MS5QYWdlQ2FuY2VsbGF0aW9uIgAwARJkChNSZXNwb25kVG9QZXJtaXNzaW9uEiIuYXBpLnYxLlJlc3BvbmRUb1Blcm1pc3Npb25SZXF1ZXN0GiMuYXBpLnYxLlJlc3BvbmRUb1Blcm1pc3Npb25SZXNwb25zZSIEsLUYARJyChlSZXF1ZXN0UGVybWlzc2lvbkZyb21Vc2VyEiguYXBpLnYxLlJlcXVlc3RQZXJtaXNzaW9uRnJvbVVzZXJSZXF1ZXN0GikuYXBpLnYxLlJlcXVlc3RQZXJtaXNzaW9uRnJvbVVzZXJSZXNwb25zZSIAElgKD0dldENoYXRNZXNzYWdlcxIeLmFwaS52MS5HZXRDaGF0TWVzc2FnZXNSZXF1ZXN0Gh8uYXBpLnYxLkdldENoYXRNZXNzYWdlc1Jlc3BvbnNlIgSwtRgBEmQKE05vdGlmeUFnZW50QXR0YWNoZWQSIi5hcGkudjEuTm90aWZ5QWdlbnRBdHRhY2hlZFJlcXVlc3QaIy5hcGkudjEuTm90aWZ5QWdlbnRBdHRhY2hlZFJlc3BvbnNlIgSwtRgBEl4KEUdldENoYXRBdHRhY2htZW50EiAuYXBpLnYxLkdldENoYXRBdHRhY2htZW50UmVxdWVzdBohLmFwaS52MS5HZXRDaGF0QXR0YWNobWVudFJlc3BvbnNlIgSwtRgBQjpaOGdpdGh1Yi5jb20vYnJlbmRhbmplcndpbi9zaW1wbGVfd2lraS9nZW4vZ28vYXBpL3YxO2FwaXYxYgZwcm90bzM", [file_api_v1_mcp_options, file_google_protobuf_timestamp]);
+  fileDesc("ChFhcGkvdjEvY2hhdC5wcm90bxIGYXBpLnYxIpYCCgtDaGF0TWVzc2FnZRIKCgJpZBgBIAEoCRIeCgZzZW5kZXIYAiABKA4yDi5hcGkudjEuU2VuZGVyEg8KB2NvbnRlbnQYAyABKAkSLQoJdGltZXN0YW1wGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRwYWdlGAUgASgJEhAKCHNlcXVlbmNlGAYgASgDEhMKC3NlbmRlcl9uYW1lGAcgASgJEhMKC3JlcGx5X3RvX2lkGAggASgJEiMKCXJlYWN0aW9ucxgJIAMoCzIQLmFwaS52MS5SZWFjdGlvbhIQCghhZ2VudF9pZBgKIAEoCRIaChJhZ2VudF9kaXNwbGF5X25hbWUYCyABKAkiKgoIUmVhY3Rpb24SDQoFZW1vamkYASABKAkSDwoHcmVhY3RvchgCIAEoCSKNBAoJQ2hhdEV2ZW50EioKC25ld19tZXNzYWdlGAEgASgLMhMuYXBpLnYxLkNoYXRNZXNzYWdlSAASJwoEZWRpdBgCIAEoCzIXLmFwaS52MS5DaGF0TWVzc2FnZUVkaXRIABIoCghyZWFjdGlvbhgDIAEoCzIULmFwaS52MS5DaGF0UmVhY3Rpb25IABIpCgl0b29sX2NhbGwYBCABKAsyFC5hcGkudjEuQ2hhdFRvb2xDYWxsSAASOwoScGVybWlzc2lvbl9yZXF1ZXN0GAUgASgLMh0uYXBpLnYxLkNoYXRQZXJtaXNzaW9uUmVxdWVzdEgAEisKDGNoYXRfY2xlYXJlZBgGIAEoCzITLmFwaS52MS5DaGF0Q2xlYXJlZEgAEiAKBHBsYW4YByABKAsyEC5hcGkudjEuQ2hhdFBsYW5IABItCgt0dXJuX3N0YXR1cxgIIAEoCzIWLmFwaS52MS5DaGF0VHVyblN0YXR1c0gAEjUKD2JhY2tncm91bmRfdGFzaxgJIAEoCzIaLmFwaS52MS5DaGF0QmFja2dyb3VuZFRhc2tIABIxCg1hZ2VudF9jaGFuZ2VkGAogASgLMhguYXBpLnYxLkNoYXRBZ2VudENoYW5nZWRIABIoCghtZW1vcmllcxgLIAEoCzIULmFwaS52MS5DaGF0TWVtb3JpZXNIAEIHCgVldmVudCJjChBDaGF0QWdlbnRDaGFuZ2VkEgwKBHBhZ2UYASABKAkSEAoIYWdlbnRfaWQYAiABKAkSGgoSYWdlbnRfZGlzcGxheV9uYW1lGAMgASgJEhMKC3N3aXRjaGVkX2J5GAQgASgJIhsKC0NoYXRDbGVhcmVkEgwKBHBhZ2UYASABKAkijAEKFUNoYXRQZXJtaXNzaW9uUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEgwKBHBhZ2UYAiABKAkSDQoFdGl0bGUYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSLQoHb3B0aW9ucxgFIAMoCzIcLmFwaS52MS5DaGF0UGVybWlzc2lvbk9wdGlvbiJNChRDaGF0UGVybWlzc2lvbk9wdGlvbhIRCglvcHRpb25faWQYASABKAkSDQoFbGFiZWwYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkirwEKDENoYXRUb29sQ2FsbBISCgptZXNzYWdlX2lkGAEgASgJEhQKDHRvb2xfY2FsbF9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRIOCgZzdGF0dXMYBCABKAkSDAoEa2luZBgFIAEoCRIOCgZkZXRhaWwYBiABKAkSEQoJYXJndW1lbnRzGAcgASgJEg4KBnJlc3VsdBgIIAEoCRIVCg1lcnJvcl9tZXNzYWdlGAkgASgJIoQBChJDaGF0QmFja2dyb3VuZFRhc2sSEgoKbWVzc2FnZV9pZBgBIAEoCRIUCgx0b29sX2NhbGxfaWQYAiABKAkSDQoFdGl0bGUYAyABKAkSDgoGc3RhdHVzGAQgASgJEg4KBmRldGFpbBgFIAEoCRIVCg1zdGFydGVkX2F0X21zGAYgASgDIkIKDUNoYXRQbGFuRW50cnkSDwoHY29udGVudBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSEAoIcHJpb3JpdHkYAyABKAkiRgoIQ2hhdFBsYW4SEgoKbWVzc2FnZV9pZBgBIAEoCRImCgdlbnRyaWVzGAIgAygLMhUuYXBpLnYxLkNoYXRQbGFuRW50cnkiwAEKEk1lbW9yeVNlYXJjaFJlc3VsdBIMCgRyYW5rGAEgASgFEhIKCmlkZW50aWZpZXIYAiABKAkSDQoFdGl0bGUYAyABKAkSDQoFc2NvcmUYBCABKAESEgoKY2h1bmtfdGV4dBgFIAEoCRIUCgxoZWFkaW5nX3BhdGgYBiADKAkSFAoMaGVhZGluZ19zbHVnGAcgASgJEhUKDWNodW5rX29yZGluYWwYCCABKAUSEwoLY2h1bmtfY291bnQYCSABKAUiwgEKEE1lbW9yeVNlYXJjaENhbGwSFAoMdG9vbF9jYWxsX2lkGAEgASgJEhEKCXRvb2xfbmFtZRgCIAEoCRINCgVxdWVyeRgDIAEoCRIrCgdyZXN1bHRzGAQgAygLMhouYXBpLnYxLk1lbW9yeVNlYXJjaFJlc3VsdBIYCgtpbmRleF9yZWFkeRgFIAEoCEgAiAEBEhAKCGlzX2Vycm9yGAYgASgIEg0KBWVycm9yGAcgASgJQg4KDF9pbmRleF9yZWFkeSJLCgxDaGF0TWVtb3JpZXMSEgoKbWVzc2FnZV9pZBgBIAEoCRInCgVjYWxscxgCIAMoCzIYLmFwaS52MS5NZW1vcnlTZWFyY2hDYWxsIj8KDkNoYXRUdXJuU3RhdHVzEgwKBHBhZ2UYASABKAkSDgoGYWN0aXZlGAIgASgIEg8KB291dGNvbWUYAyABKAkifAoPQ2hhdE1lc3NhZ2VFZGl0EhIKCm1lc3NhZ2VfaWQYASABKAkSEwoLbmV3X2NvbnRlbnQYAiABKAkSLQoJdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglzdHJlYW1pbmcYBCABKAgiQgoMQ2hhdFJlYWN0aW9uEhIKCm1lc3NhZ2VfaWQYASABKAkSDQoFZW1vamkYAiABKAkSDwoHcmVhY3RvchgDIAEoCSI3ChZTZW5kQ2hhdE1lc3NhZ2VSZXF1ZXN0EgwKBHBhZ2UYASABKAkSDwoHY29udGVudBgCIAEoCSItChdTZW5kQ2hhdE1lc3NhZ2VSZXNwb25zZRISCgptZXNzYWdlX2lkGAEgASgJIiQKFFN1YnNjcmliZUNoYXRSZXF1ZXN0EgwKBHBhZ2UYASABKAkieAoUU2VuZENoYXRSZXBseVJlcXVlc3QSDAoEcGFnZRgBIAEoCRIPCgdjb250ZW50GAIgASgJEhMKC3JlcGx5X3RvX2lkGAMgASgJEhAKCGFnZW50X2lkGAQgASgJEhoKEmFnZW50X2Rpc3BsYXlfbmFtZRgFIAEoCSIrChVTZW5kQ2hhdFJlcGx5UmVzcG9uc2USEgoKbWVzc2FnZV9pZBgBIAEoCSJUChZFZGl0Q2hhdE1lc3NhZ2VSZXF1ZXN0EhIKCm1lc3NhZ2VfaWQYASABKAkSEwoLbmV3X2NvbnRlbnQYAiABKAkSEQoJc3RyZWFtaW5nGAMgASgIIhkKF0VkaXRDaGF0TWVzc2FnZVJlc3BvbnNlIjoKFVJlYWN0VG9NZXNzYWdlUmVxdWVzdBISCgptZXNzYWdlX2lkGAEgASgJEg0KBWVtb2ppGAIgASgJIhgKFlJlYWN0VG9NZXNzYWdlUmVzcG9uc2UiIAoQQ2xlYXJDaGF0UmVxdWVzdBIMCgRwYWdlGAEgASgJIhMKEUNsZWFyQ2hhdFJlc3BvbnNlIiQKFEdldENoYXRTdGF0dXNSZXF1ZXN0EgwKBHBhZ2UYASABKAkilgEKFUdldENoYXRTdGF0dXNSZXNwb25zZRIRCgljb25uZWN0ZWQYASABKAgSEAoIc3RhcnRpbmcYAiABKAgSFgoOcG9vbF9jb25uZWN0ZWQYAyABKAgSGgoSZWZmZWN0aXZlX2FnZW50X2lkGAQgASgJEiQKHGVmZmVjdGl2ZV9hZ2VudF9kaXNwbGF5X25hbWUYBSABKAkiMAogU3Vic2NyaWJlUGFnZUNoYXRNZXNzYWdlc1JlcXVlc3QSDAoEcGFnZRgBIAEoCSIiCiBTdWJzY3JpYmVJbnN0YW5jZVJlcXVlc3RzUmVxdWVzdCIfCg9JbnN0YW5jZVJlcXVlc3QSDAoEcGFnZRgBIAEoCSLQAQofU2VuZFRvb2xDYWxsTm90aWZpY2F0aW9uUmVxdWVzdBIMCgRwYWdlGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFAoMdG9vbF9jYWxsX2lkGAMgASgJEg0KBXRpdGxlGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIMCgRraW5kGAYgASgJEg4KBmRldGFpbBgHIAEoCRIRCglhcmd1bWVudHMYCCABKAkSDgoGcmVzdWx0GAkgASgJEhUKDWVycm9yX21lc3NhZ2UYCiABKAkiIgogU2VuZFRvb2xDYWxsTm90aWZpY2F0aW9uUmVzcG9uc2UiZwobU2VuZFBsYW5Ob3RpZmljYXRpb25SZXF1ZXN0EgwKBHBhZ2UYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRImCgdlbnRyaWVzGAMgAygLMhUuYXBpLnYxLkNoYXRQbGFuRW50cnkiHgocU2VuZFBsYW5Ob3RpZmljYXRpb25SZXNwb25zZSJsCh9TZW5kTWVtb3JpZXNOb3RpZmljYXRpb25SZXF1ZXN0EgwKBHBhZ2UYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRInCgVjYWxscxgDIAMoCzIYLmFwaS52MS5NZW1vcnlTZWFyY2hDYWxsIiIKIFNlbmRNZW1vcmllc05vdGlmaWNhdGlvblJlc3BvbnNlIkYKFVNlbmRUdXJuU3RhdHVzUmVxdWVzdBIMCgRwYWdlGAEgASgJEg4KBmFjdGl2ZRgCIAEoCBIPCgdvdXRjb21lGAMgASgJIhgKFlNlbmRUdXJuU3RhdHVzUmVzcG9uc2UiKAoYQ2FuY2VsQWdlbnRQcm9tcHRSZXF1ZXN0EgwKBHBhZ2UYASABKAkiGwoZQ2FuY2VsQWdlbnRQcm9tcHRSZXNwb25zZSIxCiFTdWJzY3JpYmVQYWdlQ2FuY2VsbGF0aW9uc1JlcXVlc3QSDAoEcGFnZRgBIAEoCSISChBQYWdlQ2FuY2VsbGF0aW9uIkwKGlJlc3BvbmRUb1Blcm1pc3Npb25SZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSGgoSc2VsZWN0ZWRfb3B0aW9uX2lkGAIgASgJIh0KG1Jlc3BvbmRUb1Blcm1pc3Npb25SZXNwb25zZSKXAQogUmVxdWVzdFBlcm1pc3Npb25Gcm9tVXNlclJlcXVlc3QSDAoEcGFnZRgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEg0KBXRpdGxlGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEi0KB29wdGlvbnMYBSADKAsyHC5hcGkudjEuQ2hhdFBlcm1pc3Npb25PcHRpb24iPwohUmVxdWVzdFBlcm1pc3Npb25Gcm9tVXNlclJlc3BvbnNlEhoKEnNlbGVjdGVkX29wdGlvbl9pZBgBIAEoCSI1ChZHZXRDaGF0TWVzc2FnZXNSZXF1ZXN0EgwKBHBhZ2UYASABKAkSDQoFbGltaXQYAiABKAUiQAoXR2V0Q2hhdE1lc3NhZ2VzUmVzcG9uc2USJQoIbWVzc2FnZXMYASADKAsyEy5hcGkudjEuQ2hhdE1lc3NhZ2UiWAoaTm90aWZ5QWdlbnRBdHRhY2hlZFJlcXVlc3QSDAoEcGFnZRgBIAEoCRIQCghhZ2VudF9pZBgCIAEoCRIaChJhZ2VudF9kaXNwbGF5X25hbWUYAyABKAkiHQobTm90aWZ5QWdlbnRBdHRhY2hlZFJlc3BvbnNlIiYKGEdldENoYXRBdHRhY2htZW50UmVxdWVzdBIKCgJpZBgBIAEoCSI8ChlHZXRDaGF0QXR0YWNobWVudFJlc3BvbnNlEgwKBGRhdGEYASABKAwSEQoJbWltZV90eXBlGAIgASgJKjkKBlNlbmRlchIWChJTRU5ERVJfVU5TUEVDSUZJRUQQABIICgRVU0VSEAESDQoJQVNTSVNUQU5UEAIy6Q4KC0NoYXRTZXJ2aWNlElAKC1NlbmRNZXNzYWdlEh4uYXBpLnYxLlNlbmRDaGF0TWVzc2FnZVJlcXVlc3QaHy5hcGkudjEuU2VuZENoYXRNZXNzYWdlUmVzcG9uc2UiABJECg1TdWJzY3JpYmVDaGF0EhwuYXBpLnYxLlN1YnNjcmliZUNoYXRSZXF1ZXN0GhEuYXBpLnYxLkNoYXRFdmVudCIAMAESUgoNU2VuZENoYXRSZXBseRIcLmFwaS52MS5TZW5kQ2hhdFJlcGx5UmVxdWVzdBodLmFwaS52MS5TZW5kQ2hhdFJlcGx5UmVzcG9uc2UiBLC1GAESWAoPRWRpdENoYXRNZXNzYWdlEh4uYXBpLnYxLkVkaXRDaGF0TWVzc2FnZVJlcXVlc3QaHy5hcGkudjEuRWRpdENoYXRNZXNzYWdlUmVzcG9uc2UiBLC1GAESVQoOUmVhY3RUb01lc3NhZ2USHS5hcGkudjEuUmVhY3RUb01lc3NhZ2VSZXF1ZXN0Gh4uYXBpLnYxLlJlYWN0VG9NZXNzYWdlUmVzcG9uc2UiBLC1GAESQgoJQ2xlYXJDaGF0EhguYXBpLnYxLkNsZWFyQ2hhdFJlcXVlc3QaGS5hcGkudjEuQ2xlYXJDaGF0UmVzcG9uc2UiABJOCg1HZXRDaGF0U3RhdHVzEhwuYXBpLnYxLkdldENoYXRTdGF0dXNSZXF1ZXN0Gh0uYXBpLnYxLkdldENoYXRTdGF0dXNSZXNwb25zZSIAEl4KGVN1YnNjcmliZVBhZ2VDaGF0TWVzc2FnZXMSKC5hcGkudjEuU3Vic2NyaWJlUGFnZUNoYXRNZXNzYWdlc1JlcXVlc3QaEy5hcGkudjEuQ2hhdE1lc3NhZ2UiADABEmIKGVN1YnNjcmliZUluc3RhbmNlUmVxdWVzdHMSKC5hcGkudjEuU3Vic2NyaWJlSW5zdGFuY2VSZXF1ZXN0c1JlcXVlc3QaFy5hcGkudjEuSW5zdGFuY2VSZXF1ZXN0IgAwARJzChhTZW5kVG9vbENhbGxOb3RpZmljYXRpb24SJy5hcGkudjEuU2VuZFRvb2xDYWxsTm90aWZpY2F0aW9uUmVxdWVzdBooLmFwaS52MS5TZW5kVG9vbENhbGxOb3RpZmljYXRpb25SZXNwb25zZSIEsLUYARJnChRTZW5kUGxhbk5vdGlmaWNhdGlvbhIjLmFwaS52MS5TZW5kUGxhbk5vdGlmaWNhdGlvblJlcXVlc3QaJC5hcGkudjEuU2VuZFBsYW5Ob3RpZmljYXRpb25SZXNwb25zZSIEsLUYARJzChhTZW5kTWVtb3JpZXNOb3RpZmljYXRpb24SJy5hcGkudjEuU2VuZE1lbW9yaWVzTm90aWZpY2F0aW9uUmVxdWVzdBooLmFwaS52MS5TZW5kTWVtb3JpZXNOb3RpZmljYXRpb25SZXNwb25zZSIEsLUYARJVCg5TZW5kVHVyblN0YXR1cxIdLmFwaS52MS5TZW5kVHVyblN0YXR1c1JlcXVlc3QaHi5hcGkudjEuU2VuZFR1cm5TdGF0dXNSZXNwb25zZSIEsLUYARJaChFDYW5jZWxBZ2VudFByb21wdBIgLmFwaS52MS5DYW5jZWxBZ2VudFByb21wdFJlcXVlc3QaIS5hcGkudjEuQ2FuY2VsQWdlbnRQcm9tcHRSZXNwb25zZSIAEmUKGlN1YnNjcmliZVBhZ2VDYW5jZWxsYXRpb25zEikuYXBpLnYxLlN1YnNjcmliZVBhZ2VDYW5jZWxsYXRpb25zUmVxdWVzdBoYLmFwaS52MS5QYWdlQ2FuY2VsbGF0aW9uIgAwARJkChNSZXNwb25kVG9QZXJtaXNzaW9uEiIuYXBpLnYxLlJlc3BvbmRUb1Blcm1pc3Npb25SZXF1ZXN0GiMuYXBpLnYxLlJlc3BvbmRUb1Blcm1pc3Npb25SZXNwb25zZSIEsLUYARJyChlSZXF1ZXN0UGVybWlzc2lvbkZyb21Vc2VyEiguYXBpLnYxLlJlcXVlc3RQZXJtaXNzaW9uRnJvbVVzZXJSZXF1ZXN0GikuYXBpLnYxLlJlcXVlc3RQZXJtaXNzaW9uRnJvbVVzZXJSZXNwb25zZSIAElgKD0dldENoYXRNZXNzYWdlcxIeLmFwaS52MS5HZXRDaGF0TWVzc2FnZXNSZXF1ZXN0Gh8uYXBpLnYxLkdldENoYXRNZXNzYWdlc1Jlc3BvbnNlIgSwtRgBEmQKE05vdGlmeUFnZW50QXR0YWNoZWQSIi5hcGkudjEuTm90aWZ5QWdlbnRBdHRhY2hlZFJlcXVlc3QaIy5hcGkudjEuTm90aWZ5QWdlbnRBdHRhY2hlZFJlc3BvbnNlIgSwtRgBEl4KEUdldENoYXRBdHRhY2htZW50EiAuYXBpLnYxLkdldENoYXRBdHRhY2htZW50UmVxdWVzdBohLmFwaS52MS5HZXRDaGF0QXR0YWNobWVudFJlc3BvbnNlIgSwtRgBQjpaOGdpdGh1Yi5jb20vYnJlbmRhbmplcndpbi9zaW1wbGVfd2lraS9nZW4vZ28vYXBpL3YxO2FwaXYxYgZwcm90bzM", [file_api_v1_mcp_options, file_google_protobuf_timestamp]);
 
 /**
  * ChatMessage represents a single chat message.
@@ -203,6 +203,14 @@ export type ChatEvent = Message<"api.v1.ChatEvent"> & {
      */
     value: ChatAgentChanged;
     case: "agentChanged";
+  } | {
+    /**
+     * Cumulative SemanticSearch memory retrievals observed so far in a turn.
+     *
+     * @generated from field: api.v1.ChatMemories memories = 11;
+     */
+    value: ChatMemories;
+    case: "memories";
   } | { case: undefined; value?: undefined };
 };
 
@@ -558,6 +566,141 @@ export const ChatPlanSchema: GenMessage<ChatPlan> = /*@__PURE__*/
   messageDesc(file_api_v1_chat, 10);
 
 /**
+ * MemorySearchResult is one ranked chunk returned by a SemanticSearch tool call,
+ * taken verbatim from the tool result handed to the model.
+ *
+ * @generated from message api.v1.MemorySearchResult
+ */
+export type MemorySearchResult = Message<"api.v1.MemorySearchResult"> & {
+  /**
+   * @generated from field: int32 rank = 1;
+   */
+  rank: number;
+
+  /**
+   * @generated from field: string identifier = 2;
+   */
+  identifier: string;
+
+  /**
+   * @generated from field: string title = 3;
+   */
+  title: string;
+
+  /**
+   * @generated from field: double score = 4;
+   */
+  score: number;
+
+  /**
+   * @generated from field: string chunk_text = 5;
+   */
+  chunkText: string;
+
+  /**
+   * @generated from field: repeated string heading_path = 6;
+   */
+  headingPath: string[];
+
+  /**
+   * @generated from field: string heading_slug = 7;
+   */
+  headingSlug: string;
+
+  /**
+   * @generated from field: int32 chunk_ordinal = 8;
+   */
+  chunkOrdinal: number;
+
+  /**
+   * @generated from field: int32 chunk_count = 9;
+   */
+  chunkCount: number;
+};
+
+/**
+ * Describes the message api.v1.MemorySearchResult.
+ * Use `create(MemorySearchResultSchema)` to create a new message.
+ */
+export const MemorySearchResultSchema: GenMessage<MemorySearchResult> = /*@__PURE__*/
+  messageDesc(file_api_v1_chat, 11);
+
+/**
+ * MemorySearchCall records one SemanticSearch invocation and the exact results
+ * handed back to the model in a turn.
+ *
+ * @generated from message api.v1.MemorySearchCall
+ */
+export type MemorySearchCall = Message<"api.v1.MemorySearchCall"> & {
+  /**
+   * @generated from field: string tool_call_id = 1;
+   */
+  toolCallId: string;
+
+  /**
+   * @generated from field: string tool_name = 2;
+   */
+  toolName: string;
+
+  /**
+   * @generated from field: string query = 3;
+   */
+  query: string;
+
+  /**
+   * @generated from field: repeated api.v1.MemorySearchResult results = 4;
+   */
+  results: MemorySearchResult[];
+
+  /**
+   * @generated from field: optional bool index_ready = 5;
+   */
+  indexReady?: boolean;
+
+  /**
+   * @generated from field: bool is_error = 6;
+   */
+  isError: boolean;
+
+  /**
+   * @generated from field: string error = 7;
+   */
+  error: string;
+};
+
+/**
+ * Describes the message api.v1.MemorySearchCall.
+ * Use `create(MemorySearchCallSchema)` to create a new message.
+ */
+export const MemorySearchCallSchema: GenMessage<MemorySearchCall> = /*@__PURE__*/
+  messageDesc(file_api_v1_chat, 12);
+
+/**
+ * ChatMemories carries the cumulative list of SemanticSearch memory retrieval
+ * calls observed so far in one turn, attached to the turn's assistant message.
+ *
+ * @generated from message api.v1.ChatMemories
+ */
+export type ChatMemories = Message<"api.v1.ChatMemories"> & {
+  /**
+   * @generated from field: string message_id = 1;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: repeated api.v1.MemorySearchCall calls = 2;
+   */
+  calls: MemorySearchCall[];
+};
+
+/**
+ * Describes the message api.v1.ChatMemories.
+ * Use `create(ChatMemoriesSchema)` to create a new message.
+ */
+export const ChatMemoriesSchema: GenMessage<ChatMemories> = /*@__PURE__*/
+  messageDesc(file_api_v1_chat, 13);
+
+/**
  * ChatTurnStatus reports whether the agent is actively working a turn on a page
  * (from prompt start until the turn completes), so the UI can show the Stop
  * button for the whole turn — thinking, tool use, and streaming — not just while
@@ -590,7 +733,7 @@ export type ChatTurnStatus = Message<"api.v1.ChatTurnStatus"> & {
  * Use `create(ChatTurnStatusSchema)` to create a new message.
  */
 export const ChatTurnStatusSchema: GenMessage<ChatTurnStatus> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 11);
+  messageDesc(file_api_v1_chat, 14);
 
 /**
  * ChatMessageEdit represents an edit to an existing message.
@@ -627,7 +770,7 @@ export type ChatMessageEdit = Message<"api.v1.ChatMessageEdit"> & {
  * Use `create(ChatMessageEditSchema)` to create a new message.
  */
 export const ChatMessageEditSchema: GenMessage<ChatMessageEdit> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 12);
+  messageDesc(file_api_v1_chat, 15);
 
 /**
  * ChatReaction represents a reaction added to a message.
@@ -656,7 +799,7 @@ export type ChatReaction = Message<"api.v1.ChatReaction"> & {
  * Use `create(ChatReactionSchema)` to create a new message.
  */
 export const ChatReactionSchema: GenMessage<ChatReaction> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 13);
+  messageDesc(file_api_v1_chat, 16);
 
 /**
  * SendChatMessageRequest is the request for SendMessage.
@@ -684,7 +827,7 @@ export type SendChatMessageRequest = Message<"api.v1.SendChatMessageRequest"> & 
  * Use `create(SendChatMessageRequestSchema)` to create a new message.
  */
 export const SendChatMessageRequestSchema: GenMessage<SendChatMessageRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 14);
+  messageDesc(file_api_v1_chat, 17);
 
 /**
  * SendChatMessageResponse is the response for SendMessage.
@@ -705,7 +848,7 @@ export type SendChatMessageResponse = Message<"api.v1.SendChatMessageResponse"> 
  * Use `create(SendChatMessageResponseSchema)` to create a new message.
  */
 export const SendChatMessageResponseSchema: GenMessage<SendChatMessageResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 15);
+  messageDesc(file_api_v1_chat, 18);
 
 /**
  * SubscribeChatRequest is the request for SubscribeChat.
@@ -726,7 +869,7 @@ export type SubscribeChatRequest = Message<"api.v1.SubscribeChatRequest"> & {
  * Use `create(SubscribeChatRequestSchema)` to create a new message.
  */
 export const SubscribeChatRequestSchema: GenMessage<SubscribeChatRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 16);
+  messageDesc(file_api_v1_chat, 19);
 
 /**
  * SendChatReplyRequest is the request for SendChatReply.
@@ -775,7 +918,7 @@ export type SendChatReplyRequest = Message<"api.v1.SendChatReplyRequest"> & {
  * Use `create(SendChatReplyRequestSchema)` to create a new message.
  */
 export const SendChatReplyRequestSchema: GenMessage<SendChatReplyRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 17);
+  messageDesc(file_api_v1_chat, 20);
 
 /**
  * SendChatReplyResponse is the response for SendChatReply.
@@ -796,7 +939,7 @@ export type SendChatReplyResponse = Message<"api.v1.SendChatReplyResponse"> & {
  * Use `create(SendChatReplyResponseSchema)` to create a new message.
  */
 export const SendChatReplyResponseSchema: GenMessage<SendChatReplyResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 18);
+  messageDesc(file_api_v1_chat, 21);
 
 /**
  * EditChatMessageRequest is the request for EditChatMessage.
@@ -832,7 +975,7 @@ export type EditChatMessageRequest = Message<"api.v1.EditChatMessageRequest"> & 
  * Use `create(EditChatMessageRequestSchema)` to create a new message.
  */
 export const EditChatMessageRequestSchema: GenMessage<EditChatMessageRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 19);
+  messageDesc(file_api_v1_chat, 22);
 
 /**
  * EditChatMessageResponse is the response for EditChatMessage.
@@ -847,7 +990,7 @@ export type EditChatMessageResponse = Message<"api.v1.EditChatMessageResponse"> 
  * Use `create(EditChatMessageResponseSchema)` to create a new message.
  */
 export const EditChatMessageResponseSchema: GenMessage<EditChatMessageResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 20);
+  messageDesc(file_api_v1_chat, 23);
 
 /**
  * ReactToMessageRequest is the request for ReactToMessage.
@@ -875,7 +1018,7 @@ export type ReactToMessageRequest = Message<"api.v1.ReactToMessageRequest"> & {
  * Use `create(ReactToMessageRequestSchema)` to create a new message.
  */
 export const ReactToMessageRequestSchema: GenMessage<ReactToMessageRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 21);
+  messageDesc(file_api_v1_chat, 24);
 
 /**
  * ReactToMessageResponse is the response for ReactToMessage.
@@ -890,7 +1033,7 @@ export type ReactToMessageResponse = Message<"api.v1.ReactToMessageResponse"> & 
  * Use `create(ReactToMessageResponseSchema)` to create a new message.
  */
 export const ReactToMessageResponseSchema: GenMessage<ReactToMessageResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 22);
+  messageDesc(file_api_v1_chat, 25);
 
 /**
  * ClearChatRequest is the request for ClearChat.
@@ -911,7 +1054,7 @@ export type ClearChatRequest = Message<"api.v1.ClearChatRequest"> & {
  * Use `create(ClearChatRequestSchema)` to create a new message.
  */
 export const ClearChatRequestSchema: GenMessage<ClearChatRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 23);
+  messageDesc(file_api_v1_chat, 26);
 
 /**
  * ClearChatResponse is the response for ClearChat.
@@ -926,7 +1069,7 @@ export type ClearChatResponse = Message<"api.v1.ClearChatResponse"> & {
  * Use `create(ClearChatResponseSchema)` to create a new message.
  */
 export const ClearChatResponseSchema: GenMessage<ClearChatResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 24);
+  messageDesc(file_api_v1_chat, 27);
 
 /**
  * GetChatStatusRequest is the request for GetChatStatus.
@@ -947,7 +1090,7 @@ export type GetChatStatusRequest = Message<"api.v1.GetChatStatusRequest"> & {
  * Use `create(GetChatStatusRequestSchema)` to create a new message.
  */
 export const GetChatStatusRequestSchema: GenMessage<GetChatStatusRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 25);
+  messageDesc(file_api_v1_chat, 28);
 
 /**
  * GetChatStatusResponse is the response for GetChatStatus.
@@ -998,7 +1141,7 @@ export type GetChatStatusResponse = Message<"api.v1.GetChatStatusResponse"> & {
  * Use `create(GetChatStatusResponseSchema)` to create a new message.
  */
 export const GetChatStatusResponseSchema: GenMessage<GetChatStatusResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 26);
+  messageDesc(file_api_v1_chat, 29);
 
 /**
  * SubscribePageChatMessagesRequest is the request for SubscribePageChatMessages.
@@ -1019,7 +1162,7 @@ export type SubscribePageChatMessagesRequest = Message<"api.v1.SubscribePageChat
  * Use `create(SubscribePageChatMessagesRequestSchema)` to create a new message.
  */
 export const SubscribePageChatMessagesRequestSchema: GenMessage<SubscribePageChatMessagesRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 27);
+  messageDesc(file_api_v1_chat, 30);
 
 /**
  * SubscribeInstanceRequestsRequest is the request for SubscribeInstanceRequests.
@@ -1034,7 +1177,7 @@ export type SubscribeInstanceRequestsRequest = Message<"api.v1.SubscribeInstance
  * Use `create(SubscribeInstanceRequestsRequestSchema)` to create a new message.
  */
 export const SubscribeInstanceRequestsRequestSchema: GenMessage<SubscribeInstanceRequestsRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 28);
+  messageDesc(file_api_v1_chat, 31);
 
 /**
  * InstanceRequest is streamed by SubscribeInstanceRequests when a page needs an agent instance.
@@ -1055,7 +1198,7 @@ export type InstanceRequest = Message<"api.v1.InstanceRequest"> & {
  * Use `create(InstanceRequestSchema)` to create a new message.
  */
 export const InstanceRequestSchema: GenMessage<InstanceRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 29);
+  messageDesc(file_api_v1_chat, 32);
 
 /**
  * SendToolCallNotificationRequest is the request for SendToolCallNotification.
@@ -1139,7 +1282,7 @@ export type SendToolCallNotificationRequest = Message<"api.v1.SendToolCallNotifi
  * Use `create(SendToolCallNotificationRequestSchema)` to create a new message.
  */
 export const SendToolCallNotificationRequestSchema: GenMessage<SendToolCallNotificationRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 30);
+  messageDesc(file_api_v1_chat, 33);
 
 /**
  * SendToolCallNotificationResponse is the response for SendToolCallNotification.
@@ -1154,7 +1297,7 @@ export type SendToolCallNotificationResponse = Message<"api.v1.SendToolCallNotif
  * Use `create(SendToolCallNotificationResponseSchema)` to create a new message.
  */
 export const SendToolCallNotificationResponseSchema: GenMessage<SendToolCallNotificationResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 31);
+  messageDesc(file_api_v1_chat, 34);
 
 /**
  * SendPlanNotificationRequest is the request for SendPlanNotification.
@@ -1189,7 +1332,7 @@ export type SendPlanNotificationRequest = Message<"api.v1.SendPlanNotificationRe
  * Use `create(SendPlanNotificationRequestSchema)` to create a new message.
  */
 export const SendPlanNotificationRequestSchema: GenMessage<SendPlanNotificationRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 32);
+  messageDesc(file_api_v1_chat, 35);
 
 /**
  * SendPlanNotificationResponse is the response for SendPlanNotification.
@@ -1204,7 +1347,51 @@ export type SendPlanNotificationResponse = Message<"api.v1.SendPlanNotificationR
  * Use `create(SendPlanNotificationResponseSchema)` to create a new message.
  */
 export const SendPlanNotificationResponseSchema: GenMessage<SendPlanNotificationResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 33);
+  messageDesc(file_api_v1_chat, 36);
+
+/**
+ * SendMemoriesNotificationRequest is the request for SendMemoriesNotification.
+ *
+ * @generated from message api.v1.SendMemoriesNotificationRequest
+ */
+export type SendMemoriesNotificationRequest = Message<"api.v1.SendMemoriesNotificationRequest"> & {
+  /**
+   * @generated from field: string page = 1;
+   */
+  page: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: repeated api.v1.MemorySearchCall calls = 3;
+   */
+  calls: MemorySearchCall[];
+};
+
+/**
+ * Describes the message api.v1.SendMemoriesNotificationRequest.
+ * Use `create(SendMemoriesNotificationRequestSchema)` to create a new message.
+ */
+export const SendMemoriesNotificationRequestSchema: GenMessage<SendMemoriesNotificationRequest> = /*@__PURE__*/
+  messageDesc(file_api_v1_chat, 37);
+
+/**
+ * SendMemoriesNotificationResponse is the response for SendMemoriesNotification.
+ *
+ * @generated from message api.v1.SendMemoriesNotificationResponse
+ */
+export type SendMemoriesNotificationResponse = Message<"api.v1.SendMemoriesNotificationResponse"> & {
+};
+
+/**
+ * Describes the message api.v1.SendMemoriesNotificationResponse.
+ * Use `create(SendMemoriesNotificationResponseSchema)` to create a new message.
+ */
+export const SendMemoriesNotificationResponseSchema: GenMessage<SendMemoriesNotificationResponse> = /*@__PURE__*/
+  messageDesc(file_api_v1_chat, 38);
 
 /**
  * SendTurnStatusRequest is the request for SendTurnStatus.
@@ -1237,7 +1424,7 @@ export type SendTurnStatusRequest = Message<"api.v1.SendTurnStatusRequest"> & {
  * Use `create(SendTurnStatusRequestSchema)` to create a new message.
  */
 export const SendTurnStatusRequestSchema: GenMessage<SendTurnStatusRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 34);
+  messageDesc(file_api_v1_chat, 39);
 
 /**
  * SendTurnStatusResponse is the response for SendTurnStatus.
@@ -1252,7 +1439,7 @@ export type SendTurnStatusResponse = Message<"api.v1.SendTurnStatusResponse"> & 
  * Use `create(SendTurnStatusResponseSchema)` to create a new message.
  */
 export const SendTurnStatusResponseSchema: GenMessage<SendTurnStatusResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 35);
+  messageDesc(file_api_v1_chat, 40);
 
 /**
  * CancelAgentPromptRequest is the request for CancelAgentPrompt.
@@ -1273,7 +1460,7 @@ export type CancelAgentPromptRequest = Message<"api.v1.CancelAgentPromptRequest"
  * Use `create(CancelAgentPromptRequestSchema)` to create a new message.
  */
 export const CancelAgentPromptRequestSchema: GenMessage<CancelAgentPromptRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 36);
+  messageDesc(file_api_v1_chat, 41);
 
 /**
  * CancelAgentPromptResponse is the response for CancelAgentPrompt.
@@ -1288,7 +1475,7 @@ export type CancelAgentPromptResponse = Message<"api.v1.CancelAgentPromptRespons
  * Use `create(CancelAgentPromptResponseSchema)` to create a new message.
  */
 export const CancelAgentPromptResponseSchema: GenMessage<CancelAgentPromptResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 37);
+  messageDesc(file_api_v1_chat, 42);
 
 /**
  * SubscribePageCancellationsRequest is the request for SubscribePageCancellations.
@@ -1309,7 +1496,7 @@ export type SubscribePageCancellationsRequest = Message<"api.v1.SubscribePageCan
  * Use `create(SubscribePageCancellationsRequestSchema)` to create a new message.
  */
 export const SubscribePageCancellationsRequestSchema: GenMessage<SubscribePageCancellationsRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 38);
+  messageDesc(file_api_v1_chat, 43);
 
 /**
  * PageCancellation is streamed when CancelAgentPrompt is called for a page.
@@ -1324,7 +1511,7 @@ export type PageCancellation = Message<"api.v1.PageCancellation"> & {
  * Use `create(PageCancellationSchema)` to create a new message.
  */
 export const PageCancellationSchema: GenMessage<PageCancellation> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 39);
+  messageDesc(file_api_v1_chat, 44);
 
 /**
  * RespondToPermissionRequest is the request for RespondToPermission.
@@ -1352,7 +1539,7 @@ export type RespondToPermissionRequest = Message<"api.v1.RespondToPermissionRequ
  * Use `create(RespondToPermissionRequestSchema)` to create a new message.
  */
 export const RespondToPermissionRequestSchema: GenMessage<RespondToPermissionRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 40);
+  messageDesc(file_api_v1_chat, 45);
 
 /**
  * RespondToPermissionResponse is the response for RespondToPermission.
@@ -1367,7 +1554,7 @@ export type RespondToPermissionResponse = Message<"api.v1.RespondToPermissionRes
  * Use `create(RespondToPermissionResponseSchema)` to create a new message.
  */
 export const RespondToPermissionResponseSchema: GenMessage<RespondToPermissionResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 41);
+  messageDesc(file_api_v1_chat, 46);
 
 /**
  * RequestPermissionFromUserRequest is sent by the pool daemon to ask the user.
@@ -1406,7 +1593,7 @@ export type RequestPermissionFromUserRequest = Message<"api.v1.RequestPermission
  * Use `create(RequestPermissionFromUserRequestSchema)` to create a new message.
  */
 export const RequestPermissionFromUserRequestSchema: GenMessage<RequestPermissionFromUserRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 42);
+  messageDesc(file_api_v1_chat, 47);
 
 /**
  * RequestPermissionFromUserResponse returns the user's choice.
@@ -1427,7 +1614,7 @@ export type RequestPermissionFromUserResponse = Message<"api.v1.RequestPermissio
  * Use `create(RequestPermissionFromUserResponseSchema)` to create a new message.
  */
 export const RequestPermissionFromUserResponseSchema: GenMessage<RequestPermissionFromUserResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 43);
+  messageDesc(file_api_v1_chat, 48);
 
 /**
  * GetChatMessagesRequest is the request for GetChatMessages.
@@ -1455,7 +1642,7 @@ export type GetChatMessagesRequest = Message<"api.v1.GetChatMessagesRequest"> & 
  * Use `create(GetChatMessagesRequestSchema)` to create a new message.
  */
 export const GetChatMessagesRequestSchema: GenMessage<GetChatMessagesRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 44);
+  messageDesc(file_api_v1_chat, 49);
 
 /**
  * GetChatMessagesResponse is the response for GetChatMessages.
@@ -1476,7 +1663,7 @@ export type GetChatMessagesResponse = Message<"api.v1.GetChatMessagesResponse"> 
  * Use `create(GetChatMessagesResponseSchema)` to create a new message.
  */
 export const GetChatMessagesResponseSchema: GenMessage<GetChatMessagesResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 45);
+  messageDesc(file_api_v1_chat, 50);
 
 /**
  * NotifyAgentAttachedRequest is the request for NotifyAgentAttached.
@@ -1509,7 +1696,7 @@ export type NotifyAgentAttachedRequest = Message<"api.v1.NotifyAgentAttachedRequ
  * Use `create(NotifyAgentAttachedRequestSchema)` to create a new message.
  */
 export const NotifyAgentAttachedRequestSchema: GenMessage<NotifyAgentAttachedRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 46);
+  messageDesc(file_api_v1_chat, 51);
 
 /**
  * NotifyAgentAttachedResponse is the response for NotifyAgentAttached.
@@ -1524,7 +1711,7 @@ export type NotifyAgentAttachedResponse = Message<"api.v1.NotifyAgentAttachedRes
  * Use `create(NotifyAgentAttachedResponseSchema)` to create a new message.
  */
 export const NotifyAgentAttachedResponseSchema: GenMessage<NotifyAgentAttachedResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 47);
+  messageDesc(file_api_v1_chat, 52);
 
 /**
  * GetChatAttachmentRequest is the request for GetChatAttachment.
@@ -1545,7 +1732,7 @@ export type GetChatAttachmentRequest = Message<"api.v1.GetChatAttachmentRequest"
  * Use `create(GetChatAttachmentRequestSchema)` to create a new message.
  */
 export const GetChatAttachmentRequestSchema: GenMessage<GetChatAttachmentRequest> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 48);
+  messageDesc(file_api_v1_chat, 53);
 
 /**
  * GetChatAttachmentResponse is the response for GetChatAttachment.
@@ -1573,7 +1760,7 @@ export type GetChatAttachmentResponse = Message<"api.v1.GetChatAttachmentRespons
  * Use `create(GetChatAttachmentResponseSchema)` to create a new message.
  */
 export const GetChatAttachmentResponseSchema: GenMessage<GetChatAttachmentResponse> = /*@__PURE__*/
-  messageDesc(file_api_v1_chat, 49);
+  messageDesc(file_api_v1_chat, 54);
 
 /**
  * Sender identifies who sent a chat message.
@@ -1730,6 +1917,18 @@ export const ChatService: GenService<{
     methodKind: "unary";
     input: typeof SendPlanNotificationRequestSchema;
     output: typeof SendPlanNotificationResponseSchema;
+  },
+  /**
+   * SendMemoriesNotification is called by the pool daemon when the agent completes
+   * one or more SemanticSearch memory retrievals in a turn. The parsed calls are
+   * stored on the assistant message and broadcast to page subscribers.
+   *
+   * @generated from rpc api.v1.ChatService.SendMemoriesNotification
+   */
+  sendMemoriesNotification: {
+    methodKind: "unary";
+    input: typeof SendMemoriesNotificationRequestSchema;
+    output: typeof SendMemoriesNotificationResponseSchema;
   },
   /**
    * SendTurnStatus is called by the pool daemon when an agent turn starts and

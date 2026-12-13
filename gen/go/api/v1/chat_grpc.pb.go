@@ -30,6 +30,7 @@ const (
 	ChatService_SubscribeInstanceRequests_FullMethodName  = "/api.v1.ChatService/SubscribeInstanceRequests"
 	ChatService_SendToolCallNotification_FullMethodName   = "/api.v1.ChatService/SendToolCallNotification"
 	ChatService_SendPlanNotification_FullMethodName       = "/api.v1.ChatService/SendPlanNotification"
+	ChatService_SendMemoriesNotification_FullMethodName   = "/api.v1.ChatService/SendMemoriesNotification"
 	ChatService_SendTurnStatus_FullMethodName             = "/api.v1.ChatService/SendTurnStatus"
 	ChatService_CancelAgentPrompt_FullMethodName          = "/api.v1.ChatService/CancelAgentPrompt"
 	ChatService_SubscribePageCancellations_FullMethodName = "/api.v1.ChatService/SubscribePageCancellations"
@@ -80,6 +81,10 @@ type ChatServiceClient interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(ctx context.Context, in *SendPlanNotificationRequest, opts ...grpc.CallOption) (*SendPlanNotificationResponse, error)
+	// SendMemoriesNotification is called by the pool daemon when the agent completes
+	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
+	// stored on the assistant message and broadcast to page subscribers.
+	SendMemoriesNotification(ctx context.Context, in *SendMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(ctx context.Context, in *SendTurnStatusRequest, opts ...grpc.CallOption) (*SendTurnStatusResponse, error)
@@ -300,6 +305,16 @@ func (c *chatServiceClient) SendPlanNotification(ctx context.Context, in *SendPl
 	return out, nil
 }
 
+func (c *chatServiceClient) SendMemoriesNotification(ctx context.Context, in *SendMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendMemoriesNotificationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendMemoriesNotificationResponse)
+	err := c.cc.Invoke(ctx, ChatService_SendMemoriesNotification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *chatServiceClient) SendTurnStatus(ctx context.Context, in *SendTurnStatusRequest, opts ...grpc.CallOption) (*SendTurnStatusResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendTurnStatusResponse)
@@ -443,6 +458,10 @@ type ChatServiceServer interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(context.Context, *SendPlanNotificationRequest) (*SendPlanNotificationResponse, error)
+	// SendMemoriesNotification is called by the pool daemon when the agent completes
+	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
+	// stored on the assistant message and broadcast to page subscribers.
+	SendMemoriesNotification(context.Context, *SendMemoriesNotificationRequest) (*SendMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(context.Context, *SendTurnStatusRequest) (*SendTurnStatusResponse, error)
@@ -513,6 +532,9 @@ func (UnimplementedChatServiceServer) SendToolCallNotification(context.Context, 
 }
 func (UnimplementedChatServiceServer) SendPlanNotification(context.Context, *SendPlanNotificationRequest) (*SendPlanNotificationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendPlanNotification not implemented")
+}
+func (UnimplementedChatServiceServer) SendMemoriesNotification(context.Context, *SendMemoriesNotificationRequest) (*SendMemoriesNotificationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SendMemoriesNotification not implemented")
 }
 func (UnimplementedChatServiceServer) SendTurnStatus(context.Context, *SendTurnStatusRequest) (*SendTurnStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendTurnStatus not implemented")
@@ -758,6 +780,24 @@ func _ChatService_SendPlanNotification_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ChatService_SendMemoriesNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendMemoriesNotificationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatServiceServer).SendMemoriesNotification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatService_SendMemoriesNotification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatServiceServer).SendMemoriesNotification(ctx, req.(*SendMemoriesNotificationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ChatService_SendTurnStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendTurnStatusRequest)
 	if err := dec(in); err != nil {
@@ -943,6 +983,10 @@ var ChatService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendPlanNotification",
 			Handler:    _ChatService_SendPlanNotification_Handler,
+		},
+		{
+			MethodName: "SendMemoriesNotification",
+			Handler:    _ChatService_SendMemoriesNotification_Handler,
 		},
 		{
 			MethodName: "SendTurnStatus",

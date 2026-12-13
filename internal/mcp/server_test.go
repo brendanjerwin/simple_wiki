@@ -196,6 +196,10 @@ func (noOpChatBufferManager) NotifyPlan(string, chatbuffer.PlanEvent) {
 	// no-op: satisfies interface; this implementation ignores plan notifications
 }
 
+func (noOpChatBufferManager) NotifyMemories(string, chatbuffer.MemoriesEvent) {
+	// no-op: satisfies interface; this implementation ignores memories notifications
+}
+
 func (noOpChatBufferManager) NotifyTurnStatus(string, bool) {
 	// no-op: satisfies interface; this implementation ignores turn status
 }
@@ -884,6 +888,7 @@ var _ = Describe("NewStreamableHTTPHandler", func() {
 					"api_v1_ChatService_ReactToMessage",
 					"api_v1_ChatService_SendToolCallNotification",
 					"api_v1_ChatService_SendPlanNotification",
+					"api_v1_ChatService_SendMemoriesNotification",
 					"api_v1_ChatService_SendTurnStatus",
 					"api_v1_ChatService_RespondToPermission",
 				}

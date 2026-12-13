@@ -4,7 +4,7 @@ import { action } from 'storybook/actions';
 import { Sender } from '../gen/api/v1/chat_pb.js';
 import './chat-message-bubble.js';
 import type { ReactionGroup } from './chat-message-bubble.js';
-import type { ToolCallState, PlanEntryState } from './page-chat-panel.js';
+import type { ToolCallState, PlanEntryState, MemorySearchCallState } from './page-chat-panel.js';
 
 const meta: Meta = {
   title: 'Chat/MessageBubble',
@@ -502,6 +502,169 @@ export const WithCollapsibleReasoning: Story = {
     docs: {
       description: {
         story: 'Assistant messages with reasoning extract it into a dedicated collapsible Reasoning channel above the main response.',
+      },
+    },
+  },
+};
+
+export const WithMemoriesInjected: Story = {
+  render: () => {
+    const memories: MemorySearchCallState[] = [
+      {
+        toolCallId: 'tc-mem-1',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'where are spare batteries stored',
+        indexReady: true,
+        isError: false,
+        error: '',
+        results: [
+          {
+            rank: 1,
+            identifier: 'household_batteries',
+            title: 'Household Batteries',
+            score: 0.874,
+            chunkText: 'AA and AAA alkaline batteries are kept in the kitchen junk drawer next to the flashlight. Rechargeable Eneloop cells and the charger live in the top bin.',
+            headingPath: ['Storage', 'Batteries'],
+            headingSlug: 'batteries',
+            chunkOrdinal: 0,
+            chunkCount: 2,
+          },
+          {
+            rank: 2,
+            identifier: 'garage_organizer',
+            title: 'Garage Organizer',
+            score: 0.612,
+            chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
+            headingPath: ['Garage', 'West Shelf'],
+            headingSlug: 'west-shelf',
+            chunkOrdinal: 1,
+            chunkCount: 3,
+          },
+        ],
+      },
+    ];
+    const toolCalls: ToolCallState[] = [
+      {
+        toolCallId: 'tc-mem-1',
+        title: 'mcp',
+        status: 'completed',
+        kind: 'other',
+        detail: 'wiki_api_v1_SearchService_SemanticSearch',
+        startedAtMs: Date.now() - 800,
+        completedAtMs: Date.now() - 400,
+      },
+      {
+        toolCallId: 'tc-read-story',
+        title: 'ReadPage',
+        status: 'completed',
+        kind: 'read',
+        detail: 'household_batteries',
+        startedAtMs: Date.now() - 350,
+        completedAtMs: Date.now() - 100,
+      },
+    ];
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-memories-single"
+          .sender=${Sender.ASSISTANT}
+          .renderedHtml=${'<details><summary>Thinking...</summary><p>The semantic search returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
+          .memories=${memories}
+          .toolCalls=${toolCalls}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'Collapsed-by-default per-turn Memories disclosure alongside the Reasoning channel. Expand the disclosure to inspect the query and verbatim injected chunks.',
+      },
+    },
+  },
+};
+
+export const WithMultipleMemorySearchesAndBackfill: Story = {
+  render: () => {
+    const memories: MemorySearchCallState[] = [
+      {
+        toolCallId: 'tc-mem-m1',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'curbside trash pickup schedule',
+        indexReady: true,
+        isError: false,
+        error: '',
+        results: [
+          {
+            rank: 1,
+            identifier: 'trash_schedule',
+            title: 'Trash Schedule',
+            score: 0.918,
+            chunkText: 'Trash and recycling bins go out Monday evening for Tuesday morning curbside pickup. Yard waste runs every other Wednesday.',
+            headingPath: ['Weekly'],
+            headingSlug: 'weekly',
+            chunkOrdinal: 0,
+            chunkCount: 1,
+          },
+        ],
+      },
+      {
+        toolCallId: 'tc-mem-m2',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'holiday trash delay schedule',
+        indexReady: false,
+        isError: false,
+        error: '',
+        results: [],
+      },
+    ];
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-memories-multi"
+          .sender=${Sender.ASSISTANT}
+          .renderedHtml=${'<p>Bins go out Monday night for Tuesday morning pickup. I did not find a separate holiday delay note yet.</p>'}
+          .memories=${memories}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'Multiple SemanticSearch calls in one turn accumulate into a single Memories disclosure, including the index backfilling badge when indexReady is false.',
+      },
+    },
+  },
+};
+
+export const WithMemorySearchError: Story = {
+  render: () => {
+    const memories: MemorySearchCallState[] = [
+      {
+        toolCallId: 'tc-mem-err',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'router admin password',
+        isError: true,
+        error: 'FAILED_PRECONDITION: semantic search is disabled',
+        results: [],
+      },
+    ];
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-memories-error"
+          .sender=${Sender.ASSISTANT}
+          .renderedHtml=${'<p>Semantic search was unavailable, so I checked keyword search instead.</p>'}
+          .memories=${memories}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'When SemanticSearch fails, the collapsed summary surfaces the error state and expanding shows the exact error message returned to the model.',
       },
     },
   },

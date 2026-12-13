@@ -338,6 +338,10 @@ func (*noopChatServer) SendPlanNotification(_ context.Context, _ *apiv1.SendPlan
 	return nil, errChatNoop
 }
 
+func (*noopChatServer) SendMemoriesNotification(_ context.Context, _ *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+	return nil, errChatNoop
+}
+
 func (*noopChatServer) SendTurnStatus(_ context.Context, _ *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
 	return nil, errChatNoop
 }

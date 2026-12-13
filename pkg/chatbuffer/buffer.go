@@ -45,10 +45,12 @@ type Message struct {
 	// name of the agent that produced the message. Empty for user messages.
 	AgentID          string
 	AgentDisplayName string
-	// ToolCalls and Plan record tool invocations and execution plans attached
-	// to this message so late-joining or reconnecting subscribers see them on replay.
+	// ToolCalls, Plan, and Memories record tool invocations, execution plans,
+	// and SemanticSearch memory retrievals attached to this message so
+	// late-joining or reconnecting subscribers see them on replay.
 	ToolCalls []ToolCallEvent
 	Plan      []PlanEntry
+	Memories  []MemorySearchCall
 }
 
 // Reaction represents an emoji reaction on a message.
@@ -92,6 +94,7 @@ type Event struct {
 	TurnStatus        *TurnStatusEvent
 	BackgroundTask    *BackgroundTaskEvent
 	AgentChanged      *AgentChangedEvent
+	Memories          *MemoriesEvent
 }
 
 // AgentChangedEvent represents a change of the page's bound agent. Emitted by
@@ -121,6 +124,7 @@ const (
 	// the ring buffer and replayed on subscribe so late joiners see the
 	// switch in context.
 	EventTypeAgentChanged
+	EventTypeMemories
 )
 
 // EditEvent represents a message edit.
@@ -168,6 +172,39 @@ type PlanEntry struct {
 type PlanEvent struct {
 	MessageID string
 	Entries   []PlanEntry
+}
+
+// MemorySearchResult is one ranked chunk returned by a SemanticSearch tool call,
+// taken verbatim from the tool result handed to the model.
+type MemorySearchResult struct {
+	Rank         int      `json:"rank"`
+	Identifier   string   `json:"identifier"`
+	Title        string   `json:"title"`
+	Score        float64  `json:"score"`
+	ChunkText    string   `json:"chunkText"`
+	HeadingPath  []string `json:"headingPath,omitempty"`
+	HeadingSlug  string   `json:"headingSlug,omitempty"`
+	ChunkOrdinal int      `json:"chunkOrdinal,omitempty"`
+	ChunkCount   int      `json:"chunkCount,omitempty"`
+}
+
+// MemorySearchCall records one SemanticSearch invocation and the exact results
+// handed back to the model in a turn.
+type MemorySearchCall struct {
+	ToolCallID string               `json:"toolCallId"`
+	ToolName   string               `json:"toolName"`
+	Query      string               `json:"query"`
+	Results    []MemorySearchResult `json:"results"`
+	IndexReady *bool                `json:"indexReady,omitempty"`
+	IsError    bool                 `json:"isError,omitempty"`
+	Error      string               `json:"error,omitempty"`
+}
+
+// MemoriesEvent carries the cumulative list of SemanticSearch memory retrieval
+// calls observed so far for one assistant message.
+type MemoriesEvent struct {
+	MessageID string
+	Calls     []MemorySearchCall
 }
 
 // TurnStatusEvent reports whether an agent turn is actively in progress on a page.
@@ -548,7 +585,38 @@ func (msg *Message) clone() *Message {
 		msgCopy.Plan = make([]PlanEntry, len(msg.Plan))
 		copy(msgCopy.Plan, msg.Plan)
 	}
+	if len(msg.Memories) > 0 {
+		msgCopy.Memories = cloneMemorySearchCalls(msg.Memories)
+	}
 	return &msgCopy
+}
+
+// cloneMemorySearchCalls returns a deep copy of calls, including each call's
+// Results slice, each result's HeadingPath slice, and any IndexReady pointer.
+func cloneMemorySearchCalls(calls []MemorySearchCall) []MemorySearchCall {
+	if len(calls) == 0 {
+		return nil
+	}
+	cloned := make([]MemorySearchCall, len(calls))
+	for i, c := range calls {
+		callCopy := c
+		if c.IndexReady != nil {
+			v := *c.IndexReady
+			callCopy.IndexReady = &v
+		}
+		if c.Results != nil {
+			callCopy.Results = make([]MemorySearchResult, len(c.Results))
+			for j, r := range c.Results {
+				resCopy := r
+				if len(r.HeadingPath) > 0 {
+					resCopy.HeadingPath = append([]string(nil), r.HeadingPath...)
+				}
+				callCopy.Results[j] = resCopy
+			}
+		}
+		cloned[i] = callCopy
+	}
+	return cloned
 }
 
 // upsertMessageToolCall merges tc into msg.ToolCalls (preserving non-empty fields
@@ -726,6 +794,32 @@ func (m *Manager) NotifyPlan(page string, plan PlanEvent) {
 	buf.unlockAndNotify(Event{
 		Type: EventTypePlan,
 		Plan: &p,
+	})
+}
+
+// NotifyMemories records the cumulative SemanticSearch memory calls on their
+// parent message (for replay on reconnect/late-join) and broadcasts the update
+// to page subscribers.
+func (m *Manager) NotifyMemories(page string, memories MemoriesEvent) {
+	buf := m.getOrCreateBuffer(page)
+	buf.mu.Lock()
+	buf.lastAccess = time.Now()
+
+	memEvent := MemoriesEvent{
+		MessageID: memories.MessageID,
+		Calls:     cloneMemorySearchCalls(memories.Calls),
+	}
+	if memEvent.MessageID != "" {
+		for _, msg := range buf.messages {
+			if msg.ID == memEvent.MessageID {
+				msg.Memories = cloneMemorySearchCalls(memEvent.Calls)
+				break
+			}
+		}
+	}
+	buf.unlockAndNotify(Event{
+		Type:     EventTypeMemories,
+		Memories: &memEvent,
 	})
 }
 

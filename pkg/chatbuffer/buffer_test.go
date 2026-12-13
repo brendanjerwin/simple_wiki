@@ -2096,5 +2096,111 @@ var _ = Describe("Manager", func() {
 				}))
 			})
 		})
+
+		When("memories notifications are sent for an assistant message", func() {
+			var (
+				eventChan <-chan chatbuffer.Event
+				replayed  []*chatbuffer.Message
+				msgID     string
+			)
+
+			BeforeEach(func() {
+				var err error
+				msgID, err = manager.AddAssistantMessage("memories-page", "The batteries are in the kitchen drawer.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+
+				var unsubLive func()
+				eventChan, unsubLive = manager.SubscribeToPage("memories-page")
+				DeferCleanup(unsubLive)
+
+				indexReady := true
+				headingPath := []string{"Storage", "Batteries"}
+				calls := []chatbuffer.MemorySearchCall{
+					{
+						ToolCallID: "tc-sem-1",
+						ToolName:   "api_v1_SearchService_SemanticSearch",
+						Query:      "where are batteries",
+						IndexReady: &indexReady,
+						Results: []chatbuffer.MemorySearchResult{
+							{
+								Rank:         1,
+								Identifier:   "household_batteries",
+								Title:        "Household Batteries",
+								Score:        0.875,
+								ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
+								HeadingPath:  headingPath,
+								HeadingSlug:  "batteries",
+								ChunkOrdinal: 0,
+								ChunkCount:   2,
+							},
+						},
+					},
+				}
+				manager.NotifyMemories("memories-page", chatbuffer.MemoriesEvent{
+					MessageID: msgID,
+					Calls:     calls,
+				})
+
+				// Mutate caller-owned slices and pointers after notify to verify deep-copy isolation.
+				indexReady = false
+				headingPath[0] = "MUTATED"
+				calls[0].Query = "MUTATED"
+				calls[0].Results[0].Title = "MUTATED"
+
+				var unsubReplay func()
+				replayed, _, unsubReplay = manager.SubscribeToPageWithReplay("memories-page")
+				DeferCleanup(unsubReplay)
+			})
+
+			It("should broadcast a memories event to live subscribers without aliasing caller memory", func() {
+				var evt chatbuffer.Event
+				Eventually(eventChan).Should(Receive(&evt))
+				Expect(evt.Type).To(Equal(chatbuffer.EventTypeMemories))
+				Expect(evt.Memories).NotTo(BeNil())
+				Expect(evt.Memories.MessageID).To(Equal(msgID))
+				Expect(evt.Memories.Calls).To(HaveLen(1))
+				Expect(evt.Memories.Calls[0].Query).To(Equal("where are batteries"))
+				Expect(evt.Memories.Calls[0].IndexReady).NotTo(BeNil())
+				Expect(*evt.Memories.Calls[0].IndexReady).To(BeTrue())
+				Expect(evt.Memories.Calls[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+				Expect(evt.Memories.Calls[0].Results[0].Title).To(Equal("Household Batteries"))
+			})
+
+			It("should attach deep-copied memories to the replayed message", func() {
+				Expect(replayed).To(HaveLen(1))
+				Expect(replayed[0].Memories).To(HaveLen(1))
+				Expect(replayed[0].Memories[0].ToolCallID).To(Equal("tc-sem-1"))
+				Expect(replayed[0].Memories[0].Query).To(Equal("where are batteries"))
+				Expect(replayed[0].Memories[0].IndexReady).NotTo(BeNil())
+				Expect(*replayed[0].Memories[0].IndexReady).To(BeTrue())
+				Expect(replayed[0].Memories[0].Results).To(HaveLen(1))
+				Expect(replayed[0].Memories[0].Results[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
+				Expect(replayed[0].Memories[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+			})
+
+			When("a second cumulative memories notification updates the same message", func() {
+				var replayedAfter []*chatbuffer.Message
+
+				BeforeEach(func() {
+					manager.NotifyMemories("memories-page", chatbuffer.MemoriesEvent{
+						MessageID: msgID,
+						Calls: []chatbuffer.MemorySearchCall{
+							{ToolCallID: "tc-sem-1", Query: "where are batteries"},
+							{ToolCallID: "tc-sem-2", Query: "spare 9V batteries"},
+						},
+					})
+					var unsubAfter func()
+					replayedAfter, _, unsubAfter = manager.SubscribeToPageWithReplay("memories-page")
+					DeferCleanup(unsubAfter)
+				})
+
+				It("should replace the stored memories with the cumulative snapshot", func() {
+					Expect(replayedAfter).To(HaveLen(1))
+					Expect(replayedAfter[0].Memories).To(HaveLen(2))
+					Expect(replayedAfter[0].Memories[0].Query).To(Equal("where are batteries"))
+					Expect(replayedAfter[0].Memories[1].Query).To(Equal("spare 9V batteries"))
+				})
+			})
+		})
 	})
 })
