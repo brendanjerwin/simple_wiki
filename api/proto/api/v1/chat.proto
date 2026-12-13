@@ -64,6 +64,13 @@ service ChatService {
     option (api.v1.exclude_from_mcp) = true; // pool-daemon-only
   }
 
+  // SendMemoriesNotification is called by the pool daemon when the agent completes
+  // one or more SemanticSearch memory retrievals in a turn. The parsed calls are
+  // stored on the assistant message and broadcast to page subscribers.
+  rpc SendMemoriesNotification(SendMemoriesNotificationRequest) returns (SendMemoriesNotificationResponse) {
+    option (api.v1.exclude_from_mcp) = true; // pool-daemon-only
+  }
+
   // SendTurnStatus is called by the pool daemon when an agent turn starts and
   // completes, so the UI can show the Stop button for the whole turn.
   rpc SendTurnStatus(SendTurnStatusRequest) returns (SendTurnStatusResponse) {
@@ -160,6 +167,8 @@ message ChatEvent {
     // Emitted whenever a page's agent binding changes (SetPageAgent), and
     // replayed on SubscribeChat connect so late joiners see the switch.
     ChatAgentChanged agent_changed = 10;
+    // Cumulative SemanticSearch memory retrievals observed so far in a turn.
+    ChatMemories memories = 11;
   }
 }
 
@@ -237,6 +246,39 @@ message ChatPlanEntry {
 message ChatPlan {
   string message_id = 1;              // the assistant message this plan belongs to
   repeated ChatPlanEntry entries = 2; // ordered plan entries
+}
+
+// MemorySearchResult is one ranked chunk returned by a SemanticSearch tool call,
+// taken verbatim from the tool result handed to the model.
+message MemorySearchResult {
+  int32 rank = 1;
+  string identifier = 2;
+  string title = 3;
+  double score = 4;
+  string chunk_text = 5;
+  repeated string heading_path = 6;
+  string heading_slug = 7;
+  int32 chunk_ordinal = 8;
+  int32 chunk_count = 9;
+}
+
+// MemorySearchCall records one SemanticSearch invocation and the exact results
+// handed back to the model in a turn.
+message MemorySearchCall {
+  string tool_call_id = 1;
+  string tool_name = 2;
+  string query = 3;
+  repeated MemorySearchResult results = 4;
+  optional bool index_ready = 5;
+  bool is_error = 6;
+  string error = 7;
+}
+
+// ChatMemories carries the cumulative list of SemanticSearch memory retrieval
+// calls observed so far in one turn, attached to the turn's assistant message.
+message ChatMemories {
+  string message_id = 1;
+  repeated MemorySearchCall calls = 2;
 }
 
 // ChatTurnStatus reports whether the agent is actively working a turn on a page
@@ -392,6 +434,16 @@ message SendPlanNotificationRequest {
 
 // SendPlanNotificationResponse is the response for SendPlanNotification.
 message SendPlanNotificationResponse {}
+
+// SendMemoriesNotificationRequest is the request for SendMemoriesNotification.
+message SendMemoriesNotificationRequest {
+  string page = 1;
+  string message_id = 2;
+  repeated MemorySearchCall calls = 3;
+}
+
+// SendMemoriesNotificationResponse is the response for SendMemoriesNotification.
+message SendMemoriesNotificationResponse {}
 
 // SendTurnStatusRequest is the request for SendTurnStatus.
 message SendTurnStatusRequest {

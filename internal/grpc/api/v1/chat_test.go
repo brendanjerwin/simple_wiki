@@ -52,6 +52,7 @@ type mockChatBufferManager struct {
 	notifyToolCallCalls       []notifyToolCallArgs
 	notifyBackgroundTaskCalls []notifyBackgroundTaskArgs
 	notifyPlanCalls           []notifyPlanArgs
+	notifyMemoriesCalls       []notifyMemoriesArgs
 	notifyTurnStatusCalls     []turnStatusArgs
 	clearPageCalls            []string
 	cancelPageCalls           []string
@@ -93,6 +94,11 @@ type notifyBackgroundTaskArgs struct {
 type notifyPlanArgs struct {
 	page string
 	plan chatbuffer.PlanEvent
+}
+
+type notifyMemoriesArgs struct {
+	page     string
+	memories chatbuffer.MemoriesEvent
 }
 
 type turnStatusArgs struct {
@@ -362,6 +368,12 @@ func (m *mockChatBufferManager) NotifyPlan(page string, plan chatbuffer.PlanEven
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.notifyPlanCalls = append(m.notifyPlanCalls, notifyPlanArgs{page, plan})
+}
+
+func (m *mockChatBufferManager) NotifyMemories(page string, memories chatbuffer.MemoriesEvent) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notifyMemoriesCalls = append(m.notifyMemoriesCalls, notifyMemoriesArgs{page, memories})
 }
 
 func (m *mockChatBufferManager) NotifyTurnStatus(page string, active bool) {
@@ -2023,6 +2035,154 @@ var _ = Describe("ChatService", func() {
 				Expect(entries[1].Content).To(Equal("Fix"))
 				Expect(entries[1].Status).To(Equal("in_progress"))
 				Expect(entries[1].Priority).To(Equal("high"))
+			})
+		})
+	})
+
+	Describe("SendMemoriesNotification", func() {
+		When("page is empty", func() {
+			var (
+				st *status.Status
+				ok bool
+			)
+
+			BeforeEach(func() {
+				_, err := server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
+					Page:      "",
+					MessageId: "msg-1",
+				})
+				st, ok = status.FromError(err)
+			})
+
+			It("should return InvalidArgument error", func() {
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(codes.InvalidArgument))
+				Expect(st.Message()).To(ContainSubstring("page is required"))
+			})
+		})
+
+		When("message_id is empty", func() {
+			var (
+				st *status.Status
+				ok bool
+			)
+
+			BeforeEach(func() {
+				_, err := server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
+					Page:      "test-page",
+					MessageId: "",
+				})
+				st, ok = status.FromError(err)
+			})
+
+			It("should return InvalidArgument error", func() {
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(codes.InvalidArgument))
+				Expect(st.Message()).To(ContainSubstring("message_id is required"))
+			})
+		})
+
+		When("request is valid", func() {
+			var (
+				resp *apiv1.SendMemoriesNotificationResponse
+				err  error
+			)
+
+			BeforeEach(func() {
+				indexReady := false
+				resp, err = server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
+					Page:      "test-page",
+					MessageId: "msg-1",
+					Calls: []*apiv1.MemorySearchCall{
+						{
+							ToolCallId: "tc-sem-1",
+							ToolName:   "api_v1_SearchService_SemanticSearch",
+							Query:      "where are batteries",
+							IndexReady: &indexReady,
+							Results: []*apiv1.MemorySearchResult{
+								{
+									Rank:         1,
+									Identifier:   "household_batteries",
+									Title:        "Household Batteries",
+									Score:        0.8742,
+									ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
+									HeadingPath:  []string{"Storage", "Batteries"},
+									HeadingSlug:  "batteries",
+									ChunkOrdinal: 0,
+									ChunkCount:   2,
+								},
+							},
+						},
+					},
+				})
+			})
+
+			It("should not error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should return a response", func() {
+				Expect(resp).NotTo(BeNil())
+			})
+
+			It("should call NotifyMemories with converted fields", func() {
+				Expect(chatManager.notifyMemoriesCalls).To(HaveLen(1))
+				Expect(chatManager.notifyMemoriesCalls[0].page).To(Equal("test-page"))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.MessageID).To(Equal("msg-1"))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls).To(HaveLen(1))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Query).To(Equal("where are batteries"))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].IndexReady).NotTo(BeNil())
+				Expect(*chatManager.notifyMemoriesCalls[0].memories.Calls[0].IndexReady).To(BeFalse())
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results).To(HaveLen(1))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
+				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+			})
+		})
+
+		When("SubscribeChat replays a buffered message with memories", func() {
+			var streamServer *mockChatStreamServer
+
+			BeforeEach(func() {
+				indexReady := true
+				chatManager.messages["replay-mem-page"] = []*chatbuffer.Message{
+					{
+						ID:        "msg-mem-1",
+						Sender:    "assistant",
+						Content:   "They are in the kitchen drawer.",
+						Page:      "replay-mem-page",
+						Sequence:  1,
+						Timestamp: time.Now(),
+						Memories: []chatbuffer.MemorySearchCall{
+							{
+								ToolCallID: "tc-sem-replay",
+								ToolName:   "api_v1_SearchService_SemanticSearch",
+								Query:      "batteries",
+								IndexReady: &indexReady,
+								Results: []chatbuffer.MemorySearchResult{
+									{
+										Rank:       1,
+										Identifier: "household_batteries",
+										Title:      "Household Batteries",
+										Score:      0.91,
+										ChunkText:  "Kitchen junk drawer.",
+									},
+								},
+							},
+						},
+					},
+				}
+				streamServer = &mockChatStreamServer{contextDone: true}
+				_ = server.SubscribeChat(&apiv1.SubscribeChatRequest{Page: "replay-mem-page"}, streamServer)
+			})
+
+			It("should replay both the message and its memories event", func() {
+				Expect(streamServer.events).To(HaveLen(2))
+				Expect(streamServer.events[0].GetNewMessage()).NotTo(BeNil())
+				Expect(streamServer.events[1].GetMemories()).NotTo(BeNil())
+				Expect(streamServer.events[1].GetMemories().GetMessageId()).To(Equal("msg-mem-1"))
+				Expect(streamServer.events[1].GetMemories().GetCalls()).To(HaveLen(1))
+				Expect(streamServer.events[1].GetMemories().GetCalls()[0].GetQuery()).To(Equal("batteries"))
+				Expect(streamServer.events[1].GetMemories().GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Kitchen junk drawer."))
 			})
 		})
 	})

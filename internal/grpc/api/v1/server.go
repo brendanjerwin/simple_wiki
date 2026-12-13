@@ -64,6 +64,7 @@ type ChatBufferManager interface {
 	IsInstanceRequested(page string) bool
 	NotifyToolCall(page string, toolCall chatbuffer.ToolCallEvent)
 	NotifyPlan(page string, plan chatbuffer.PlanEvent)
+	NotifyMemories(page string, memories chatbuffer.MemoriesEvent)
 	NotifyBackgroundTask(page string, bgTask chatbuffer.BackgroundTaskEvent)
 	NotifyTurnStatus(page string, active bool)
 	CancelPage(page string) bool

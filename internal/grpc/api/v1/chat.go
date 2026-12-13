@@ -233,30 +233,53 @@ func replayExistingMessages(messages []*chatbuffer.Message, stream apiv1.ChatSer
 		if err := stream.Send(event); err != nil {
 			return err
 		}
-		for i := range msg.ToolCalls {
-			tc := msg.ToolCalls[i]
-			tcEvent := bufferEventToProto(chatbuffer.Event{
-				Type:     chatbuffer.EventTypeToolCall,
-				ToolCall: &tc,
-			})
-			if tcEvent != nil {
-				if err := stream.Send(tcEvent); err != nil {
-					return err
-				}
+		if err := replayMessageAttachments(msg, stream); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replayMessageAttachments replays tool calls, execution plans, and memory
+// search records attached to a buffered message.
+func replayMessageAttachments(msg *chatbuffer.Message, stream apiv1.ChatService_SubscribeChatServer) error {
+	for i := range msg.ToolCalls {
+		tc := msg.ToolCalls[i]
+		tcEvent := bufferEventToProto(chatbuffer.Event{
+			Type:     chatbuffer.EventTypeToolCall,
+			ToolCall: &tc,
+		})
+		if tcEvent != nil {
+			if err := stream.Send(tcEvent); err != nil {
+				return err
 			}
 		}
-		if len(msg.Plan) > 0 {
-			planEvent := bufferEventToProto(chatbuffer.Event{
-				Type: chatbuffer.EventTypePlan,
-				Plan: &chatbuffer.PlanEvent{
-					MessageID: msg.ID,
-					Entries:   msg.Plan,
-				},
-			})
-			if planEvent != nil {
-				if err := stream.Send(planEvent); err != nil {
-					return err
-				}
+	}
+	if len(msg.Plan) > 0 {
+		planEvent := bufferEventToProto(chatbuffer.Event{
+			Type: chatbuffer.EventTypePlan,
+			Plan: &chatbuffer.PlanEvent{
+				MessageID: msg.ID,
+				Entries:   msg.Plan,
+			},
+		})
+		if planEvent != nil {
+			if err := stream.Send(planEvent); err != nil {
+				return err
+			}
+		}
+	}
+	if len(msg.Memories) > 0 {
+		memoriesEvent := bufferEventToProto(chatbuffer.Event{
+			Type: chatbuffer.EventTypeMemories,
+			Memories: &chatbuffer.MemoriesEvent{
+				MessageID: msg.ID,
+				Calls:     msg.Memories,
+			},
+		})
+		if memoriesEvent != nil {
+			if err := stream.Send(memoriesEvent); err != nil {
+				return err
 			}
 		}
 	}
@@ -399,6 +422,8 @@ func bufferEventToProto(event chatbuffer.Event) *apiv1.ChatEvent {
 		return backgroundTaskEventToProto(event.BackgroundTask)
 	case chatbuffer.EventTypeAgentChanged:
 		return agentChangedEventToProto(event.AgentChanged)
+	case chatbuffer.EventTypeMemories:
+		return memoriesEventToProto(event.Memories)
 	default:
 		return nil
 	}
@@ -508,6 +533,52 @@ func planEventToProto(plan *chatbuffer.PlanEvent) *apiv1.ChatEvent {
 			Plan: &apiv1.ChatPlan{
 				MessageId: plan.MessageID,
 				Entries:   entries,
+			},
+		},
+	}
+}
+
+// memoriesEventToProto converts a chatbuffer memories event to a ChatEvent.
+func memoriesEventToProto(memories *chatbuffer.MemoriesEvent) *apiv1.ChatEvent {
+	if memories == nil {
+		return nil
+	}
+	calls := make([]*apiv1.MemorySearchCall, len(memories.Calls))
+	for i, c := range memories.Calls {
+		results := make([]*apiv1.MemorySearchResult, len(c.Results))
+		for j, r := range c.Results {
+			results[j] = &apiv1.MemorySearchResult{
+				Rank:         int32(r.Rank),
+				Identifier:   r.Identifier,
+				Title:        r.Title,
+				Score:        r.Score,
+				ChunkText:    r.ChunkText,
+				HeadingPath:  append([]string(nil), r.HeadingPath...),
+				HeadingSlug:  r.HeadingSlug,
+				ChunkOrdinal: int32(r.ChunkOrdinal),
+				ChunkCount:   int32(r.ChunkCount),
+			}
+		}
+		var indexReady *bool
+		if c.IndexReady != nil {
+			v := *c.IndexReady
+			indexReady = &v
+		}
+		calls[i] = &apiv1.MemorySearchCall{
+			ToolCallId: c.ToolCallID,
+			ToolName:   c.ToolName,
+			Query:      c.Query,
+			Results:    results,
+			IndexReady: indexReady,
+			IsError:    c.IsError,
+			Error:      c.Error,
+		}
+	}
+	return &apiv1.ChatEvent{
+		Event: &apiv1.ChatEvent_Memories{
+			Memories: &apiv1.ChatMemories{
+				MessageId: memories.MessageID,
+				Calls:     calls,
 			},
 		},
 	}
@@ -804,6 +875,57 @@ func (s *Server) SendPlanNotification(_ context.Context, req *apiv1.SendPlanNoti
 		Entries:   entries,
 	})
 	return &apiv1.SendPlanNotificationResponse{}, nil
+}
+
+// SendMemoriesNotification implements the SendMemoriesNotification RPC.
+// Broadcasts cumulative SemanticSearch memory retrievals to all page subscribers.
+func (s *Server) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+	if req.Page == "" {
+		return nil, status.Error(codes.InvalidArgument, errPageRequired)
+	}
+	if req.MessageId == "" {
+		return nil, status.Error(codes.InvalidArgument, errMessageIDRequired)
+	}
+
+	calls := make([]chatbuffer.MemorySearchCall, 0, len(req.Calls))
+	for _, c := range req.Calls {
+		if c == nil {
+			continue
+		}
+		results := make([]chatbuffer.MemorySearchResult, len(c.GetResults()))
+		for j, r := range c.GetResults() {
+			results[j] = chatbuffer.MemorySearchResult{
+				Rank:         int(r.GetRank()),
+				Identifier:   r.GetIdentifier(),
+				Title:        r.GetTitle(),
+				Score:        r.GetScore(),
+				ChunkText:    r.GetChunkText(),
+				HeadingPath:  append([]string(nil), r.GetHeadingPath()...),
+				HeadingSlug:  r.GetHeadingSlug(),
+				ChunkOrdinal: int(r.GetChunkOrdinal()),
+				ChunkCount:   int(r.GetChunkCount()),
+			}
+		}
+		var indexReady *bool
+		if c.IndexReady != nil {
+			v := *c.IndexReady
+			indexReady = &v
+		}
+		calls = append(calls, chatbuffer.MemorySearchCall{
+			ToolCallID: c.GetToolCallId(),
+			ToolName:   c.GetToolName(),
+			Query:      c.GetQuery(),
+			Results:    results,
+			IndexReady: indexReady,
+			IsError:    c.GetIsError(),
+			Error:      c.GetError(),
+		})
+	}
+	s.chatBufferManager.NotifyMemories(req.Page, chatbuffer.MemoriesEvent{
+		MessageID: req.MessageId,
+		Calls:     calls,
+	})
+	return &apiv1.SendMemoriesNotificationResponse{}, nil
 }
 
 // SendTurnStatus implements the SendTurnStatus RPC.

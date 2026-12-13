@@ -211,6 +211,25 @@ var _ = Describe("AgentRunEndpoint", func() {
 							{Content: "Read page", Status: "completed", Priority: "high"},
 						},
 					})
+					mgr.NotifyMemories("home", chatbuffer.MemoriesEvent{
+						MessageID: msgID,
+						Calls: []chatbuffer.MemorySearchCall{
+							{
+								ToolCallID: "tc-mem",
+								ToolName:   "api_v1_SearchService_SemanticSearch",
+								Query:      "summary context",
+								Results: []chatbuffer.MemorySearchResult{
+									{
+										Rank:       1,
+										Identifier: "home",
+										Title:      "Home",
+										Score:      0.95,
+										ChunkText:  "Welcome home.",
+									},
+								},
+							},
+						},
+					})
 					mgr.NotifyTurnStatusWithOutcome("home", false, agui.RunStatusSuccess)
 				}()
 
@@ -300,6 +319,16 @@ var _ = Describe("AgentRunEndpoint", func() {
 				var found bool
 				for _, e := range events {
 					if e.Type == agui.EventTypeActivitySnapshot && e.StringField("activityType") == "PLAN" {
+						found = true
+					}
+				}
+				Expect(found).To(BeTrue())
+			})
+
+			It("should emit ACTIVITY_SNAPSHOT with activityType memories_injected", func() {
+				var found bool
+				for _, e := range events {
+					if e.Type == agui.EventTypeActivitySnapshot && e.StringField("activityType") == "memories_injected" {
 						found = true
 					}
 				}

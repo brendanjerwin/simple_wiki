@@ -19,6 +19,7 @@ const (
 	maxRunInputBytes      = 2 * 1024 * 1024
 	stepNameAgentTurn     = "agent_turn"
 	activityTypePlan      = "PLAN"
+	activityTypeMemories  = "memories_injected"
 	activityTypeBGTask    = "BACKGROUND_TASK"
 	errCodeAgentError     = "AGENT_ERROR"
 	toolStatusCompleted   = "completed"
@@ -220,6 +221,8 @@ func (e *AgentRunEndpoint) handleBufferEvent(sse *agui.SSEWriter, st *runStreamS
 		return handleToolCallEvent(sse, st, event.ToolCall)
 	case chatbuffer.EventTypePlan:
 		return handlePlanEvent(sse, event.Plan)
+	case chatbuffer.EventTypeMemories:
+		return handleMemoriesEvent(sse, event.Memories)
 	case chatbuffer.EventTypeBackgroundTask:
 		return handleBackgroundTaskEvent(sse, event.BackgroundTask)
 	case chatbuffer.EventTypePermissionRequest:
@@ -375,6 +378,23 @@ func handlePlanEvent(sse *agui.SSEWriter, plan *chatbuffer.PlanEvent) bool {
 		MessageID:    plan.MessageID,
 		ActivityType: activityTypePlan,
 		Content:      map[string]any{"entries": plan.Entries},
+		Replace:      true,
+	}) != nil
+}
+
+func handleMemoriesEvent(sse *agui.SSEWriter, memories *chatbuffer.MemoriesEvent) bool {
+	if memories == nil {
+		return false
+	}
+	calls := memories.Calls
+	if calls == nil {
+		calls = []chatbuffer.MemorySearchCall{}
+	}
+	return sse.WriteEvent(agui.ActivitySnapshotEvent{
+		Type:         agui.EventTypeActivitySnapshot,
+		MessageID:    memories.MessageID,
+		ActivityType: activityTypeMemories,
+		Content:      map[string]any{"calls": calls},
 		Replace:      true,
 	}) != nil
 }
