@@ -192,6 +192,7 @@ describe('PageChatPanel', () => {
         edited: false,
         toolCalls: [],
         plan: [],
+        memories: [],
         backgroundTask: null,
         sequence: 0n,
       };
@@ -654,6 +655,7 @@ describe('PageChatPanel', () => {
         edited: false,
         toolCalls: [],
         plan: [],
+        memories: [],
         sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('msg-1', msgState);
@@ -842,6 +844,7 @@ describe('PageChatPanel', () => {
         edited: false,
         toolCalls: [],
         plan: [],
+        memories: [],
         sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('edit-msg', msgState);
@@ -1257,6 +1260,7 @@ describe('PageChatPanel', () => {
         edited: false,
         toolCalls: [],
         plan: [],
+        memories: [],
         sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('tc-msg', msgState);
@@ -1477,6 +1481,7 @@ describe('PageChatPanel', () => {
           { toolCallId: 'tc-b', title: 'Execute', status: 'in_progress', kind: 'execute', detail: '', completedAtMs: null, startedAtMs: 0 },
         ],
         plan: [],
+        memories: [],
         backgroundTask: null,
         sequence: 0n,
       };
@@ -1513,6 +1518,7 @@ describe('PageChatPanel', () => {
         edited: false,
         toolCalls: [],
         plan: [],
+        memories: [],
         sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('stream-msg', msgState);
@@ -2174,6 +2180,7 @@ describe('PageChatPanel stream methods', () => {
           edited: false,
           toolCalls: [],
           plan: [],
+          memories: [],
           sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
@@ -2216,6 +2223,7 @@ describe('PageChatPanel stream methods', () => {
           edited: false,
           toolCalls: [],
           plan: [],
+          memories: [],
           sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
@@ -2291,6 +2299,7 @@ describe('PageChatPanel stream methods', () => {
           edited: false,
           toolCalls: [],
           plan: [],
+          memories: [],
           sequence: 0n,
         };
         el.messages = [msgState];
@@ -2349,6 +2358,7 @@ describe('PageChatPanel stream methods', () => {
           edited: false,
           toolCalls: [],
           plan: [],
+          memories: [],
           sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
@@ -2406,6 +2416,7 @@ describe('PageChatPanel stream methods', () => {
           edited: false,
           toolCalls: [],
           plan: [],
+          memories: [],
           sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
@@ -2446,6 +2457,72 @@ describe('PageChatPanel stream methods', () => {
       it('should map priority from the plan entries', () => {
         expect(el.messages[0]!.plan[0]!.priority).to.equal('high');
         expect(el.messages[0]!.plan[2]!.priority).to.equal('medium');
+      });
+    });
+
+    describe('when event is memories', () => {
+      beforeEach(async () => {
+        const msgState: ChatMessageState = {
+          id: 'mem-evt-msg',
+          sender: Sender.ASSISTANT,
+          content: 'Found it',
+          renderedHtml: '<p>Found it</p>',
+          timestamp: new Date(),
+          senderName: 'TestPersona',
+          agentDisplayName: '',
+          systemEvent: false,
+          replyToId: '',
+          reactions: [],
+          edited: false,
+          toolCalls: [],
+          plan: [],
+          memories: [],
+          sequence: 0n,
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
+        (el as any).messagesById.set('mem-evt-msg', msgState);
+        el.messages = [msgState];
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleChatEvent({
+          event: {
+            case: 'memories',
+            value: {
+              messageId: 'mem-evt-msg',
+              calls: [
+                {
+                  toolCallId: 'tc-sem-1',
+                  toolName: 'api_v1_SearchService_SemanticSearch',
+                  query: 'where are batteries',
+                  indexReady: true,
+                  isError: false,
+                  error: '',
+                  results: [
+                    {
+                      rank: 1,
+                      identifier: 'household_batteries',
+                      title: 'Household Batteries',
+                      score: 0.89,
+                      chunkText: 'Kitchen junk drawer.',
+                      headingPath: ['Storage'],
+                      headingSlug: 'storage',
+                      chunkOrdinal: 0,
+                      chunkCount: 1,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        await el.updateComplete;
+      });
+
+      it('should attach the memories calls to the message', () => {
+        expect(el.messages[0]!.memories).to.have.length(1);
+        expect(el.messages[0]!.memories[0]!.query).to.equal('where are batteries');
+        expect(el.messages[0]!.memories[0]!.indexReady).to.equal(true);
+        expect(el.messages[0]!.memories[0]!.results[0]!.chunkText).to.equal('Kitchen junk drawer.');
       });
     });
 
@@ -4053,11 +4130,31 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private markdownRenderer for testing
         (el as any).markdownRenderer = { renderMarkdown: stub().resolves('<p>Done</p>') };
 
-        // Tool call & plan arrive before addMessage finishes inserting msg-race
+        // Tool call, plan, & memories arrive before addMessage finishes inserting msg-race
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
         await (el as any).updateToolCall('msg-race', 'tc-1', 'GetFrontmatter', 'in_progress', 'read', 'pantry_inventory');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
         (el as any).updatePlan('msg-race', [{ content: 'Check inventory', status: 'in_progress', priority: 'high' }]);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+        (el as any).updateMemories('msg-race', [{
+          toolCallId: 'tc-sem-race',
+          toolName: 'api_v1_SearchService_SemanticSearch',
+          query: 'pantry items',
+          indexReady: true,
+          isError: false,
+          error: '',
+          results: [{
+            rank: 1,
+            identifier: 'pantry_inventory',
+            title: 'Pantry Inventory',
+            score: 0.92,
+            chunkText: 'Pasta is on shelf 2.',
+            headingPath: ['Pantry'],
+            headingSlug: 'pantry',
+            chunkOrdinal: 0,
+            chunkCount: 1,
+          }],
+        }]);
 
         const msg = create(ChatMessageSchema, {
           id: 'msg-race',
@@ -4089,6 +4186,52 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
       it('should attach buffered plan entries and preserve them across duplicate message replays', () => {
         expect(el.messages[0]?.plan).to.have.lengthOf(1);
         expect(el.messages[0]?.plan[0]?.content).to.equal('Check inventory');
+      });
+
+      it('should attach buffered memories and preserve them across duplicate message replays', () => {
+        expect(el.messages[0]?.memories).to.have.lengthOf(1);
+        expect(el.messages[0]?.memories[0]?.query).to.equal('pantry items');
+        expect(el.messages[0]?.memories[0]?.results[0]?.chunkText).to.equal('Pasta is on shelf 2.');
+      });
+
+      describe('when clearVisibleChat or page navigation occurs with buffered memories', () => {
+        let pendingSizeAfterClear: number;
+        let pendingSizeAfterPageChange: number;
+
+        beforeEach(async () => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private state for testing
+          const pendingMap = (el as any).pendingMemoriesByMsgId as Map<string, unknown[]>;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+          (el as any).updateMemories('msg-unattached', [{
+            toolCallId: 'tc-pending',
+            toolName: 'api_v1_SearchService_SemanticSearch',
+            query: 'pending',
+            isError: false,
+            error: '',
+            results: [],
+          }]);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          (el as any).clearVisibleChat();
+          pendingSizeAfterClear = pendingMap.size;
+
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          (el as any).updateMemories('msg-unattached-2', [{
+            toolCallId: 'tc-pending-2',
+            toolName: 'api_v1_SearchService_SemanticSearch',
+            query: 'pending 2',
+            isError: false,
+            error: '',
+            results: [],
+          }]);
+          el.page = 'other-page';
+          await el.updateComplete;
+          pendingSizeAfterPageChange = pendingMap.size;
+        });
+
+        it('should clear pending buffered memories on clearVisibleChat and page change', () => {
+          expect(pendingSizeAfterClear).to.equal(0);
+          expect(pendingSizeAfterPageChange).to.equal(0);
+        });
       });
     });
   });

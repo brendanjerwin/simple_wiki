@@ -3,7 +3,7 @@ import { property, state } from 'lit/decorators.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { colorCSS, typographyCSS } from './shared-styles.js';
 import { Sender } from '../gen/api/v1/chat_pb.js';
-import type { ToolCallState, PlanEntryState, BackgroundTaskState } from './page-chat-panel.js';
+import type { ToolCallState, PlanEntryState, BackgroundTaskState, MemorySearchCallState, MemorySearchResultState } from './page-chat-panel.js';
 export interface ReactionGroup {
  emoji: string;
  reactors: string[];
@@ -291,6 +291,188 @@ export class ChatMessageBubble extends LitElement {
         margin-bottom: 0;
       }
 
+      /* Collapsible per-turn SemanticSearch memories disclosure */
+      .memories-disclosure {
+        margin-bottom: 6px;
+        border-left: 2px solid var(--color-border-default);
+        padding-left: 8px;
+        font-size: 0.78rem;
+        color: var(--color-text-muted);
+      }
+
+      .memories-summary {
+        cursor: pointer;
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: var(--color-text-muted);
+        user-select: none;
+        line-height: 1.4;
+      }
+
+      .memories-summary:hover {
+        color: var(--color-text-primary);
+      }
+
+      .memories-label {
+        color: var(--color-text-primary);
+        font-weight: 500;
+      }
+
+      .memories-preview {
+        color: var(--color-text-muted);
+        font-weight: 400;
+      }
+
+      .memories-body {
+        margin-top: 6px;
+        padding-right: 4px;
+        padding-bottom: 4px;
+        max-height: 360px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .memories-disclosure[open] {
+        margin-bottom: 10px;
+      }
+
+      .memory-call {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .memory-call-header {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: 0.72rem;
+        color: var(--color-text-muted);
+      }
+
+      .memory-query {
+        font-family: monospace;
+        font-size: 0.7rem;
+        color: var(--color-text-link);
+        background: var(--color-surface-sunken);
+        border: 1px solid var(--color-border-subtle);
+        border-radius: 4px;
+        padding: 1px 5px;
+        word-break: break-word;
+      }
+
+      .memory-badge {
+        font-family: monospace;
+        font-size: 0.65rem;
+        color: var(--color-text-muted);
+        background: var(--color-surface-sunken);
+        border: 1px solid var(--color-border-subtle);
+        border-radius: 8px;
+        padding: 1px 6px;
+      }
+
+      .memory-badge.warn {
+        color: var(--color-warning);
+        border-color: var(--color-warning);
+        background: var(--color-warning-bg);
+      }
+
+      .memory-error {
+        color: var(--color-error-text);
+        background: var(--color-error-bg);
+        border: 1px solid var(--color-error);
+        border-radius: 4px;
+        padding: 5px 8px;
+        font-family: monospace;
+        font-size: 0.7rem;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .memory-empty {
+        color: var(--color-text-muted);
+        font-style: italic;
+        font-size: 0.74rem;
+      }
+
+      .memory-hit {
+        background: rgba(0, 0, 0, 0.18);
+        border: 1px solid var(--color-border-subtle);
+        border-radius: 6px;
+        padding: 6px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .memory-hit-meta {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+        font-size: 0.72rem;
+      }
+
+      .memory-rank {
+        font-family: monospace;
+        font-weight: 600;
+        color: var(--color-text-link);
+      }
+
+      .memory-title {
+        font-weight: 600;
+        color: var(--color-text-primary);
+        text-decoration: none;
+      }
+
+      a.memory-title:hover {
+        color: var(--color-text-link);
+        text-decoration: underline;
+      }
+
+      .memory-id {
+        font-family: monospace;
+        font-size: 0.65rem;
+        color: var(--color-text-muted);
+        background: var(--color-surface-sunken);
+        border: 1px solid var(--color-border-subtle);
+        border-radius: 3px;
+        padding: 0 4px;
+      }
+
+      .memory-path {
+        font-size: 0.68rem;
+        color: var(--color-text-muted);
+      }
+
+      .memory-chunk-pos {
+        font-family: monospace;
+        font-size: 0.65rem;
+        color: var(--color-text-muted);
+      }
+
+      .memory-score {
+        margin-left: auto;
+        font-family: monospace;
+        font-size: 0.68rem;
+        color: var(--color-success);
+      }
+
+      .memory-chunk {
+        margin: 0;
+        font-size: 0.74rem;
+        line-height: 1.45;
+        color: var(--color-text-primary);
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: var(--color-surface-sunken);
+        border-radius: 4px;
+        padding: 6px 8px;
+      }
+
       .tool-call-pill .kind-glyph {
         font-size: 0.9rem;
       }
@@ -509,6 +691,9 @@ export class ChatMessageBubble extends LitElement {
  declare backgroundTask: BackgroundTaskState | null;
  @property({ attribute: false })
  declare plan: PlanEntryState[];
+
+ @property({ attribute: false })
+ declare memories: MemorySearchCallState[];
  @state()
  private declare _nowMs: number;
 
@@ -533,6 +718,7 @@ export class ChatMessageBubble extends LitElement {
   this.reactions = [];
   this.toolCalls = [];
   this.plan = [];
+  this.memories = [];
   this._nowMs = Date.now();
   this._expandedToolCallIds = new Set();
   this.backgroundTask = null;
@@ -615,6 +801,7 @@ export class ChatMessageBubble extends LitElement {
     ? html`<div class="sender-name">${this.senderName}</div>`
     : nothing}
         ${this._renderReasoningChannel(reasoningHtml, isStreamingReasoningOnly)}
+        ${this._renderMemoriesDisclosure()}
         ${showBodyContent
     ? html`<div class="content">
             ${bodyHtml
@@ -694,13 +881,20 @@ export class ChatMessageBubble extends LitElement {
  private _renderToolCalls() {
   if (this.toolCalls.length === 0) return nothing;
 
-  // Suppress tool calls that have been promoted to background tasks —
-  // the background task card renders instead, so showing both is redundant.
-  const promotedIds = new Set<string>();
+  // Suppress tool calls that have been promoted to background tasks or
+  // surfaced in the dedicated Memories disclosure so showing both is avoided.
+  const suppressedIds = new Set<string>();
   if (this.backgroundTask) {
-   promotedIds.add(this.backgroundTask.toolCallId);
+   suppressedIds.add(this.backgroundTask.toolCallId);
   }
-  const visible = this.toolCalls.filter((tc) => !promotedIds.has(tc.toolCallId));
+  if (this.memories) {
+   for (const call of this.memories) {
+    if (call.toolCallId) {
+     suppressedIds.add(call.toolCallId);
+    }
+   }
+  }
+  const visible = this.toolCalls.filter((tc) => !suppressedIds.has(tc.toolCallId));
   if (visible.length === 0) return nothing;
 
   return html`
@@ -941,6 +1135,138 @@ export class ChatMessageBubble extends LitElement {
         <summary class="reasoning-summary">${label}</summary>
         <div class="reasoning-body">
           ${extractedHtml ? unsafeHTML(extractedHtml) : html`${this.reasoning}`}
+        </div>
+      </details>
+    `;
+  }
+
+  private _truncateMemoryPreview(text: string, maxChars: number): string {
+   const clean = text.replaceAll(/\s+/g, ' ').trim();
+   if (clean.length <= maxChars) return clean;
+   let cut = clean.slice(0, maxChars);
+   const lastSpace = cut.lastIndexOf(' ');
+   if (lastSpace > Math.floor(maxChars * 0.6)) {
+    cut = cut.slice(0, lastSpace);
+   }
+   return cut.replace(/[\s([{"',;:–—-]+$/, '') + '…';
+  }
+
+  private _memoriesSummaryLabel(calls: MemorySearchCallState[], totalHits: number, anyError: boolean): string {
+   const resultsWord = totalHits === 1 ? 'result' : 'results';
+   if (calls.length > 1) {
+    return `🧠 Memories (${calls.length} searches · ${totalHits} ${resultsWord})`;
+   }
+   if (anyError && totalHits === 0) {
+    return '🧠 Memories (error)';
+   }
+   return `🧠 Memories (${totalHits} ${resultsWord})`;
+  }
+
+  private _memoriesSummaryPreview(calls: MemorySearchCallState[], anyError: boolean): string {
+   const previewParts: string[] = [];
+   const firstCall = calls[0];
+   if (firstCall?.query) {
+    previewParts.push(`"${this._truncateMemoryPreview(firstCall.query, 40)}"`);
+   }
+   const firstHit = calls.flatMap((c) => c.results)[0];
+   if (firstHit) {
+    const hitTitle = firstHit.title || firstHit.identifier || 'result';
+    const snippet = this._truncateMemoryPreview(firstHit.chunkText, 55);
+    previewParts.push(`#${firstHit.rank} ${hitTitle}${snippet ? `: ${snippet}` : ''}`);
+   } else if (anyError) {
+    const errCall = calls.find((c) => c.error || c.isError);
+    if (errCall?.error) {
+     previewParts.push(this._truncateMemoryPreview(errCall.error, 60));
+    }
+   }
+   return previewParts.length > 0 ? ` — ${previewParts.join(' · ')}` : '';
+  }
+
+  private _renderMemoryHit(hit: MemorySearchResultState) {
+   const titleText = hit.title || hit.identifier || '(untitled)';
+   let pageHref = '';
+   if (hit.identifier) {
+    pageHref = hit.headingSlug
+     ? `/${encodeURIComponent(hit.identifier)}#${encodeURIComponent(hit.headingSlug)}`
+     : `/${encodeURIComponent(hit.identifier)}`;
+   }
+   const scoreText = Number.isFinite(hit.score) ? `score ${hit.score.toFixed(3)}` : '';
+
+   return html`
+      <div class="memory-hit">
+        <div class="memory-hit-meta">
+          <span class="memory-rank">#${hit.rank}</span>
+          ${pageHref
+     ? html`<a class="memory-title" href=${pageHref}>${titleText}</a>`
+     : html`<span class="memory-title">${titleText}</span>`}
+          ${hit.identifier
+     ? html`<code class="memory-id">${hit.identifier}</code>`
+     : nothing}
+          ${hit.headingPath.length > 0
+     ? html`<span class="memory-path">${hit.headingPath.join(' › ')}</span>`
+     : nothing}
+          ${hit.chunkCount > 1
+     ? html`<span class="memory-chunk-pos">${hit.chunkOrdinal + 1}/${hit.chunkCount}</span>`
+     : nothing}
+          ${scoreText
+     ? html`<span class="memory-score">${scoreText}</span>`
+     : nothing}
+        </div>
+        <div class="memory-chunk">${hit.chunkText}</div>
+      </div>
+    `;
+  }
+
+  private _renderMemoryCall(call: MemorySearchCallState) {
+   const hits = call.results;
+   const hasError = call.isError || Boolean(call.error);
+   const countLabel = hasError && hits.length === 0
+    ? 'error'
+    : `${hits.length} ${hits.length === 1 ? 'result' : 'results'}`;
+
+   return html`
+      <div class="memory-call">
+        <div class="memory-call-header">
+          <span>Query:</span>
+          <code class="memory-query">${call.query || '(empty query)'}</code>
+          <span class="memory-badge">${countLabel}</span>
+          ${call.indexReady === false
+     ? html`<span class="memory-badge warn">index backfilling</span>`
+     : nothing}
+        </div>
+        ${this._renderMemoryCallBody(call, hasError)}
+      </div>
+    `;
+  }
+
+  private _renderMemoryCallBody(call: MemorySearchCallState, hasError: boolean) {
+   if (hasError) {
+    return html`<div class="memory-error">${call.error || 'SemanticSearch failed'}</div>`;
+   }
+   if (call.results.length === 0) {
+    return html`<div class="memory-empty">No matching memory chunks returned.</div>`;
+   }
+   return call.results.map((hit) => this._renderMemoryHit(hit));
+  }
+
+  private _renderMemoriesDisclosure() {
+   if (!this.memories || this.memories.length === 0) return nothing;
+
+   const calls = this.memories;
+   const totalHits = calls.reduce((acc, c) => acc + c.results.length, 0);
+   const anyError = calls.some((c) => c.isError || Boolean(c.error));
+   const label = this._memoriesSummaryLabel(calls, totalHits, anyError);
+   const preview = this._memoriesSummaryPreview(calls, anyError);
+
+   return html`
+      <details class="memories-disclosure">
+        <summary class="memories-summary">
+          <span class="memories-label">${label}</span>${preview
+    ? html`<span class="memories-preview">${preview}</span>`
+    : nothing}
+        </summary>
+        <div class="memories-body">
+          ${calls.map((call) => this._renderMemoryCall(call))}
         </div>
       </details>
     `;

@@ -278,5 +278,171 @@ test.describe('Chat Panel', () => {
       await expect(emptyState).toContainText('Send a message');
     });
   });
+
+  test.describe('Memories injected disclosure', () => {
+    const testPage = 'home';
+
+    test.beforeEach(async ({ page }) => {
+      await page.request.post('/api.v1.ChatService/ClearChat', {
+        data: { page: testPage },
+      });
+      await navigateAndWait(page);
+    });
+
+    test.afterEach(async ({ page }) => {
+      await page.request.post('/api.v1.ChatService/ClearChat', {
+        data: { page: testPage },
+      });
+    });
+
+    test('should stream, accumulate, expand, and replay per-turn SemanticSearch memories while omitting turns without searches', async ({ page }) => {
+      const subscribeReady = page.waitForRequest(
+        (req) => req.url().includes('SubscribeChat'),
+        { timeout: REQUEST_TIMEOUT_MS },
+      );
+      await openChatPanel(page);
+      await subscribeReady;
+
+      const longChunk =
+        'AA and AAA alkaline batteries live in the kitchen junk drawer next to the flashlight. ' +
+        'Rechargeable NiMH cells and the smart charger are kept in the top organizer bin so they are easy to grab during a power outage.';
+
+      // Turn 1: assistant turn with thinking, two SemanticSearch calls, and one regular ReadPage tool.
+      const reply1Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
+        data: {
+          page: testPage,
+          content:
+            '<details><summary>Thinking...</summary>\n\nChecking household storage notes.\n\n</details>\n\n' +
+            'AA and AAA batteries are in the **kitchen junk drawer**, and spare 9V batteries are in **bin B3** in the garage.',
+        },
+      });
+      expect(reply1Resp.ok()).toBe(true);
+      const reply1Body = (await reply1Resp.json()) as { messageId: string };
+      const msg1Id = reply1Body.messageId;
+
+      await page.request.post('/api.v1.ChatService/SendToolCallNotification', {
+        data: {
+          page: testPage,
+          messageId: msg1Id,
+          toolCallId: 'tc-sem-1',
+          title: 'mcp',
+          status: 'completed',
+          kind: 'other',
+          detail: 'wiki_api_v1_SearchService_SemanticSearch',
+        },
+      });
+      await page.request.post('/api.v1.ChatService/SendToolCallNotification', {
+        data: {
+          page: testPage,
+          messageId: msg1Id,
+          toolCallId: 'tc-read-1',
+          title: 'ReadPage',
+          status: 'completed',
+          kind: 'read',
+          detail: 'household_batteries',
+        },
+      });
+
+      const call1 = {
+        toolCallId: 'tc-sem-1',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'where are spare batteries stored',
+        indexReady: true,
+        results: [
+          {
+            rank: 1,
+            identifier: 'household_batteries',
+            title: 'Household Batteries',
+            score: 0.874,
+            chunkText: longChunk,
+            headingPath: ['Storage', 'Batteries'],
+            headingSlug: 'batteries',
+            chunkOrdinal: 0,
+            chunkCount: 2,
+          },
+        ],
+      };
+      const call2 = {
+        toolCallId: 'tc-sem-2',
+        toolName: 'api_v1_SearchService_SemanticSearch',
+        query: 'spare 9V smoke detector batteries',
+        indexReady: true,
+        results: [
+          {
+            rank: 1,
+            identifier: 'garage_organizer',
+            title: 'Garage Organizer',
+            score: 0.612,
+            chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
+            headingPath: ['Garage', 'West Shelf'],
+            headingSlug: 'west-shelf',
+            chunkOrdinal: 1,
+            chunkCount: 3,
+          },
+        ],
+      };
+
+      // Emit first snapshot, then cumulative second snapshot with both searches.
+      const mem1Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
+        data: { page: testPage, messageId: msg1Id, calls: [call1] },
+      });
+      expect(mem1Resp.ok()).toBe(true);
+
+      const mem2Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
+        data: { page: testPage, messageId: msg1Id, calls: [call1, call2] },
+      });
+      expect(mem2Resp.ok()).toBe(true);
+
+      // Turn 2: assistant turn with no SemanticSearch — must show no Memories disclosure.
+      const reply2Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
+        data: {
+          page: testPage,
+          content: 'Sure thing, let me know if you need anything else.',
+        },
+      });
+      expect(reply2Resp.ok()).toBe(true);
+      const reply2Body = (await reply2Resp.json()) as { messageId: string };
+      const msg2Id = reply2Body.messageId;
+
+      const bubble1 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"]`);
+      const bubble2 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg2Id}"]`);
+      await expect(bubble1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(bubble2).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+
+      // Turn 1 disclosure exists, starts collapsed, and shows accumulated counts.
+      const disclosure = bubble1.locator('.memories-disclosure');
+      await expect(disclosure).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(disclosure).not.toHaveAttribute('open', '');
+      await expect(disclosure.locator('.memories-label')).toContainText('Memories (2 searches · 2 results)');
+
+      // Generic tool pill remains for ReadPage, while SemanticSearch is not duplicated.
+      await expect(bubble1.locator('.tool-call-pill')).toHaveCount(1);
+      await expect(bubble1.locator('.tool-call-pill')).toHaveAttribute('title', /ReadPage/);
+
+      // Turn 2 without searches renders nothing.
+      await expect(bubble2.locator('.memories-disclosure')).toHaveCount(0);
+
+      // Expand disclosure and verify queries, provenance metadata, and verbatim chunk text.
+      await disclosure.locator('.memories-summary').click();
+      await expect(disclosure).toHaveAttribute('open', '');
+      await expect(disclosure.locator('.memory-call')).toHaveCount(2);
+      await expect(disclosure.locator('.memory-query').nth(0)).toHaveText('where are spare batteries stored');
+      await expect(disclosure.locator('.memory-query').nth(1)).toHaveText('spare 9V smoke detector batteries');
+      await expect(disclosure.locator('.memory-title').nth(0)).toHaveText('Household Batteries');
+      await expect(disclosure.locator('.memory-title').nth(0)).toHaveAttribute('href', '/household_batteries#batteries');
+      await expect(disclosure.locator('.memory-id').nth(0)).toHaveText('household_batteries');
+      await expect(disclosure.locator('.memory-score').nth(0)).toHaveText('score 0.874');
+      await expect(disclosure.locator('.memory-chunk').nth(0)).toHaveText(longChunk);
+
+      // Reload the page to confirm chatbuffer replay restores the Memories disclosure.
+      await page.reload();
+      await expect(page.locator('#rendered')).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel .panel.open')).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      const replayedDisclosure = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"] .memories-disclosure`);
+      await expect(replayedDisclosure).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(replayedDisclosure).not.toHaveAttribute('open', '');
+      await expect(replayedDisclosure.locator('.memories-label')).toContainText('Memories (2 searches · 2 results)');
+    });
+  });
 });
 

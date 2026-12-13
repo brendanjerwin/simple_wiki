@@ -35,6 +35,7 @@ const sampleMessages: ChatMessageState[] = [
     edited: false,
     toolCalls: [],
     plan: [],
+    memories: [],
     sequence: 1n,
   },
   {
@@ -51,6 +52,7 @@ const sampleMessages: ChatMessageState[] = [
     edited: false,
     toolCalls: [],
     plan: [],
+    memories: [],
     sequence: 2n,
   },
   {
@@ -67,6 +69,7 @@ const sampleMessages: ChatMessageState[] = [
     edited: false,
     toolCalls: [],
     plan: [],
+    memories: [],
     sequence: 3n,
   },
   {
@@ -83,6 +86,7 @@ const sampleMessages: ChatMessageState[] = [
     edited: true,
     toolCalls: [],
     plan: [],
+    memories: [],
     sequence: 4n,
   },
 ];

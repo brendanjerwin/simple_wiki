@@ -90,6 +90,14 @@ As the assistant invokes tools, each one appears in the message it belongs to:
 - **Reasoning channel** — when an agent streams thinking/reasoning blocks, they
   are surfaced in a dedicated collapsible **💭 Reasoning** section above the
   final answer instead of cluttering the main message body.
+- **Memories injected disclosure** — when an agent invokes
+  `SearchService.SemanticSearch` during a turn, a collapsed-by-default
+  **🧠 Memories** disclosure appears above the answer listing each search
+  query, result count, and every returned chunk's rank, page title/link,
+  page identifier, heading path, similarity score, and full untruncated chunk
+  text actually handed to the model in that turn (never re-queried). Multiple
+  searches in one turn accumulate into the single disclosure; turns without a
+  semantic search show nothing.
 - **Live agent state drawer** — when the page has persisted memory in
   `agent.chat_context` (goals, pending items, conversation summary, or key
   context), a **State** pill appears in the chat panel header to inspect it on
@@ -149,6 +157,11 @@ page. Any agent driven through the wiki pool surfaces them automatically:
 - ACP `plan` notifications are forwarded as a structured plan attached to the
   current assistant message — not flattened into the message text — so the UI can
   render the live checklist above.
+- Completed `SearchService.SemanticSearch` tool results (including direct MCP
+  names, omp-normalized names, and Pi `mcp` proxy envelopes) are parsed
+  untruncated by the pool daemon and attached to the assistant message via
+  `SendMemoriesNotification` so the chat panel renders the exact injected
+  chunks without truncating them to the generic tool-call payload limit.
 
 ACP has no concept of sub-agents; an agent's own delegated work appears in the
 stream as ordinary tool calls, rendered like any other.
@@ -177,7 +190,8 @@ identity middleware as `/mcp` and the gRPC API:
   final `STATE_SNAPSHOT` (reflecting the page's `agent.chat_context`),
   `STEP_STARTED`/`STEP_FINISHED`, `TEXT_MESSAGE_START`/`CONTENT`/`END`
   (incremental deltas), `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`,
-  `ACTIVITY_SNAPSHOT` (execution plans and background tasks), and terminal
+  `ACTIVITY_SNAPSHOT` (execution plans, background tasks, and
+  `memories_injected` payloads), and terminal
   `RUN_FINISHED` (`success`, `interrupt`, or `cancelled`) or `RUN_ERROR`.
 - **Cancellation**: Closing/aborting the HTTP request cancels the in-flight
   agent turn on that page.
