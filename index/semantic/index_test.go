@@ -390,14 +390,34 @@ var _ = Describe("SemanticIndex", func() {
 				reader.setMarkdownError("broken_page", errors.New("disk read failed"))
 				store.DeleteErr = semantic.ErrUpstreamUnavailable
 
-				stats, err = idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"keep", "opted", "broken_page", ""})
+				stats, err = idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"keep", "opted", "broken_page"})
 			})
 
 			It("should queue the newly opted-out page for cleanup and record read and orphan delete error counts", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stats.PagesToIndex).To(ConsistOf(wikipage.PageIdentifier("opted")))
-				Expect(stats.PageReadErrors).To(Equal(2))
+				Expect(stats.PageReadErrors).To(Equal(1))
 				Expect(stats.OrphanDeleteErrors).To(Equal(1))
+				Expect(stats.SkippedInvalidIdentifiers).To(BeEmpty())
+			})
+		})
+
+		When("reconciliation receives identifiers that cannot be normalized", func() {
+			var (
+				stats semantic.BackfillStats
+				err   error
+			)
+
+			BeforeEach(func() {
+				reader.setPage("keep", wikipage.FrontMatter{"title": "Keep"}, "# Keep\n\nBody")
+				stats, err = idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"keep", "", "-"})
+			})
+
+			It("should name them instead of counting read errors", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stats.SkippedInvalidIdentifiers).To(ConsistOf(wikipage.PageIdentifier(""), wikipage.PageIdentifier("-")))
+				Expect(stats.PageReadErrors).To(Equal(0))
+				Expect(stats.PagesToIndex).To(ConsistOf(wikipage.PageIdentifier("keep")))
 			})
 		})
 

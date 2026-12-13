@@ -131,7 +131,7 @@ var _ = Describe("Site error handling", func() {
 title = "Test Page"
 +++
 test content`
-				fileErr := os.WriteFile(pagePath, []byte(content), 0644)
+				fileErr := os.WriteFile(pagePath, []byte(content), 0o644)
 				Expect(fileErr).NotTo(HaveOccurred())
 			})
 
@@ -185,9 +185,7 @@ test content`
 	})
 
 	Describe("savePageAndIndex", func() {
-		var (
-			page *wikipage.Page
-		)
+		var page *wikipage.Page
 
 		BeforeEach(func() {
 			page = &wikipage.Page{
@@ -308,7 +306,7 @@ test content`
 identifier = "test"
 +++
 # Test Content`
-				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0644)
+				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0o644)
 				Expect(fileErr).NotTo(HaveOccurred())
 
 				// We need to intercept InitializeIndexing after bleve/frontmatter indexes are created
@@ -353,7 +351,7 @@ identifier = "test"
 identifier = "test-callback"
 +++
 # Test Content`
-				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0644)
+				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0o644)
 				Expect(fileErr).NotTo(HaveOccurred())
 
 				// Set up a working job queue coordinator
@@ -426,7 +424,7 @@ identifier = "test-callback"
 identifier = "test-enqueue-fail"
 +++
 # Test Content`
-				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0644)
+				fileErr := os.WriteFile(pagePath, []byte(testPageContent), 0o644)
 				Expect(fileErr).NotTo(HaveOccurred())
 
 				// Set up a working job queue coordinator for indexing
@@ -481,6 +479,39 @@ identifier = "test-enqueue-fail"
 			It("should include the specific error message", func() {
 				Expect(logOutput).To(ContainSubstring("normalization queue full"))
 			})
+		})
+	})
+
+	Describe("InitializeIndexing with unindexable page identifiers", func() {
+		var logOutput string
+
+		BeforeEach(func() {
+			validPath := filepath.Join(tempDir, base32tools.EncodeToBase32("test")+".md")
+			Expect(os.WriteFile(validPath, []byte("+++\nidentifier = \"test\"\ntitle = \"Test Page\"\n+++\n# Test Content"), 0o644)).To(Succeed())
+
+			// Production shape: a page whose file stem is empty (identifier "")
+			// and a legacy page whose identifier is a bare "-".
+			Expect(os.WriteFile(filepath.Join(tempDir, ".md"), nil, 0o644)).To(Succeed())
+			dashPath := filepath.Join(tempDir, base32tools.EncodeToBase32("-")+".md")
+			Expect(os.WriteFile(dashPath, []byte("+++\nidentifier = '-'\n+++\n# {{or .Title .Identifier}}"), 0o644)).To(Succeed())
+
+			Expect(s.InitializeIndexingAndWait(10 * time.Second)).To(Succeed())
+			logOutput = logBuffer.String()
+		})
+
+		It("should not fail an indexing job for an unindexable identifier", func() {
+			Expect(logOutput).NotTo(ContainSubstring("Job execution failed"))
+			Expect(logOutput).NotTo(ContainSubstring("invalid identifier"))
+		})
+
+		It("should name every skipped identifier once", func() {
+			Expect(logOutput).To(ContainSubstring("Skipping 2 unindexable page identifier(s)"))
+			Expect(logOutput).To(ContainSubstring(`""`))
+			Expect(logOutput).To(ContainSubstring(`"-"`))
+		})
+
+		It("should still index the valid page", func() {
+			Expect(s.FrontmatterIndexQueryer.QueryKeyExistence("title")).To(ContainElement(wikipage.PageIdentifier("test")))
 		})
 	})
 })

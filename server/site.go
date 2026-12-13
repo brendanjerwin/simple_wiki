@@ -29,6 +29,7 @@ import (
 	"github.com/brendanjerwin/simple_wiki/templating"
 	"github.com/brendanjerwin/simple_wiki/utils/base32tools"
 	"github.com/brendanjerwin/simple_wiki/utils/goldmarkrenderer"
+	"github.com/brendanjerwin/simple_wiki/wikiidentifiers"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/gin-contrib/sessions/cookie"
@@ -511,15 +512,33 @@ func (s *Site) startInitialIndexing() error {
 		return nil
 	}
 
-	pageIdentifiers := make([]wikipage.PageIdentifier, len(listing.Entries))
-	for i, file := range listing.Entries {
-		pageIdentifiers[i] = wikipage.PageIdentifier(file.Name())
+	pageIdentifiers := make([]wikipage.PageIdentifier, 0, len(listing.Entries))
+	var unindexable []wikipage.PageIdentifier
+	for _, file := range listing.Entries {
+		identifier := wikipage.PageIdentifier(file.Name())
+		if _, mungeErr := wikiidentifiers.MungeIdentifier(string(identifier)); mungeErr != nil {
+			// Legacy pages can carry identifiers that cannot be normalized (an empty
+			// file stem, a bare "-"). Every index implementation rejects those, so
+			// enqueueing them only produces failed jobs at each startup; skip them
+			// once, loudly, instead.
+			unindexable = append(unindexable, identifier)
+			continue
+		}
+		pageIdentifiers = append(pageIdentifiers, identifier)
+	}
+	if len(unindexable) > 0 {
+		s.Logger.Warn("Skipping %d unindexable page identifier(s): %q", len(unindexable), unindexable)
+	}
+	if len(pageIdentifiers) == 0 {
+		s.Logger.Info("No indexable pages found to index.")
+		s.markFrontmatterReady()
+		return nil
 	}
 
 	if err := s.IndexCoordinator.BulkEnqueuePagesWithCompletion(pageIdentifiers, index.Add, s.onInitialIndexingComplete); err != nil {
 		s.Logger.Error("Failed to enqueue bulk indexing jobs: %v", err)
 	}
-	s.Logger.Info("Background indexing started for %d pages. Application is ready.", len(listing.Entries))
+	s.Logger.Info("Background indexing started for %d pages. Application is ready.", len(pageIdentifiers))
 
 	s.logHistoryIndexPlaceholder()
 	return nil
