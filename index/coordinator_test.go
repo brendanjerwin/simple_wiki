@@ -378,7 +378,10 @@ var _ = Describe("IndexCoordinator", func() {
 			It("should index frontmatter and bleve without blindly re-embedding semantic pages", func() {
 				Expect(bulkErr).NotTo(HaveOccurred())
 				Expect(frontmatterMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("b1"), wikipage.PageIdentifier("b2")))
-				Expect(bleveMock.AddCalled()).To(ConsistOf(wikipage.PageIdentifier("b1"), wikipage.PageIdentifier("b2")))
+				// The completion callback tracks the frontmatter queue only: the bleve jobs
+				// are enqueued alongside it and can still be pending when doneCh closes, so
+				// wait on the bleve queue rather than sampling it once.
+				Eventually(bleveMock.AddCalled).Should(ConsistOf(wikipage.PageIdentifier("b1"), wikipage.PageIdentifier("b2")))
 				Expect(semanticMock.AddCalled()).To(BeEmpty())
 			})
 		})
