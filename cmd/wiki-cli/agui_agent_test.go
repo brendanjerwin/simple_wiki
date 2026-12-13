@@ -1301,3 +1301,69 @@ var _ = Describe("Prompt unknown outcome status", func() {
 		})
 	})
 })
+
+var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected forwarding", func() {
+	When("the remote AG-UI endpoint emits a memories_injected ACTIVITY_SNAPSHOT", func() {
+		var (
+			replier *mockChatReplier
+			err     error
+		)
+
+		BeforeEach(func() {
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "agui-mem-msg"},
+			}
+			stream := strings.Join([]string{
+				sseEvent(agui.EventTypeActivitySnapshot, map[string]any{
+					"messageId":    "memories-run-1",
+					"activityType": "memories_injected",
+					"content": map[string]any{
+						"calls": []map[string]any{
+							{
+								"toolCallId": "tc-agui-1",
+								"toolName":   "api_v1_SearchService_SemanticSearch",
+								"query":      "when is trash day",
+								"indexReady": true,
+								"results": []map[string]any{
+									{
+										"rank":       1,
+										"identifier": "trash_schedule",
+										"title":      "Trash Schedule",
+										"score":      0.91,
+										"chunkText":  "Trash pickup is Tuesday.",
+									},
+								},
+							},
+						},
+					},
+				}),
+				sseEvent(agui.EventTypeTextMessageStart, map[string]any{"messageId": "m1", "role": "assistant"}),
+				sseEvent(agui.EventTypeTextMessageContent, map[string]any{"messageId": "m1", "delta": "Trash is Tuesday."}),
+				sseEvent(agui.EventTypeTextMessageEnd, map[string]any{"messageId": "m1"}),
+				sseEvent(agui.EventTypeRunFinished, map[string]any{"status": "success"}),
+			}, "")
+			srv := sseServer(stream)
+			DeferCleanup(srv.Close)
+
+			agent := newTestAGUIAgent(srv.URL, replier)
+			_, err = agent.Prompt(context.Background(), acp.PromptRequest{
+				Prompt: []acp.ContentBlock{
+					{Text: &acp.ContentBlockText{Text: "when is trash day?", Type: "text"}},
+				},
+			})
+		})
+
+		It("should not error", func() {
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("should forward the parsed memories snapshot to SendMemoriesNotification", func() {
+			Expect(replier.memoriesNotifyCalled).To(BeTrue())
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("agui-mem-msg"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("when is trash day"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Trash pickup is Tuesday."))
+		})
+	})
+})
