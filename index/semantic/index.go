@@ -443,7 +443,7 @@ func (idx *Index) reconcileAgainstStoredMetas(
 	// Purge points whose backing wiki pages no longer exist on disk.
 	for storedPageID := range byPage {
 		if !diskSet[storedPageID] {
-			if delErr := idx.store.DeletePage(ctx, storedPageID); delErr != nil {
+			if idx.store.DeletePage(ctx, storedPageID) != nil {
 				stats.OrphanDeleteErrors++
 			} else {
 				stats.OrphansDeleted++
