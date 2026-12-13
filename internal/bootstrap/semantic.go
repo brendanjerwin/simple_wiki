@@ -302,6 +302,12 @@ func runSemanticBackfill(
 		}
 		return
 	}
+	if len(stats.SkippedInvalidIdentifiers) > 0 {
+		logger.Warn(
+			"Skipping %d page(s) whose identifiers cannot be indexed: %q",
+			len(stats.SkippedInvalidIdentifiers), stats.SkippedInvalidIdentifiers,
+		)
+	}
 
 	if stats.PageReadErrors > 0 || stats.OrphanDeleteErrors > 0 {
 		logger.Warn(

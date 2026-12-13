@@ -39,7 +39,11 @@ type BackfillStats struct {
 	OrphansDeleted     int
 	OrphanDeleteErrors int
 	PageReadErrors     int
-	SkippedReady       bool
+	// SkippedInvalidIdentifiers names pages whose identifiers cannot be normalized,
+	// so they can never be embedded. They are reported here instead of counted as
+	// read errors: reading them is not what failed.
+	SkippedInvalidIdentifiers []wikipage.PageIdentifier
+	SkippedReady              bool
 }
 
 // Index is a semantic search index operator that chunks wiki pages, requests embeddings
@@ -358,6 +362,18 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 
 	stats := BackfillStats{PagesScanned: len(pageIDs)}
 
+	// Pages whose identifiers cannot be normalized can never be embedded, in either
+	// planning branch below. Report them by name instead of queueing work that every
+	// index implementation rejects.
+	indexableIDs := make([]wikipage.PageIdentifier, 0, len(pageIDs))
+	for _, id := range pageIDs {
+		if _, mungeErr := wikiidentifiers.MungeIdentifier(string(id)); mungeErr != nil {
+			stats.SkippedInvalidIdentifiers = append(stats.SkippedInvalidIdentifiers, id)
+			continue
+		}
+		indexableIDs = append(indexableIDs, id)
+	}
+
 	exists, hasPoints, err := idx.store.CollectionHasPoints(ctx)
 	if err != nil {
 		span.RecordError(err)
@@ -366,7 +382,7 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 	}
 
 	if !exists || !hasPoints {
-		for _, id := range pageIDs {
+		for _, id := range indexableIDs {
 			if munged, mErr := wikiidentifiers.MungeIdentifier(string(id)); mErr == nil && munged == observabilityMetricsPageID {
 				continue
 			}
@@ -385,7 +401,7 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 		return stats, fmt.Errorf("scroll stored point metadata: %w", err)
 	}
 
-	idx.reconcileAgainstStoredMetas(ctx, pageIDs, storedMetas, &stats)
+	idx.reconcileAgainstStoredMetas(ctx, indexableIDs, storedMetas, &stats)
 	return stats, nil
 }
 
@@ -404,6 +420,9 @@ func (idx *Index) reconcileAgainstStoredMetas(
 	for _, id := range pageIDs {
 		mungedID, mungeErr := wikiidentifiers.MungeIdentifier(string(id))
 		if mungeErr != nil {
+			// Defensive: PlanBackfill already filters unnormalizable identifiers into
+			// SkippedInvalidIdentifiers. Reaching this means a caller bypassed it, so
+			// count it as the failure it is rather than silently indexing nothing.
 			stats.PageReadErrors++
 			continue
 		}
@@ -424,7 +443,7 @@ func (idx *Index) reconcileAgainstStoredMetas(
 	// Purge points whose backing wiki pages no longer exist on disk.
 	for storedPageID := range byPage {
 		if !diskSet[storedPageID] {
-			if delErr := idx.store.DeletePage(ctx, storedPageID); delErr != nil {
+			if idx.store.DeletePage(ctx, storedPageID) != nil {
 				stats.OrphanDeleteErrors++
 			} else {
 				stats.OrphansDeleted++
@@ -575,7 +594,8 @@ func (idx *Index) recordSearchDuration(ctx context.Context, start time.Time, out
 	if idx.searchDurationHist == nil {
 		return
 	}
-	idx.searchDurationHist.Record(ctx, time.Since(start).Seconds(),
+	idx.searchDurationHist.Record(
+		ctx, time.Since(start).Seconds(),
 		metric.WithAttributes(
 			attribute.String("mode", string(idx.embedder.Mode())),
 			attribute.String("outcome", outcome),

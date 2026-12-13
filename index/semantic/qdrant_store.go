@@ -179,7 +179,7 @@ func (s *QdrantStore) EnsureCollection(ctx context.Context, mode EmbeddingMode, 
 
 	exists, err := s.client.CollectionExists(callCtx, s.collectionName)
 	if err != nil {
-		return wrapQdrantError("CollectionExists", err)
+		return wrapQdrantCallError(callCtx, "CollectionExists", err)
 	}
 
 	if !exists {
@@ -189,7 +189,7 @@ func (s *QdrantStore) EnsureCollection(ctx context.Context, mode EmbeddingMode, 
 	} else {
 		info, infoErr := s.client.GetCollectionInfo(callCtx, s.collectionName)
 		if infoErr != nil {
-			return wrapQdrantError("GetCollectionInfo", infoErr)
+			return wrapQdrantCallError(callCtx, "GetCollectionInfo", infoErr)
 		}
 		if validateErr := ValidateQdrantCollectionSchema(s.collectionName, info, mode, dimension); validateErr != nil {
 			return validateErr
@@ -225,7 +225,7 @@ func (s *QdrantStore) createCollectionLocked(ctx context.Context, mode Embedding
 		}),
 	})
 	if err != nil {
-		return wrapQdrantError("CreateCollection", err)
+		return wrapQdrantCallError(ctx, "CreateCollection", err)
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func (s *QdrantStore) CollectionHasPoints(ctx context.Context) (exists bool, has
 
 	exists, err = s.client.CollectionExists(callCtx, s.collectionName)
 	if err != nil {
-		return false, false, wrapQdrantError("CollectionExists", err)
+		return false, false, wrapQdrantCallError(callCtx, "CollectionExists", err)
 	}
 	if !exists {
 		return false, false, nil
@@ -294,7 +294,7 @@ func (s *QdrantStore) CollectionHasPoints(ctx context.Context) (exists bool, has
 		Exact:          &exact,
 	})
 	if err != nil {
-		return true, false, wrapQdrantError("Count", err)
+		return true, false, wrapQdrantCallError(callCtx, "Count", err)
 	}
 	return true, count > 0, nil
 }
@@ -340,7 +340,7 @@ func (s *QdrantStore) scrollMetas(ctx context.Context, filter *qdrant.Filter) ([
 			break
 		}
 		if err != nil {
-			return nil, wrapQdrantError("ScrollAll", err)
+			return nil, wrapQdrantCallError(callCtx, "ScrollAll", err)
 		}
 		for _, pt := range batch {
 			metas = append(metas, pointToStoredMeta(pt))
@@ -366,7 +366,7 @@ func (s *QdrantStore) ReplacePageChunks(ctx context.Context, _ string, chunks []
 			Wait:           &waitTrue,
 			Points:         points,
 		}); err != nil {
-			return wrapQdrantError("Upsert", err)
+			return wrapQdrantCallError(callCtx, "Upsert", err)
 		}
 	}
 
@@ -380,7 +380,7 @@ func (s *QdrantStore) ReplacePageChunks(ctx context.Context, _ string, chunks []
 			Wait:           &waitTrue,
 			Points:         qdrant.NewPointsSelectorIDs(ids),
 		}); err != nil {
-			return wrapQdrantError("Delete(obsolete)", err)
+			return wrapQdrantCallError(callCtx, "Delete(obsolete)", err)
 		}
 	}
 	return nil
@@ -405,7 +405,7 @@ func (s *QdrantStore) DeletePage(ctx context.Context, pageID string) error {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
 			return nil
 		}
-		return wrapQdrantError("DeletePage", err)
+		return wrapQdrantCallError(callCtx, "DeletePage", err)
 	}
 	return nil
 }
@@ -444,7 +444,7 @@ func (s *QdrantStore) QueryGroups(ctx context.Context, query VectorQuery) ([]Sea
 		if status.Code(err) == codes.NotFound {
 			return nil, nil
 		}
-		return nil, wrapQdrantError("QueryGroups", err)
+		return nil, wrapQdrantCallError(callCtx, "QueryGroups", err)
 	}
 
 	var hits []SearchHit
@@ -668,6 +668,19 @@ func payloadStringList(payload map[string]*qdrant.Value, key string) []string {
 		}
 	}
 	return out
+}
+
+// wrapQdrantCallError classifies a failed RPC against the call's own budget. The
+// gRPC client retries transient codes itself, and when the retries consume the
+// deadline it surfaces the last attempt's error rather than the context error. Left
+// alone, a call that spent its whole budget reports "upstream unavailable", which
+// tells a caller to retry later instead of giving up. Caller cancellation is left to
+// wrapQdrantError: only an expired budget is reclassified.
+func wrapQdrantCallError(callCtx context.Context, op string, err error) error {
+	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf(qdrantErrFormat, ErrDeadlineExceeded, op, errors.Join(err, callCtx.Err()))
+	}
+	return wrapQdrantError(op, err)
 }
 
 func wrapQdrantError(op string, err error) error {
