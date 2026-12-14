@@ -1165,7 +1165,8 @@ export class ChatMessageBubble extends LitElement {
    if (firstChunk) {
     const chunkTitle = firstChunk.title || firstChunk.identifier || 'memory';
     const snippet = this._truncateMemoryPreview(firstChunk.chunkText, 55);
-    previewParts.push(`#${firstChunk.rank} ${chunkTitle}${snippet ? `: ${snippet}` : ''}`);
+    const snippetSuffix = snippet ? `: ${snippet}` : '';
+    previewParts.push(`#${firstChunk.rank} ${chunkTitle}${snippetSuffix}`);
    } else if (hasError && memories.error) {
     previewParts.push(this._truncateMemoryPreview(memories.error, 60));
    }
