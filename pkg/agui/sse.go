@@ -18,6 +18,7 @@ const (
 
 	initialSSEBufBytes = 64 * 1024
 	sseDataPrefix      = "data: "
+	sseDataBarePrefix  = "data:"
 	sseDoneSentinel    = "[DONE]"
 	sseTypeKey         = "type"
 )
@@ -71,6 +72,17 @@ func (s *SSEWriter) WriteEvent(event any) error {
 	return nil
 }
 
+// WriteComment writes an SSE comment line (e.g., ": keepalive\n\n") and flushes.
+func (s *SSEWriter) WriteComment(comment string) error {
+	if _, err := fmt.Fprintf(s.w, ": %s\n\n", comment); err != nil {
+		return fmt.Errorf("agui: write SSE comment: %w", err)
+	}
+	if s.flusher != nil {
+		s.flusher.Flush()
+	}
+	return nil
+}
+
 // NewSSEScanner constructs a *bufio.Scanner configured with a 1 MiB line buffer
 // suitable for reading AG-UI SSE streams.
 func NewSSEScanner(r io.Reader) *bufio.Scanner {
@@ -79,14 +91,16 @@ func NewSSEScanner(r io.Reader) *bufio.Scanner {
 	return scanner
 }
 
-// ParseSSEDataLine parses a single SSE line.
+// ParseSSEDataLine parses a single SSE line (accepting both "data: <json>" and
+// "data:<json>" per the SSE specification).
 // Non-data lines, empty payloads, and "[DONE]" return ok=false, err=nil.
 // Valid AG-UI JSON objects with a non-empty "type" field return the parsed RawEvent and ok=true.
 func ParseSSEDataLine(line string) (RawEvent, bool, error) {
-	if !strings.HasPrefix(line, sseDataPrefix) {
+	if !strings.HasPrefix(line, sseDataBarePrefix) {
 		return RawEvent{}, false, nil
 	}
-	data := strings.TrimPrefix(line, sseDataPrefix)
+	data := strings.TrimPrefix(line, sseDataBarePrefix)
+	data = strings.TrimPrefix(data, " ")
 	if data == "" || data == sseDoneSentinel {
 		return RawEvent{}, false, nil
 	}
