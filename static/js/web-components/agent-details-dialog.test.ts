@@ -603,9 +603,9 @@ describe('AgentDetailsDialog', () => {
       await el.updateComplete;
     });
 
-    it('should show the "No chat memory recorded" message', () => {
+    it('should show the "No page continuity notes recorded" message', () => {
       const text = el.shadowRoot?.textContent ?? '';
-      expect(text).to.include('No chat memory recorded');
+      expect(text).to.include('No page continuity notes recorded');
     });
 
     it('should show the "No background activity" message', () => {

@@ -2,7 +2,7 @@ import { html, fixture, expect, waitUntil } from '@open-wc/testing';
 import sinon from 'sinon';
 import { create } from '@bufbuild/protobuf';
 import { ConnectError, Code } from '@connectrpc/connect';
-import { AgentSelector } from './agent-selector.js';
+import { AgentSelector, type AgentsLoadedEventDetail } from './agent-selector.js';
 import {
   AgentInfoSchema,
   AgentProtocol,
@@ -101,12 +101,17 @@ describe('AgentSelector', () => {
 
   describe('when page is set and client resolves with agents', () => {
     let fakeClient: FakeInventoryClient;
+    let loadedCounts: number[];
 
     beforeEach(async () => {
+      loadedCounts = [];
       el = await Promise.race([
         fixture<AgentSelector>(html`<agent-selector></agent-selector>`),
         timeout(5000, 'Component fixture timed out'),
       ]);
+      el.addEventListener('agents-loaded', (e) => {
+        loadedCounts.push((e as CustomEvent<AgentsLoadedEventDetail>).detail.count);
+      });
 
       fakeClient = buildFakeClient();
       fakeClient.listAgents.resolves(
@@ -140,6 +145,10 @@ describe('AgentSelector', () => {
     it('should show an available dot for an available agent', () => {
       const dot = el.shadowRoot?.querySelector('.current-agent .availability-dot');
       expect(dot?.classList.contains('available')).to.equal(true);
+    });
+
+    it('should dispatch agents-loaded with the registered agent count', () => {
+      expect(loadedCounts).to.deep.equal([1]);
     });
   });
 

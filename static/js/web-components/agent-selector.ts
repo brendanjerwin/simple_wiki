@@ -13,6 +13,10 @@ import {
 import { colorCSS, typographyCSS } from './shared-styles.js';
 import './menu-popover.js';
 
+export interface AgentsLoadedEventDetail {
+ count: number;
+}
+
 declare global {
  interface HTMLElementTagNameMap {
   'agent-selector': AgentSelector;
@@ -282,8 +286,18 @@ export class AgentSelector extends LitElement {
    this._currentAgentId = pageResp.agent?.id ?? '';
    this._currentAgentUpdatedAt = pageResp.updatedAt ?? '';
    this._explicitlySet = pageResp.explicitlySet;
+   this.dispatchEvent(new CustomEvent<AgentsLoadedEventDetail>('agents-loaded', {
+    detail: { count: this._agents.length },
+    bubbles: true,
+    composed: true,
+   }));
   } catch (err) {
    this._error = err instanceof Error ? err : new Error(String(err));
+   this.dispatchEvent(new CustomEvent<AgentsLoadedEventDetail>('agents-loaded', {
+    detail: { count: 0 },
+    bubbles: true,
+    composed: true,
+   }));
   } finally {
    this._loading = false;
   }

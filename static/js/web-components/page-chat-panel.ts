@@ -18,11 +18,6 @@ import {
  type ChatPermissionRequest,
  type Reaction,
 } from '../gen/api/v1/chat_pb.js';
-import {
- AgentMetadataService,
- GetChatContextRequestSchema,
- type ChatContext,
-} from '../gen/api/v1/agent_metadata_pb.js';
 import { ChatMarkdownRenderer } from './chat-markdown-renderer.js';
 import { sharedStyles, colorCSS, typographyCSS, zIndexCSS, forceDarkTokensCSS } from './shared-styles.js';
 import { DrawerMixin } from './drawer-mixin.js';
@@ -30,7 +25,7 @@ import { registerAmbientCTA, type AmbientCTA } from './drawer-coordinator.js';
 import type { ReactionGroup, ScrollToMessageEventDetail } from './chat-message-bubble.js';
 import './chat-message-bubble.js';
 import './agent-selector.js';
-import type { AgentSelector } from './agent-selector.js';
+import type { AgentSelector, AgentsLoadedEventDetail } from './agent-selector.js';
 import {
  uploadChatAttachment,
  buildAttachmentMarkdown,
@@ -56,13 +51,6 @@ export interface ToolCallState {
  errorMessage?: string;
  startedAtMs: number;
  completedAtMs: number | null;
-}
-
-export interface AgentStateSummary {
- lastConversationSummary: string;
- userGoals: string[];
- pendingItems: string[];
- keyContext: string;
 }
 
 export type TurnOutcome = '' | 'success' | 'cancelled' | 'error';
@@ -234,61 +222,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
       .clear-button:hover,
       .close-button:hover {
-        color: var(--color-text-primary);
-      }
-
-      .context-toggle-button {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid var(--color-border-subtle);
-        border-radius: 10px;
-        color: var(--color-text-muted);
-        cursor: pointer;
-        font-size: 0.7rem;
-        padding: 2px 7px;
-      }
-
-      .context-toggle-button:hover,
-      .context-toggle-button[aria-expanded="true"] {
-        color: var(--color-text-primary);
-        border-color: var(--color-border-default);
-        background: rgba(255, 255, 255, 0.14);
-      }
-
-      .agent-state-drawer {
-        padding: 10px 14px;
-        border-bottom: 1px solid var(--color-editor-border);
-        background: rgba(0, 0, 0, 0.2);
-        font-size: 0.75rem;
-        color: var(--color-text-primary);
-        max-height: 220px;
-        overflow-y: auto;
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-
-      .agent-state-section-title {
-        font-size: 0.65rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--color-text-muted);
-        margin-bottom: 2px;
-      }
-
-      .agent-state-list {
-        margin: 0;
-        padding-left: 16px;
-        line-height: 1.4;
-      }
-
-      .agent-state-text {
-        margin: 0;
-        line-height: 1.4;
         color: var(--color-text-primary);
       }
 
@@ -737,10 +670,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  declare lastTurnOutcome: TurnOutcome;
 
  @state()
- declare agentState: AgentStateSummary | null;
-
- @state()
- declare _stateDrawerOpen: boolean;
+ private declare _hasRegisteredAgents: boolean;
 
  @state()
  declare error: Error | null;
@@ -789,7 +719,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  private streamSubscription: AbortController | undefined;
  private statusPollTimer: ReturnType<typeof setInterval> | undefined;
  private readonly chatClient: Client<typeof ChatService>;
- private readonly agentMetadataClient: Client<typeof AgentMetadataService>;
  private readonly markdownRenderer: ChatMarkdownRenderer;
  private readonly _handleVisibilityChange: () => void;
  private readonly _handleViewportChange: () => void;
@@ -811,8 +740,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.waitingForAssistant = false;
   this.turnActive = false;
   this.lastTurnOutcome = '';
-  this.agentState = null;
-  this._stateDrawerOpen = false;
+  this._hasRegisteredAgents = false;
   this.error = null;
   this.agentConnected = false;
   this.poolConnected = false;
@@ -827,7 +755,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._dragOver = false;
   this._hasDraftText = false;
   this.chatClient = createClient(ChatService, getGrpcWebTransport());
-  this.agentMetadataClient = createClient(AgentMetadataService, getGrpcWebTransport());
   this.markdownRenderer = new ChatMarkdownRenderer();
   this._handleVisibilityChange = this.handleVisibilityChange.bind(this);
   this._handleViewportChange = this.handleViewportChange.bind(this);
@@ -898,11 +825,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     this.pendingPlansByMsgId.clear();
     this.pendingInjectedMemoriesByMsgId.clear();
     this.lastTurnOutcome = '';
-    this.agentState = null;
-    this._stateDrawerOpen = false;
+    this._hasRegisteredAgents = false;
     if (this.page && this._panelEverOpened) {
      void this.startStream();
-     void this.loadChatContext();
     }
    }
   }
@@ -977,25 +902,17 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
         @paste=${this._handlePaste}
       >
         <div class="panel-header">
-          <span class="panel-title">${this.persona}</span>
+          ${this._hasRegisteredAgents
+    ? nothing
+    : html`<span class="panel-title">${this.persona}</span>`}
           <agent-selector
+            ?hidden=${!this._hasRegisteredAgents}
             .page=${this.page}
             .effectiveAgentId=${this.effectiveAgentId}
             .effectiveAgentDisplayName=${this.effectiveAgentDisplayName}
+            @agents-loaded=${this._handleAgentsLoaded}
           ></agent-selector>
           <div class="panel-actions">
-            ${this._hasAgentState()
-    ? html`<button
-                class="context-toggle-button"
-                @click=${this._toggleStateDrawer}
-                aria-expanded=${this._stateDrawerOpen ? 'true' : 'false'}
-                aria-label="Toggle agent state"
-                title="Agent memory and goals for this page"
-              >
-                <i class="fa-solid fa-brain" aria-hidden="true"></i>
-                <span>State</span>
-              </button>`
-    : nothing}
             <button
               class="clear-button"
               @click=${this._handleClearClick}
@@ -1009,8 +926,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
             </button>
           </div>
         </div>
-
-        ${this._renderAgentStateDrawer()}
 
         ${this.streamState === 'reconnecting'
     ? html`<div class="status-banner reconnecting">Reconnecting...</div>`
@@ -1211,7 +1126,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    this._panelEverOpened = true;
    if (this.page) {
     void this.startStream();
-    void this.loadChatContext();
    }
   }
   void this.updateComplete.then(() => {
@@ -1348,62 +1262,12 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    }
   }
 
-  private _hasAgentState(): boolean {
-   const s = this.agentState;
-   if (!s) return false;
-   return Boolean(
-    s.lastConversationSummary ||
-    s.keyContext ||
-    s.userGoals.length > 0 ||
-    s.pendingItems.length > 0,
-   );
-  }
-
-  private _toggleStateDrawer(): void {
-   this._stateDrawerOpen = !this._stateDrawerOpen;
+  private _handleAgentsLoaded(e: CustomEvent<AgentsLoadedEventDetail>): void {
+   this._hasRegisteredAgents = (e.detail?.count ?? 0) > 0;
   }
 
   private _dismissRunOutcome(): void {
    this.lastTurnOutcome = '';
-  }
-
-  private _renderAgentStateDrawer() {
-   if (!this._stateDrawerOpen || !this._hasAgentState() || !this.agentState) {
-    return nothing;
-   }
-   const s = this.agentState;
-   return html`
-      <div class="agent-state-drawer" role="region" aria-label="Agent state">
-        ${s.userGoals.length > 0
-     ? html`<div>
-              <div class="agent-state-section-title">Goals</div>
-              <ul class="agent-state-list">
-                ${s.userGoals.map((goal) => html`<li>${goal}</li>`)}
-              </ul>
-            </div>`
-     : nothing}
-        ${s.pendingItems.length > 0
-     ? html`<div>
-              <div class="agent-state-section-title">Pending</div>
-              <ul class="agent-state-list">
-                ${s.pendingItems.map((item) => html`<li>${item}</li>`)}
-              </ul>
-            </div>`
-     : nothing}
-        ${s.lastConversationSummary
-     ? html`<div>
-              <div class="agent-state-section-title">Summary</div>
-              <p class="agent-state-text">${s.lastConversationSummary}</p>
-            </div>`
-     : nothing}
-        ${s.keyContext
-     ? html`<div>
-              <div class="agent-state-section-title">Key context</div>
-              <p class="agent-state-text">${s.keyContext}</p>
-            </div>`
-     : nothing}
-      </div>
-    `;
   }
 
   private _renderRunOutcomeBanner() {
@@ -1423,17 +1287,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
         >×</button>
       </div>
     `;
-  }
-
-  private async loadChatContext(): Promise<void> {
-   if (!this.page) return;
-   try {
-    const req = create(GetChatContextRequestSchema, { page: this.page });
-    const resp = await this.agentMetadataClient.getChatContext(req);
-    this.agentState = chatContextToSummary(resp.chatContext);
-   } catch {
-    // Best-effort: absence of chat context or unavailable RPC leaves the drawer hidden.
-   }
   }
 
  private async _handleClearClick() {
@@ -2011,7 +1864,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
      // Turn finished: also clear the first-token "thinking" indicator.
      this.waitingForAssistant = false;
      this.lastTurnOutcome = normalizeTurnOutcome(event.event.value.outcome);
-     void this.loadChatContext();
     }
     break;
    case 'chatCleared':
@@ -2450,25 +2302,6 @@ function normalizeTurnOutcome(outcome: string): TurnOutcome {
   default:
    return '';
  }
-}
-
-function chatContextToSummary(ctx: ChatContext | undefined): AgentStateSummary | null {
- if (!ctx) return null;
- const summary: AgentStateSummary = {
-  lastConversationSummary: ctx.lastConversationSummary,
-  userGoals: [...ctx.userGoals],
-  pendingItems: [...ctx.pendingItems],
-  keyContext: ctx.keyContext,
- };
- if (
-  !summary.lastConversationSummary &&
-  !summary.keyContext &&
-  summary.userGoals.length === 0 &&
-  summary.pendingItems.length === 0
- ) {
-  return null;
- }
- return summary;
 }
 
 function groupReactions(reactions: Reaction[]): ReactionGroup[] {
