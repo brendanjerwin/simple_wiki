@@ -555,7 +555,7 @@ export class AgentDetailsDialog extends NativeDialogMixin(LitElement) {
       );
 
     if (empty) {
-      return html`<div class="empty-message">No chat memory recorded</div>`;
+      return html`<div class="empty-message">No page continuity notes recorded</div>`;
     }
 
     return html`
@@ -648,7 +648,7 @@ export class AgentDetailsDialog extends NativeDialogMixin(LitElement) {
         ${this.renderSchedules()}
       </section>
       <section class="section" aria-labelledby="agent-details-chat-heading">
-        <h3 id="agent-details-chat-heading" class="section-heading">Chat memory</h3>
+        <h3 id="agent-details-chat-heading" class="section-heading">Page continuity notes</h3>
         ${this.renderChatContext()}
       </section>
       <section class="section" aria-labelledby="agent-details-activity-heading">

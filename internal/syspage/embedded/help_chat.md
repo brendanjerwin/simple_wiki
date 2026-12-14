@@ -85,7 +85,7 @@ As the assistant invokes tools, each one appears in the message it belongs to:
   structured inspector showing pretty-printed JSON **Arguments**, **Result**,
   and distinct **Error** styling when a tool fails.
 
-## Collapsible reasoning, agent state, and run outcomes
+## Collapsible reasoning, memories disclosure, and run outcomes
 
 - **Reasoning channel** — when an agent streams thinking/reasoning blocks, they
   are surfaced in a dedicated collapsible **💭 Reasoning** section above the
@@ -107,10 +107,9 @@ As the assistant invokes tools, each one appears in the message it belongs to:
   the disclosure shows **Memories (error)**. Any `SemanticSearch` tool calls the
   agent chooses to invoke itself are ordinary searches rendered in the tool-call
   row — never memories.
-- **Live agent state drawer** — when the page has persisted memory in
-  `agent.chat_context` (goals, pending items, conversation summary, or key
-  context), a **State** pill appears in the chat panel header to inspect it on
-  demand and refreshes automatically as turns finish.
+- **Page continuity notes & schedules** — durable page-level `agent.chat_context`
+  notes, schedules, and background activity live in one place: **Tools → Agent
+  Details** (no duplicate `State` pill in the chat drawer header).
 - **Honest run outcomes** — clicking **Stop** or hitting an agent turn error
   displays a dismissible **Run cancelled** or **Run ended with an error**
   status bar so interrupted turns are never mistaken for completed ones.
@@ -132,14 +131,12 @@ The agent selector is backed by gRPC methods on the `AgentInventoryService`:
 | `GetPageAgent` | Returns the agent currently bound to a page (the *desired* agent), falling back to the default if none is set. A nonexistent page returns `NotFound` (not the default-agent fallback). |
 | `SetPageAgent` | Binds an agent to a page. Persists immediately; affects all participants. Accepts currently-unavailable agents; only unknown agent IDs are rejected. |
 
-The pool-only methods (`RegisterPoolAgent`, and the ChatService helpers
-`GetChatMessages` / `NotifyAgentAttached`) are how the pool daemon keeps the
-inventory and the *effective* (currently attached) agent honest; they are not
-exposed as agent tools.
-
-An agent can call `SetPageAgent` to hand off to a different agent. The next
-message on that page routes to the newly bound agent, with the transcript
-carried over.
+The pool-only methods (`RegisterPoolAgent`, `RequestPermissionFromUser`, and the
+ChatService helpers `GetChatMessages` / `NotifyAgentAttached`) are how the pool
+daemon keeps the inventory, permission prompts, and the *effective* (currently
+attached) agent honest; they are excluded from MCP and not exposed as agent
+tools. `AgentInventoryService` powers the browser agent selector over gRPC-Web
+and is not registered on MCP.
 
 ## Agent selector menu
 

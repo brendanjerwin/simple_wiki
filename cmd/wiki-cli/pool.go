@@ -1061,6 +1061,7 @@ type wikiChatClient struct {
 	permissionNotes   strings.Builder
 	replyToID         string // set before each prompt to thread responses
 	currentMsg        string // message ID of the in-progress streaming reply
+	inTurn            bool   // true while forwardUserMessage is actively prompting the agent
 	pageContext       string // context to prepend to the first user message
 	agentID           string // agent inventory id stamped on replies (issue #1276)
 	agentDisplayName  string
@@ -1098,11 +1099,56 @@ func newWikiChatClient(page, wikiURL string) *wikiChatClient {
 	}
 }
 
+// isInTurn reports whether an interactive prompt turn is currently active.
+func (c *wikiChatClient) isInTurn() bool {
+	c.mu.Lock()
+	active := c.inTurn
+	c.mu.Unlock()
+	return active
+}
+
+// isPiAcpNotification reports whether an ACP message chunk carries pi-acp's
+// extension UI notification metadata (_meta.piAcp.notify). Pi extensions (such
+// as pi-a2a-adaptor calling ctx.ui.notify) emit status banners through that
+// channel; they are diagnostic UI toasts, never assistant chat replies.
+func isPiAcpNotification(meta acp.Meta) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	rawPiAcp, ok := meta["piAcp"]
+	if !ok || len(rawPiAcp) == 0 {
+		return false
+	}
+	var payload struct {
+		Notify json.RawMessage `json:"notify"`
+	}
+	if err := json.Unmarshal(rawPiAcp, &payload); err != nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(string(payload.Notify))
+	return trimmed != "" && trimmed != "null"
+}
+
 func (c *wikiChatClient) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
 	u := n.Update
 
+	if !c.isInTurn() {
+		slog.Warn("dropping out-of-turn ACP session update",
+			logKeyPage, c.page,
+			"has_message", u.AgentMessageChunk != nil,
+			"has_thought", u.AgentThoughtChunk != nil,
+			"has_tool_call", u.ToolCall != nil || u.ToolCallUpdate != nil,
+			"has_plan", u.Plan != nil,
+		)
+		return nil
+	}
+
 	switch {
 	case u.AgentMessageChunk != nil:
+		if isPiAcpNotification(u.AgentMessageChunk.Meta) {
+			slog.Info("dropping pi-acp extension notification chunk", logKeyPage, c.page)
+			return nil
+		}
 		return c.handleAgentMessage(u.AgentMessageChunk)
 	case u.ToolCall != nil:
 		c.handleToolCall(u.ToolCall)
@@ -1585,6 +1631,7 @@ func (c *wikiChatClient) buildFullText() string {
 
 func (c *wikiChatClient) beginTurn(replyToID string) {
 	c.mu.Lock()
+	c.inTurn = true
 	c.textBuf.Reset()
 	c.thoughtBuf.Reset()
 	c.permissionNotes.Reset()
@@ -1705,6 +1752,7 @@ func (c *wikiChatClient) bestToolDetail(id string, locations []acp.ToolCallLocat
 // endTurn cleans up after a prompt turn completes.
 func (c *wikiChatClient) endTurn() {
 	c.mu.Lock()
+	c.inTurn = false
 	c.currentMsg = ""
 	c.pendingInjectedMemories = nil
 	c.mu.Unlock()

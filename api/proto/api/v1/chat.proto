@@ -92,7 +92,9 @@ service ChatService {
 
   // RequestPermissionFromUser is called by the pool daemon to forward a permission request
   // to the user via chat and block until the user responds.
-  rpc RequestPermissionFromUser(RequestPermissionFromUserRequest) returns (RequestPermissionFromUserResponse) {}
+  rpc RequestPermissionFromUser(RequestPermissionFromUserRequest) returns (RequestPermissionFromUserResponse) {
+    option (api.v1.exclude_from_mcp) = true; // pool-daemon-only
+  }
 
   // GetChatMessages returns recent messages from a page's chat buffer, oldest
   // first. Called by the pool daemon at instance-spawn for transcript

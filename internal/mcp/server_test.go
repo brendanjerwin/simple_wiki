@@ -891,6 +891,7 @@ var _ = Describe("NewStreamableHTTPHandler", func() {
 					"api_v1_ChatService_SendInjectedMemoriesNotification",
 					"api_v1_ChatService_SendTurnStatus",
 					"api_v1_ChatService_RespondToPermission",
+					"api_v1_ChatService_RequestPermissionFromUser",
 				}
 				for _, name := range excluded {
 					Expect(toolDescriptions).NotTo(HaveKey(name),

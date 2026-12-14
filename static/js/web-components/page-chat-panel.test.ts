@@ -3915,51 +3915,42 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
       await el.updateComplete;
     });
 
-    describe('when agent state is populated', () => {
+    describe('when no registered agents are reported by agent-selector', () => {
+      it('should render the persona title', () => {
+        const title = el.shadowRoot!.querySelector('.panel-title');
+        expect(title).to.exist;
+        expect(title!.textContent).to.equal('Assistant');
+      });
+
+      it('should hide the agent-selector until agents are registered', () => {
+        const selector = el.shadowRoot!.querySelector<HTMLElement>('agent-selector');
+        expect(selector?.hidden).to.equal(true);
+      });
+
+      it('should not render a duplicate State toggle button or drawer', () => {
+        expect(el.shadowRoot!.querySelector('.context-toggle-button')).to.not.exist;
+        expect(el.shadowRoot!.querySelector('.agent-state-drawer')).to.not.exist;
+      });
+    });
+
+    describe('when agent-selector reports registered agents', () => {
       beforeEach(async () => {
-        el.agentState = {
-          lastConversationSummary: 'Discussed deployment plan',
-          userGoals: ['Ship v3.170.0'],
-          pendingItems: ['Verify E2E'],
-          keyContext: 'Production uses Tailscale',
-        };
+        const selector = el.shadowRoot!.querySelector('agent-selector')!;
+        selector.dispatchEvent(new CustomEvent('agents-loaded', {
+          detail: { count: 1 },
+          bubbles: true,
+          composed: true,
+        }));
         await el.updateComplete;
       });
 
-      it('should show the State toggle button in the header', () => {
-        const btn = el.shadowRoot!.querySelector('.context-toggle-button');
-        expect(btn).to.exist;
+      it('should hide the duplicate panel-title so the agent name is shown once', () => {
+        expect(el.shadowRoot!.querySelector('.panel-title')).to.not.exist;
       });
 
-      it('should hide the state drawer before clicking', () => {
-        expect(el.shadowRoot!.querySelector('.agent-state-drawer')).to.not.exist;
-      });
-
-      describe('when the State toggle button is clicked', () => {
-        beforeEach(async () => {
-          const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('.context-toggle-button')!;
-          btn.click();
-          await el.updateComplete;
-        });
-
-        it('should reveal the agent state drawer', () => {
-          expect(el.shadowRoot!.querySelector('.agent-state-drawer')).to.exist;
-        });
-
-        it('should render user goals in the drawer', () => {
-          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
-          expect(drawer.textContent).to.contain('Ship v3.170.0');
-        });
-
-        it('should render pending items in the drawer', () => {
-          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
-          expect(drawer.textContent).to.contain('Verify E2E');
-        });
-
-        it('should render the conversation summary in the drawer', () => {
-          const drawer = el.shadowRoot!.querySelector('.agent-state-drawer')!;
-          expect(drawer.textContent).to.contain('Discussed deployment plan');
-        });
+      it('should reveal the agent-selector', () => {
+        const selector = el.shadowRoot!.querySelector<HTMLElement>('agent-selector');
+        expect(selector?.hidden).to.equal(false);
       });
     });
 

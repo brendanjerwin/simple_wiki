@@ -1064,6 +1064,7 @@ var _ = Describe("wikiChatClient", func() {
 				DeferCleanup(server.Close)
 
 				client = newWikiChatClient("test-page", server.URL)
+				client.beginTurn("user-msg-1")
 
 				chunk1 := acp.SessionNotification{
 					SessionId: "session-1",
@@ -1104,6 +1105,7 @@ var _ = Describe("wikiChatClient", func() {
 				DeferCleanup(server.Close)
 
 				client = newWikiChatClient("test-page", server.URL)
+				client.beginTurn("user-msg-1")
 
 				thought := acp.SessionNotification{
 					SessionId: "session-1",
@@ -1129,7 +1131,8 @@ var _ = Describe("wikiChatClient", func() {
 
 			BeforeEach(func() {
 				client = &wikiChatClient{
-					page: "test-page",
+					page:   "test-page",
+					inTurn: true,
 				}
 
 				imageChunk := acp.SessionNotification{
@@ -1149,6 +1152,149 @@ var _ = Describe("wikiChatClient", func() {
 
 			It("should not accumulate any text", func() {
 				Expect(client.textBuf.String()).To(BeEmpty())
+			})
+		})
+
+		When("receiving updates outside an active turn (before beginTurn)", func() {
+			var (
+				mock *mockChatReplier
+				err  error
+			)
+
+			BeforeEach(func() {
+				mock = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-unexpected"},
+				}
+				client := &wikiChatClient{
+					page:       "test-page",
+					chatClient: mock,
+				}
+
+				// Startup banner like pi-a2a-adaptor's session_start notification.
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update:    acp.UpdateAgentMessageText("A2A adaptor initialized. 2 agents restored from last session."),
+				})
+				Expect(err).NotTo(HaveOccurred())
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update:    acp.UpdateAgentThoughtText("startup thought"),
+				})
+				Expect(err).NotTo(HaveOccurred())
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update:    acp.StartToolCall("tc-startup", "startup tool"),
+				})
+				Expect(err).NotTo(HaveOccurred())
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update: acp.UpdatePlan(
+						acp.PlanEntry{Content: "Startup plan", Status: acp.PlanEntryStatusPending},
+					),
+				})
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should not send any chat reply", func() {
+				Expect(mock.sendReplyCalled).To(BeFalse())
+			})
+
+			It("should not send any tool call notification", func() {
+				Expect(mock.toolNotifyCalled).To(BeFalse())
+			})
+
+			It("should not send any plan notification", func() {
+				Expect(mock.planNotifyCalled).To(BeFalse())
+			})
+		})
+
+		When("receiving an agent message chunk after endTurn", func() {
+			var (
+				mock *mockChatReplier
+				err  error
+			)
+
+			BeforeEach(func() {
+				mock = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-1"},
+				}
+				client := &wikiChatClient{
+					page:       "test-page",
+					chatClient: mock,
+				}
+				client.beginTurn("user-msg-1")
+				client.endTurn()
+
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update:    acp.UpdateAgentMessageText("stray post-turn message"),
+				})
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should not send any chat reply", func() {
+				Expect(mock.sendReplyCalled).To(BeFalse())
+			})
+		})
+
+		When("receiving a pi-acp extension notification chunk during an active turn", func() {
+			var (
+				mock   *mockChatReplier
+				client *wikiChatClient
+				err    error
+			)
+
+			BeforeEach(func() {
+				mock = &mockChatReplier{
+					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-1"},
+				}
+				client = &wikiChatClient{
+					page:       "test-page",
+					chatClient: mock,
+				}
+				client.beginTurn("user-msg-1")
+
+				notifyMeta, metaErr := acp.NewMeta(map[string]any{
+					"piAcp": map[string]any{
+						"notify": map[string]any{"level": "info"},
+					},
+				})
+				Expect(metaErr).NotTo(HaveOccurred())
+
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update: acp.SessionUpdate{
+						AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
+							Meta:    notifyMeta,
+							Content: acp.TextBlock("A2A adaptor initialized. 2 agents restored from last session."),
+						},
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+
+				err = client.SessionUpdate(context.Background(), acp.SessionNotification{
+					SessionId: "session-1",
+					Update:    acp.UpdateAgentMessageText("Real reply"),
+				})
+			})
+
+			It("should not return an error", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should accumulate only the real reply text", func() {
+				Expect(client.textBuf.String()).To(Equal("Real reply"))
+			})
+
+			It("should send only the real reply to the server", func() {
+				Expect(mock.sendReplyCalled).To(BeTrue())
+				Expect(mock.sendReplyReq.Content).To(Equal("Real reply"))
 			})
 		})
 	})
@@ -1441,6 +1587,7 @@ var _ = Describe("wikiChatClient SessionUpdate with Plan", func() {
 				page:       "test-page",
 				chatClient: mock,
 				currentMsg: "msg-1",
+				inTurn:     true,
 			}
 
 			planNotification := acp.SessionNotification{
@@ -1493,7 +1640,8 @@ var _ = Describe("wikiChatClient SessionUpdate with ToolCall", func() {
 
 		BeforeEach(func() {
 			client = &wikiChatClient{
-				page: "test-page",
+				page:   "test-page",
+				inTurn: true,
 			}
 
 			toolCallUpdate := acp.SessionNotification{
@@ -1526,6 +1674,7 @@ var _ = Describe("wikiChatClient SessionUpdate with ToolCall", func() {
 			DeferCleanup(server.Close)
 
 			client = newWikiChatClient("test-page", server.URL)
+			client.beginTurn("user-msg-1")
 			client.currentMsg = "msg-42"
 
 			toolCallUpdate := acp.SessionNotification{
