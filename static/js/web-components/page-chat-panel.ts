@@ -81,7 +81,7 @@ export interface PlanEntryState {
  priority: string;
 }
 
-export interface MemorySearchResultState {
+export interface InjectedMemoryChunkState {
  rank: number;
  identifier: string;
  title: string;
@@ -93,11 +93,9 @@ export interface MemorySearchResultState {
  chunkCount: number;
 }
 
-export interface MemorySearchCallState {
- toolCallId: string;
- toolName: string;
+export interface InjectedMemoriesState {
  query: string;
- results: MemorySearchResultState[];
+ chunks: InjectedMemoryChunkState[];
  indexReady?: boolean;
  isError: boolean;
  error: string;
@@ -128,7 +126,7 @@ export interface ChatMessageState {
  sequence: bigint;
  toolCalls: ToolCallState[];
  plan: PlanEntryState[];
- memories: MemorySearchCallState[];
+ injectedMemories: InjectedMemoriesState | null;
 }
 
 declare global {
@@ -787,7 +785,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  private readonly messagesById = new Map<string, ChatMessageState>();
  private readonly pendingToolCallsByMsgId = new Map<string, ToolCallState[]>();
  private readonly pendingPlansByMsgId = new Map<string, PlanEntryState[]>();
- private readonly pendingMemoriesByMsgId = new Map<string, MemorySearchCallState[]>();
+ private readonly pendingInjectedMemoriesByMsgId = new Map<string, InjectedMemoriesState>();
  private streamSubscription: AbortController | undefined;
  private statusPollTimer: ReturnType<typeof setInterval> | undefined;
  private readonly chatClient: Client<typeof ChatService>;
@@ -898,7 +896,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     this.messagesById.clear();
     this.pendingToolCallsByMsgId.clear();
     this.pendingPlansByMsgId.clear();
-    this.pendingMemoriesByMsgId.clear();
+    this.pendingInjectedMemoriesByMsgId.clear();
     this.lastTurnOutcome = '';
     this.agentState = null;
     this._stateDrawerOpen = false;
@@ -1053,7 +1051,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
                     .backgroundTask=${msg.backgroundTask}
                     .toolCalls=${msg.toolCalls}
                     .plan=${msg.plan}
-                    .memories=${msg.memories}
+                    .injectedMemories=${msg.injectedMemories}
                     @scroll-to-message=${this._handleScrollToMessage}
                   ></chat-message-bubble>
                 `,
@@ -2022,35 +2020,30 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    case 'agentChanged':
     this.handleAgentChanged(event.event.value);
     break;
-   case 'memories':
-    this.updateMemories(
-     event.event.value.messageId,
-     event.event.value.calls.map((c) => {
-      const callState: MemorySearchCallState = {
-       toolCallId: c.toolCallId,
-       toolName: c.toolName,
-       query: c.query,
-       results: c.results.map((r) => ({
-        rank: r.rank,
-        identifier: r.identifier,
-        title: r.title,
-        score: r.score,
-        chunkText: r.chunkText,
-        headingPath: [...r.headingPath],
-        headingSlug: r.headingSlug,
-        chunkOrdinal: r.chunkOrdinal,
-        chunkCount: r.chunkCount,
-       })),
-       isError: c.isError,
-       error: c.error,
-      };
-      if (c.indexReady !== undefined) {
-       callState.indexReady = c.indexReady;
-      }
-      return callState;
-     }),
-    );
+   case 'injectedMemories': {
+    const payload = event.event.value;
+    const memoriesState: InjectedMemoriesState = {
+     query: payload.query,
+     chunks: payload.chunks.map((ch) => ({
+      rank: ch.rank,
+      identifier: ch.identifier,
+      title: ch.title,
+      score: ch.score,
+      chunkText: ch.chunkText,
+      headingPath: [...ch.headingPath],
+      headingSlug: ch.headingSlug,
+      chunkOrdinal: ch.chunkOrdinal,
+      chunkCount: ch.chunkCount,
+     })),
+     isError: payload.isError,
+     error: payload.error,
+    };
+    if (payload.indexReady !== undefined) {
+     memoriesState.indexReady = payload.indexReady;
+    }
+    this.updateInjectedMemories(payload.messageId, memoriesState);
     break;
+   }
   }
  }
 
@@ -2075,7 +2068,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     sequence: BigInt(this.messages.length),
     toolCalls: [],
     plan: [],
-    memories: [],
+    injectedMemories: null,
    },
   ];
   // Track the new effective agent immediately (the poll will confirm later).
@@ -2094,7 +2087,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.messagesById.clear();
   this.pendingToolCallsByMsgId.clear();
   this.pendingPlansByMsgId.clear();
-  this.pendingMemoriesByMsgId.clear();
+  this.pendingInjectedMemoriesByMsgId.clear();
   this.waitingForAssistant = false;
   this.turnActive = false;
   this.lastTurnOutcome = '';
@@ -2128,9 +2121,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   if (bufferedPlan.length > 0) {
    this.pendingPlansByMsgId.delete(msg.id);
   }
-  const bufferedMemories = this.pendingMemoriesByMsgId.get(msg.id) ?? [];
-  if (bufferedMemories.length > 0) {
-   this.pendingMemoriesByMsgId.delete(msg.id);
+  const bufferedMemories = this.pendingInjectedMemoriesByMsgId.get(msg.id) ?? null;
+  if (bufferedMemories !== null) {
+   this.pendingInjectedMemoriesByMsgId.delete(msg.id);
   }
 
   const existing = this.messagesById.get(msg.id);
@@ -2153,7 +2146,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     sequence: msg.sequence,
     toolCalls: mergedToolCalls,
     plan: bufferedPlan.length > 0 ? bufferedPlan : existing.plan,
-    memories: bufferedMemories.length > 0 ? bufferedMemories : existing.memories,
+    injectedMemories: bufferedMemories ?? existing.injectedMemories,
    });
    this.messages = [...this.messages]; // trigger re-render
   } else {
@@ -2173,7 +2166,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     sequence: msg.sequence,
     toolCalls: bufferedToolCalls,
     plan: bufferedPlan,
-    memories: bufferedMemories,
+    injectedMemories: bufferedMemories,
    };
    this.messagesById.set(msg.id, msgState);
    this.messages = [...this.messages, msgState];
@@ -2296,13 +2289,13 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.messages = [...this.messages];
  }
 
- private updateMemories(messageId: string, calls: MemorySearchCallState[]): void {
+ private updateInjectedMemories(messageId: string, memories: InjectedMemoriesState): void {
   const msg = this.messagesById.get(messageId);
   if (!msg) {
-   this.pendingMemoriesByMsgId.set(messageId, calls);
+   this.pendingInjectedMemoriesByMsgId.set(messageId, memories);
    return;
   }
-  msg.memories = calls;
+  msg.injectedMemories = memories;
   this.messages = [...this.messages];
  }
 

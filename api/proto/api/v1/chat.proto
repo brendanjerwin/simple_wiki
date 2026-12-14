@@ -64,10 +64,11 @@ service ChatService {
     option (api.v1.exclude_from_mcp) = true; // pool-daemon-only
   }
 
-  // SendMemoriesNotification is called by the pool daemon when the agent completes
-  // one or more SemanticSearch memory retrievals in a turn. The parsed calls are
-  // stored on the assistant message and broadcast to page subscribers.
-  rpc SendMemoriesNotification(SendMemoriesNotificationRequest) returns (SendMemoriesNotificationResponse) {
+  // SendInjectedMemoriesNotification is called by the pool daemon after its
+  // pre-inference semantic search to attach the exact memory payload inserted
+  // into the interactive turn (or the zero-hit / error record) to the turn's
+  // assistant message and broadcast it to page subscribers.
+  rpc SendInjectedMemoriesNotification(SendInjectedMemoriesNotificationRequest) returns (SendInjectedMemoriesNotificationResponse) {
     option (api.v1.exclude_from_mcp) = true; // pool-daemon-only
   }
 
@@ -167,8 +168,8 @@ message ChatEvent {
     // Emitted whenever a page's agent binding changes (SetPageAgent), and
     // replayed on SubscribeChat connect so late joiners see the switch.
     ChatAgentChanged agent_changed = 10;
-    // Cumulative SemanticSearch memory retrievals observed so far in a turn.
-    ChatMemories memories = 11;
+    // Pre-inference memory payload inserted into the turn by the pool harness.
+    ChatInjectedMemories injected_memories = 11;
   }
 }
 
@@ -248,9 +249,9 @@ message ChatPlan {
   repeated ChatPlanEntry entries = 2; // ordered plan entries
 }
 
-// MemorySearchResult is one ranked chunk returned by a SemanticSearch tool call,
-// taken verbatim from the tool result handed to the model.
-message MemorySearchResult {
+// InjectedMemoryChunk is one ranked wiki chunk that the pool harness inserted
+// into the agent prompt as memory context before inference.
+message InjectedMemoryChunk {
   int32 rank = 1;
   string identifier = 2;
   string title = 3;
@@ -262,23 +263,17 @@ message MemorySearchResult {
   int32 chunk_count = 9;
 }
 
-// MemorySearchCall records one SemanticSearch invocation and the exact results
-// handed back to the model in a turn.
-message MemorySearchCall {
-  string tool_call_id = 1;
-  string tool_name = 2;
-  string query = 3;
-  repeated MemorySearchResult results = 4;
-  optional bool index_ready = 5;
-  bool is_error = 6;
-  string error = 7;
-}
-
-// ChatMemories carries the cumulative list of SemanticSearch memory retrieval
-// calls observed so far in one turn, attached to the turn's assistant message.
-message ChatMemories {
+// ChatInjectedMemories carries the exact memory payload the pool harness
+// inserted into an interactive turn before inference (or the zero-hit /
+// error record when the pre-inference search returned no results or failed),
+// attached to that turn's assistant message for live disclosure and replay.
+message ChatInjectedMemories {
   string message_id = 1;
-  repeated MemorySearchCall calls = 2;
+  string query = 2;
+  repeated InjectedMemoryChunk chunks = 3;
+  optional bool index_ready = 4;
+  bool is_error = 5;
+  string error = 6;
 }
 
 // ChatTurnStatus reports whether the agent is actively working a turn on a page
@@ -435,15 +430,21 @@ message SendPlanNotificationRequest {
 // SendPlanNotificationResponse is the response for SendPlanNotification.
 message SendPlanNotificationResponse {}
 
-// SendMemoriesNotificationRequest is the request for SendMemoriesNotification.
-message SendMemoriesNotificationRequest {
+// SendInjectedMemoriesNotificationRequest is the request for
+// SendInjectedMemoriesNotification.
+message SendInjectedMemoriesNotificationRequest {
   string page = 1;
   string message_id = 2;
-  repeated MemorySearchCall calls = 3;
+  string query = 3;
+  repeated InjectedMemoryChunk chunks = 4;
+  optional bool index_ready = 5;
+  bool is_error = 6;
+  string error = 7;
 }
 
-// SendMemoriesNotificationResponse is the response for SendMemoriesNotification.
-message SendMemoriesNotificationResponse {}
+// SendInjectedMemoriesNotificationResponse is the response for
+// SendInjectedMemoriesNotification.
+message SendInjectedMemoriesNotificationResponse {}
 
 // SendTurnStatusRequest is the request for SendTurnStatus.
 message SendTurnStatusRequest {

@@ -3,7 +3,7 @@ import { useFakeTimers, type SinonFakeTimers } from 'sinon';
 import { Sender } from '../gen/api/v1/chat_pb.js';
 import './chat-message-bubble.js';
 import type { ChatMessageBubble, ReactionGroup, ScrollToMessageEventDetail } from './chat-message-bubble.js';
-import type { ToolCallState, PlanEntryState, MemorySearchCallState } from './page-chat-panel.js';
+import type { ToolCallState, PlanEntryState, InjectedMemoriesState } from './page-chat-panel.js';
 
 describe('ChatMessageBubble', () => {
   describe('when rendering a user message', () => {
@@ -1275,7 +1275,7 @@ describe('ChatMessageBubble', () => {
   });
 
   describe('memories injected disclosure', () => {
-    describe('when memories is empty', () => {
+    describe('when injectedMemories is null', () => {
       let el: ChatMessageBubble;
 
       beforeEach(async () => {
@@ -1284,7 +1284,7 @@ describe('ChatMessageBubble', () => {
             message-id="msg-no-mem"
             .sender=${Sender.ASSISTANT}
             .renderedHtml=${'<p>Regular answer without search.</p>'}
-            .memories=${[]}
+            .injectedMemories=${null}
           ></chat-message-bubble>
         `);
       });
@@ -1294,47 +1294,44 @@ describe('ChatMessageBubble', () => {
       });
     });
 
-    describe('when a single SemanticSearch call returned results', () => {
+    describe('when harness-injected memories are present alongside model tool calls', () => {
       let el: ChatMessageBubble;
       let longChunk: string;
       let detailsEl: HTMLDetailsElement | null;
+      let pills: NodeListOf<Element>;
 
       beforeEach(async () => {
         longChunk = 'AA and AAA batteries live in the kitchen junk drawer. '.repeat(25);
-        const memories: MemorySearchCallState[] = [
-          {
-            toolCallId: 'tc-sem-1',
-            toolName: 'api_v1_SearchService_SemanticSearch',
-            query: 'where are batteries',
-            indexReady: true,
-            isError: false,
-            error: '',
-            results: [
-              {
-                rank: 1,
-                identifier: 'household_batteries',
-                title: 'Household Batteries',
-                score: 0.8742,
-                chunkText: longChunk,
-                headingPath: ['Storage', 'Batteries'],
-                headingSlug: 'batteries',
-                chunkOrdinal: 0,
-                chunkCount: 2,
-              },
-              {
-                rank: 2,
-                identifier: 'garage_organizer',
-                title: 'Garage Organizer',
-                score: 0.612,
-                chunkText: 'Spare 9V batteries are in bin B3 on the west shelf.',
-                headingPath: ['Garage'],
-                headingSlug: 'garage',
-                chunkOrdinal: 1,
-                chunkCount: 3,
-              },
-            ],
-          },
-        ];
+        const injectedMemories: InjectedMemoriesState = {
+          query: 'where are batteries',
+          indexReady: true,
+          isError: false,
+          error: '',
+          chunks: [
+            {
+              rank: 1,
+              identifier: 'household_batteries',
+              title: 'Household Batteries',
+              score: 0.8742,
+              chunkText: longChunk,
+              headingPath: ['Storage', 'Batteries'],
+              headingSlug: 'batteries',
+              chunkOrdinal: 0,
+              chunkCount: 2,
+            },
+            {
+              rank: 2,
+              identifier: 'garage_organizer',
+              title: 'Garage Organizer',
+              score: 0.612,
+              chunkText: 'Spare 9V batteries are in bin B3 on the west shelf.',
+              headingPath: ['Garage'],
+              headingSlug: 'garage',
+              chunkOrdinal: 1,
+              chunkCount: 3,
+            },
+          ],
+        };
         const toolCalls: ToolCallState[] = [
           {
             toolCallId: 'tc-sem-1',
@@ -1360,11 +1357,12 @@ describe('ChatMessageBubble', () => {
             message-id="msg-mem-single"
             .sender=${Sender.ASSISTANT}
             .renderedHtml=${'<p>Batteries are in the kitchen junk drawer.</p>'}
-            .memories=${memories}
+            .injectedMemories=${injectedMemories}
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
         `);
         detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
+        pills = el.shadowRoot!.querySelectorAll('.tool-call-pill');
       });
 
       it('should render the memories disclosure collapsed by default', () => {
@@ -1372,123 +1370,92 @@ describe('ChatMessageBubble', () => {
         expect(detailsEl!.open).to.equal(false);
       });
 
-      it('should show the result count and query preview in the summary', () => {
-        expect(detailsEl!.querySelector('.memories-label')?.textContent).to.contain('Memories (2 results)');
+      it('should show the injected chunk count and search query preview in the summary', () => {
+        expect(detailsEl!.querySelector('.memories-label')?.textContent).to.contain('Memories (2 injected)');
         expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('where are batteries');
         expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('Household Batteries');
       });
 
-      it('should suppress the redundant generic tool pill for SemanticSearch while keeping other tools', () => {
-        expect(el.shadowRoot!.querySelectorAll('.tool-call-pill')).to.have.lengthOf(1);
-        expect(el.shadowRoot!.querySelector('.tool-call-pill')?.getAttribute('title')).to.contain('ReadPage');
+      it('should keep model-initiated SemanticSearch tool calls visible as ordinary tool pills', () => {
+        expect(pills).to.have.lengthOf(2);
+        expect(pills[0]?.getAttribute('title')).to.contain('SemanticSearch');
+        expect(pills[1]?.getAttribute('title')).to.contain('ReadPage');
       });
 
       describe('when expanded by the user', () => {
-        let hitEls: NodeListOf<Element>;
+        let itemEls: NodeListOf<Element>;
 
         beforeEach(async () => {
           detailsEl!.open = true;
           await el.updateComplete;
-          hitEls = el.shadowRoot!.querySelectorAll('.memory-hit');
+          itemEls = el.shadowRoot!.querySelectorAll('.memory-item');
         });
 
-        it('should display the query text', () => {
+        it('should display the pre-inference search query text', () => {
           expect(el.shadowRoot!.querySelector('.memory-query')?.textContent).to.equal('where are batteries');
         });
 
-        it('should list every returned hit with rank, title link, id, heading path, score, and full untruncated chunk text', () => {
-          expect(hitEls).to.have.lengthOf(2);
-          expect(hitEls[0]!.querySelector('.memory-rank')?.textContent).to.equal('#1');
-          expect(hitEls[0]!.querySelector<HTMLAnchorElement>('.memory-title')?.textContent).to.equal('Household Batteries');
-          expect(hitEls[0]!.querySelector<HTMLAnchorElement>('.memory-title')?.getAttribute('href')).to.equal('/household_batteries#batteries');
-          expect(hitEls[0]!.querySelector('.memory-id')?.textContent).to.equal('household_batteries');
-          expect(hitEls[0]!.querySelector('.memory-path')?.textContent).to.equal('Storage › Batteries');
-          expect(hitEls[0]!.querySelector('.memory-score')?.textContent).to.equal('score 0.874');
-          expect(hitEls[0]!.querySelector('.memory-chunk')?.textContent).to.equal(longChunk);
-          expect(hitEls[1]!.querySelector('.memory-rank')?.textContent).to.equal('#2');
-          expect(hitEls[1]!.querySelector('.memory-chunk')?.textContent).to.equal('Spare 9V batteries are in bin B3 on the west shelf.');
+        it('should list every injected chunk with rank, title link, id, heading path, score, and full untruncated chunk text', () => {
+          expect(itemEls).to.have.lengthOf(2);
+          expect(itemEls[0]!.querySelector('.memory-rank')?.textContent).to.equal('#1');
+          expect(itemEls[0]!.querySelector<HTMLAnchorElement>('.memory-title')?.textContent).to.equal('Household Batteries');
+          expect(itemEls[0]!.querySelector<HTMLAnchorElement>('.memory-title')?.getAttribute('href')).to.equal('/household_batteries#batteries');
+          expect(itemEls[0]!.querySelector('.memory-id')?.textContent).to.equal('household_batteries');
+          expect(itemEls[0]!.querySelector('.memory-path')?.textContent).to.equal('Storage › Batteries');
+          expect(itemEls[0]!.querySelector('.memory-score')?.textContent).to.equal('score 0.874');
+          expect(itemEls[0]!.querySelector('.memory-chunk')?.textContent).to.equal(longChunk);
+          expect(itemEls[1]!.querySelector('.memory-rank')?.textContent).to.equal('#2');
+          expect(itemEls[1]!.querySelector('.memory-chunk')?.textContent).to.equal('Spare 9V batteries are in bin B3 on the west shelf.');
         });
       });
     });
 
-    describe('when multiple SemanticSearch calls occur in one turn', () => {
+    describe('when the pre-inference search ran while the semantic index is backfilling', () => {
       let el: ChatMessageBubble;
 
       beforeEach(async () => {
-        const memories: MemorySearchCallState[] = [
-          {
-            toolCallId: 'tc-sem-a',
-            toolName: 'api_v1_SearchService_SemanticSearch',
-            query: 'first query',
-            indexReady: true,
-            isError: false,
-            error: '',
-            results: [
-              {
-                rank: 1,
-                identifier: 'page_one',
-                title: 'Page One',
-                score: 0.9,
-                chunkText: 'Chunk one.',
-                headingPath: [],
-                headingSlug: '',
-                chunkOrdinal: 0,
-                chunkCount: 1,
-              },
-            ],
-          },
-          {
-            toolCallId: 'tc-sem-b',
-            toolName: 'api_v1_SearchService_SemanticSearch',
-            query: 'second query',
-            indexReady: false,
-            isError: false,
-            error: '',
-            results: [],
-          },
-        ];
+        const injectedMemories: InjectedMemoriesState = {
+          query: 'holiday trash delay schedule',
+          indexReady: false,
+          isError: false,
+          error: '',
+          chunks: [],
+        };
         el = await fixture(html`
           <chat-message-bubble
-            message-id="msg-mem-multi"
+            message-id="msg-mem-backfill"
             .sender=${Sender.ASSISTANT}
-            .renderedHtml=${'<p>Combined answer.</p>'}
-            .memories=${memories}
+            .renderedHtml=${'<p>Answer while index backfills.</p>'}
+            .injectedMemories=${injectedMemories}
           ></chat-message-bubble>
         `);
       });
 
-      it('should accumulate all calls into a single disclosure with combined counts', () => {
+      it('should render a single disclosure showing zero results and index backfilling badge', () => {
         expect(el.shadowRoot!.querySelectorAll('.memories-disclosure')).to.have.lengthOf(1);
-        expect(el.shadowRoot!.querySelector('.memories-label')?.textContent).to.contain('Memories (2 searches · 1 result)');
-        expect(el.shadowRoot!.querySelectorAll('.memory-call')).to.have.lengthOf(2);
-      });
-
-      it('should show index backfilling badge and empty message when indexReady is false with no hits', () => {
+        expect(el.shadowRoot!.querySelector('.memories-label')?.textContent).to.contain('Memories (0 results)');
+        expect(el.shadowRoot!.querySelectorAll('.memories-payload')).to.have.lengthOf(1);
         expect(el.shadowRoot!.querySelector('.memory-badge.warn')?.textContent).to.equal('index backfilling');
-        expect(el.shadowRoot!.querySelector('.memory-empty')?.textContent).to.contain('No matching memory chunks returned.');
+        expect(el.shadowRoot!.querySelector('.memory-empty')?.textContent).to.contain('Pre-inference search returned 0 results — no memories injected.');
       });
     });
 
-    describe('when a SemanticSearch call fails with an error', () => {
+    describe('when the pre-inference search fails with an error', () => {
       let el: ChatMessageBubble;
 
       beforeEach(async () => {
-        const memories: MemorySearchCallState[] = [
-          {
-            toolCallId: 'tc-sem-err',
-            toolName: 'api_v1_SearchService_SemanticSearch',
-            query: 'failing query',
-            isError: true,
-            error: 'FAILED_PRECONDITION: semantic search is disabled',
-            results: [],
-          },
-        ];
+        const injectedMemories: InjectedMemoriesState = {
+          query: 'failing query',
+          isError: true,
+          error: 'FAILED_PRECONDITION: semantic search is disabled',
+          chunks: [],
+        };
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-mem-err"
             .sender=${Sender.ASSISTANT}
             .renderedHtml=${'<p>I fell back to keyword search.</p>'}
-            .memories=${memories}
+            .injectedMemories=${injectedMemories}
           ></chat-message-bubble>
         `);
       });
@@ -1496,6 +1463,47 @@ describe('ChatMessageBubble', () => {
       it('should label the summary as an error and display the error text', () => {
         expect(el.shadowRoot!.querySelector('.memories-label')?.textContent).to.contain('Memories (error)');
         expect(el.shadowRoot!.querySelector('.memory-error')?.textContent).to.equal('FAILED_PRECONDITION: semantic search is disabled');
+      });
+    });
+
+    describe('when the pre-inference search ran with zero hits', () => {
+      let el: ChatMessageBubble;
+      let detailsEl: HTMLDetailsElement | null;
+
+      beforeEach(async () => {
+        const injectedMemories: InjectedMemoriesState = {
+          query: 'obscure topic with no hits',
+          indexReady: true,
+          isError: false,
+          error: '',
+          chunks: [],
+        };
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-mem-zero"
+            .sender=${Sender.ASSISTANT}
+            .renderedHtml=${'<p>Here is my answer.</p>'}
+            .injectedMemories=${injectedMemories}
+          ></chat-message-bubble>
+        `);
+        detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
+      });
+
+      it('should render the disclosure collapsed by default', () => {
+        expect(detailsEl).to.exist;
+        expect(detailsEl!.open).to.equal(false);
+      });
+
+      it('should show zero results in the summary label', () => {
+        expect(detailsEl!.querySelector('.memories-label')?.textContent).to.contain('Memories (0 results)');
+      });
+
+      it('should show the search query in the summary preview', () => {
+        expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('obscure topic with no hits');
+      });
+
+      it('should display the empty-hits note in the body', () => {
+        expect(el.shadowRoot!.querySelector('.memory-empty')?.textContent).to.contain('Pre-inference search returned 0 results — no memories injected.');
       });
     });
   });

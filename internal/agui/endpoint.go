@@ -221,8 +221,8 @@ func (e *AgentRunEndpoint) handleBufferEvent(sse *agui.SSEWriter, st *runStreamS
 		return handleToolCallEvent(sse, st, event.ToolCall)
 	case chatbuffer.EventTypePlan:
 		return handlePlanEvent(sse, event.Plan)
-	case chatbuffer.EventTypeMemories:
-		return handleMemoriesEvent(sse, event.Memories)
+	case chatbuffer.EventTypeInjectedMemories:
+		return handleInjectedMemoriesEvent(sse, event.InjectedMemories)
 	case chatbuffer.EventTypeBackgroundTask:
 		return handleBackgroundTaskEvent(sse, event.BackgroundTask)
 	case chatbuffer.EventTypePermissionRequest:
@@ -382,19 +382,30 @@ func handlePlanEvent(sse *agui.SSEWriter, plan *chatbuffer.PlanEvent) bool {
 	}) != nil
 }
 
-func handleMemoriesEvent(sse *agui.SSEWriter, memories *chatbuffer.MemoriesEvent) bool {
-	if memories == nil {
+func handleInjectedMemoriesEvent(sse *agui.SSEWriter, event *chatbuffer.InjectedMemoriesEvent) bool {
+	if event == nil {
 		return false
 	}
-	calls := memories.Calls
-	if calls == nil {
-		calls = []chatbuffer.MemorySearchCall{}
+	chunks := event.Memories.Chunks
+	if chunks == nil {
+		chunks = []chatbuffer.InjectedMemoryChunk{}
+	}
+	content := map[string]any{
+		"query":   event.Memories.Query,
+		"chunks":  chunks,
+		"isError": event.Memories.IsError,
+	}
+	if event.Memories.IndexReady != nil {
+		content["indexReady"] = *event.Memories.IndexReady
+	}
+	if event.Memories.Error != "" {
+		content["error"] = event.Memories.Error
 	}
 	return sse.WriteEvent(agui.ActivitySnapshotEvent{
 		Type:         agui.EventTypeActivitySnapshot,
-		MessageID:    memories.MessageID,
+		MessageID:    event.MessageID,
 		ActivityType: activityTypeMemories,
-		Content:      map[string]any{"calls": calls},
+		Content:      content,
 		Replace:      true,
 	}) != nil
 }

@@ -699,8 +699,8 @@ func (noOpChatBufferManager) NotifyPlan(string, chatbuffer.PlanEvent) {
 	// no-op: satisfies interface; this implementation ignores plan notifications
 }
 
-func (noOpChatBufferManager) NotifyMemories(string, chatbuffer.MemoriesEvent) {
-	// no-op: satisfies interface; this implementation ignores memories notifications
+func (noOpChatBufferManager) NotifyInjectedMemories(string, chatbuffer.InjectedMemoriesEvent) {
+	// no-op: satisfies interface; this implementation ignores injected memories notifications
 }
 
 func (noOpChatBufferManager) NotifyTurnStatus(string, bool) {

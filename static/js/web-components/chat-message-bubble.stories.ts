@@ -4,7 +4,7 @@ import { action } from 'storybook/actions';
 import { Sender } from '../gen/api/v1/chat_pb.js';
 import './chat-message-bubble.js';
 import type { ReactionGroup } from './chat-message-bubble.js';
-import type { ToolCallState, PlanEntryState, MemorySearchCallState } from './page-chat-panel.js';
+import type { ToolCallState, PlanEntryState, InjectedMemoriesState } from './page-chat-panel.js';
 
 const meta: Meta = {
   title: 'Chat/MessageBubble',
@@ -509,43 +509,39 @@ export const WithCollapsibleReasoning: Story = {
 
 export const WithMemoriesInjected: Story = {
   render: () => {
-    const memories: MemorySearchCallState[] = [
-      {
-        toolCallId: 'tc-mem-1',
-        toolName: 'api_v1_SearchService_SemanticSearch',
-        query: 'where are spare batteries stored',
-        indexReady: true,
-        isError: false,
-        error: '',
-        results: [
-          {
-            rank: 1,
-            identifier: 'household_batteries',
-            title: 'Household Batteries',
-            score: 0.874,
-            chunkText: 'AA and AAA alkaline batteries are kept in the kitchen junk drawer next to the flashlight. Rechargeable Eneloop cells and the charger live in the top bin.',
-            headingPath: ['Storage', 'Batteries'],
-            headingSlug: 'batteries',
-            chunkOrdinal: 0,
-            chunkCount: 2,
-          },
-          {
-            rank: 2,
-            identifier: 'garage_organizer',
-            title: 'Garage Organizer',
-            score: 0.612,
-            chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
-            headingPath: ['Garage', 'West Shelf'],
-            headingSlug: 'west-shelf',
-            chunkOrdinal: 1,
-            chunkCount: 3,
-          },
-        ],
-      },
-    ];
+    const injectedMemories: InjectedMemoriesState = {
+      query: 'where are spare batteries stored',
+      indexReady: true,
+      isError: false,
+      error: '',
+      chunks: [
+        {
+          rank: 1,
+          identifier: 'household_batteries',
+          title: 'Household Batteries',
+          score: 14.874,
+          chunkText: 'AA and AAA alkaline batteries are kept in the kitchen junk drawer next to the flashlight. Rechargeable Eneloop cells and the charger live in the top bin.',
+          headingPath: ['Storage', 'Batteries'],
+          headingSlug: 'batteries',
+          chunkOrdinal: 0,
+          chunkCount: 2,
+        },
+        {
+          rank: 2,
+          identifier: 'garage_organizer',
+          title: 'Garage Organizer',
+          score: 11.612,
+          chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
+          headingPath: ['Garage', 'West Shelf'],
+          headingSlug: 'west-shelf',
+          chunkOrdinal: 1,
+          chunkCount: 3,
+        },
+      ],
+    };
     const toolCalls: ToolCallState[] = [
       {
-        toolCallId: 'tc-mem-1',
+        toolCallId: 'tc-sem-model-1',
         title: 'mcp',
         status: 'completed',
         kind: 'other',
@@ -568,8 +564,8 @@ export const WithMemoriesInjected: Story = {
         <chat-message-bubble
           message-id="msg-memories-single"
           .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<details><summary>Thinking...</summary><p>The semantic search returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
-          .memories=${memories}
+          .renderedHtml=${'<details><summary>Thinking...</summary><p>The injected wiki memories returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
+          .injectedMemories=${injectedMemories}
           .toolCalls=${toolCalls}
         ></chat-message-bubble>
       </div>
@@ -578,53 +574,28 @@ export const WithMemoriesInjected: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Collapsed-by-default per-turn Memories disclosure alongside the Reasoning channel. Expand the disclosure to inspect the query and verbatim injected chunks.',
+        story: 'Collapsed-by-default per-turn harness-injected Memories disclosure alongside the Reasoning channel and ordinary model tool calls (including model-initiated SemanticSearch). Expand the disclosure to inspect the pre-inference search query and verbatim injected memory chunks.',
       },
     },
   },
 };
 
-export const WithMultipleMemorySearchesAndBackfill: Story = {
+export const WithEmptyPreInferenceSearch: Story = {
   render: () => {
-    const memories: MemorySearchCallState[] = [
-      {
-        toolCallId: 'tc-mem-m1',
-        toolName: 'api_v1_SearchService_SemanticSearch',
-        query: 'curbside trash pickup schedule',
-        indexReady: true,
-        isError: false,
-        error: '',
-        results: [
-          {
-            rank: 1,
-            identifier: 'trash_schedule',
-            title: 'Trash Schedule',
-            score: 0.918,
-            chunkText: 'Trash and recycling bins go out Monday evening for Tuesday morning curbside pickup. Yard waste runs every other Wednesday.',
-            headingPath: ['Weekly'],
-            headingSlug: 'weekly',
-            chunkOrdinal: 0,
-            chunkCount: 1,
-          },
-        ],
-      },
-      {
-        toolCallId: 'tc-mem-m2',
-        toolName: 'api_v1_SearchService_SemanticSearch',
-        query: 'holiday trash delay schedule',
-        indexReady: false,
-        isError: false,
-        error: '',
-        results: [],
-      },
-    ];
+    const injectedMemories: InjectedMemoriesState = {
+      query: 'obscure topic with no wiki notes yet',
+      indexReady: true,
+      isError: false,
+      error: '',
+      chunks: [],
+    };
     return html`
       <div style="max-width: 350px;">
         <chat-message-bubble
-          message-id="msg-memories-multi"
+          message-id="msg-memories-empty"
           .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<p>Bins go out Monday night for Tuesday morning pickup. I did not find a separate holiday delay note yet.</p>'}
-          .memories=${memories}
+          .renderedHtml=${'<p>I did not find any existing notes on that topic yet, so here is a fresh answer.</p>'}
+          .injectedMemories=${injectedMemories}
         ></chat-message-bubble>
       </div>
     `;
@@ -632,31 +603,56 @@ export const WithMultipleMemorySearchesAndBackfill: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Multiple SemanticSearch calls in one turn accumulate into a single Memories disclosure, including the index backfilling badge when indexReady is false.',
+        story: 'When the pre-inference search runs and returns 0 results, nothing is injected into the prompt and the disclosure shows "Memories (0 results)" so users can distinguish a zero-hit search from a turn with no injection.',
       },
     },
   },
 };
 
-export const WithMemorySearchError: Story = {
+export const WithIndexBackfilling: Story = {
   render: () => {
-    const memories: MemorySearchCallState[] = [
-      {
-        toolCallId: 'tc-mem-err',
-        toolName: 'api_v1_SearchService_SemanticSearch',
-        query: 'router admin password',
-        isError: true,
-        error: 'FAILED_PRECONDITION: semantic search is disabled',
-        results: [],
+    const injectedMemories: InjectedMemoriesState = {
+      query: 'holiday trash delay schedule',
+      indexReady: false,
+      isError: false,
+      error: '',
+      chunks: [],
+    };
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-memories-backfill"
+          .sender=${Sender.ASSISTANT}
+          .renderedHtml=${'<p>I did not find a separate holiday delay note yet while the semantic index is still backfilling.</p>'}
+          .injectedMemories=${injectedMemories}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'Disclosure showing the index backfilling warning badge when the pre-inference search reports indexReady=false.',
       },
-    ];
+    },
+  },
+};
+
+export const WithPreInferenceSearchError: Story = {
+  render: () => {
+    const injectedMemories: InjectedMemoriesState = {
+      query: 'router admin password',
+      isError: true,
+      error: 'failed_precondition: semantic search is not enabled; use SearchContent for keyword search',
+      chunks: [],
+    };
     return html`
       <div style="max-width: 350px;">
         <chat-message-bubble
           message-id="msg-memories-error"
           .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<p>Semantic search was unavailable, so I checked keyword search instead.</p>'}
-          .memories=${memories}
+          .renderedHtml=${'<p>Here is my reply without injected wiki memories.</p>'}
+          .injectedMemories=${injectedMemories}
         ></chat-message-bubble>
       </div>
     `;
@@ -664,7 +660,7 @@ export const WithMemorySearchError: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'When SemanticSearch fails, the collapsed summary surfaces the error state and expanding shows the exact error message returned to the model.',
+        story: 'When the pre-inference search fails or times out, the turn still proceeds without injecting a memory block and the disclosure surfaces the error state.',
       },
     },
   },

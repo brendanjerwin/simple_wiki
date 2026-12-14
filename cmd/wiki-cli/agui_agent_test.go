@@ -1302,7 +1302,7 @@ var _ = Describe("Prompt unknown outcome status", func() {
 	})
 })
 
-var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected forwarding", func() {
+var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected isolation", func() {
 	When("the remote AG-UI endpoint emits a memories_injected ACTIVITY_SNAPSHOT", func() {
 		var (
 			replier *mockChatReplier
@@ -1318,21 +1318,15 @@ var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected forwarding", func() 
 					"messageId":    "memories-run-1",
 					"activityType": "memories_injected",
 					"content": map[string]any{
-						"calls": []map[string]any{
+						"query":      "when is trash day",
+						"indexReady": true,
+						"chunks": []map[string]any{
 							{
-								"toolCallId": "tc-agui-1",
-								"toolName":   "api_v1_SearchService_SemanticSearch",
-								"query":      "when is trash day",
-								"indexReady": true,
-								"results": []map[string]any{
-									{
-										"rank":       1,
-										"identifier": "trash_schedule",
-										"title":      "Trash Schedule",
-										"score":      0.91,
-										"chunkText":  "Trash pickup is Tuesday.",
-									},
-								},
+								"rank":       1,
+								"identifier": "trash_schedule",
+								"title":      "Trash Schedule",
+								"score":      0.91,
+								"chunkText":  "Trash pickup is Tuesday.",
 							},
 						},
 					},
@@ -1357,13 +1351,9 @@ var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected forwarding", func() 
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		It("should forward the parsed memories snapshot to SendMemoriesNotification", func() {
-			Expect(replier.memoriesNotifyCalled).To(BeTrue())
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("agui-mem-msg"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("when is trash day"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Trash pickup is Tuesday."))
+		It("should ignore remote memories snapshots so harness-injected memories are never overwritten", func() {
+			Expect(replier.injectedMemoriesCalled).To(BeFalse())
+			Expect(replier.injectedMemoriesReqs).To(BeEmpty())
 		})
 	})
 })

@@ -49,16 +49,16 @@ type mockChatBufferManager struct {
 	addReactionError    error
 
 	// Tracking fields for new handler tests
-	notifyToolCallCalls       []notifyToolCallArgs
-	notifyBackgroundTaskCalls []notifyBackgroundTaskArgs
-	notifyPlanCalls           []notifyPlanArgs
-	notifyMemoriesCalls       []notifyMemoriesArgs
-	notifyTurnStatusCalls     []turnStatusArgs
-	clearPageCalls            []string
-	cancelPageCalls           []string
-	respondToPermissionCalls  []respondToPermissionArgs
-	requestPermissionCalls    []requestPermissionArgs
-	requestPermissionResponse string
+	notifyToolCallCalls         []notifyToolCallArgs
+	notifyBackgroundTaskCalls   []notifyBackgroundTaskArgs
+	notifyPlanCalls             []notifyPlanArgs
+	notifyInjectedMemoriesCalls []notifyInjectedMemoriesArgs
+	notifyTurnStatusCalls       []turnStatusArgs
+	clearPageCalls              []string
+	cancelPageCalls             []string
+	respondToPermissionCalls    []respondToPermissionArgs
+	requestPermissionCalls      []requestPermissionArgs
+	requestPermissionResponse   string
 
 	// Configurable return values for status methods
 	hasPageChannelSubscriberVal     bool
@@ -96,9 +96,9 @@ type notifyPlanArgs struct {
 	plan chatbuffer.PlanEvent
 }
 
-type notifyMemoriesArgs struct {
-	page     string
-	memories chatbuffer.MemoriesEvent
+type notifyInjectedMemoriesArgs struct {
+	page  string
+	event chatbuffer.InjectedMemoriesEvent
 }
 
 type turnStatusArgs struct {
@@ -370,10 +370,10 @@ func (m *mockChatBufferManager) NotifyPlan(page string, plan chatbuffer.PlanEven
 	m.notifyPlanCalls = append(m.notifyPlanCalls, notifyPlanArgs{page, plan})
 }
 
-func (m *mockChatBufferManager) NotifyMemories(page string, memories chatbuffer.MemoriesEvent) {
+func (m *mockChatBufferManager) NotifyInjectedMemories(page string, event chatbuffer.InjectedMemoriesEvent) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.notifyMemoriesCalls = append(m.notifyMemoriesCalls, notifyMemoriesArgs{page, memories})
+	m.notifyInjectedMemoriesCalls = append(m.notifyInjectedMemoriesCalls, notifyInjectedMemoriesArgs{page, event})
 }
 
 func (m *mockChatBufferManager) NotifyTurnStatus(page string, active bool) {
@@ -2039,7 +2039,7 @@ var _ = Describe("ChatService", func() {
 		})
 	})
 
-	Describe("SendMemoriesNotification", func() {
+	Describe("SendInjectedMemoriesNotification", func() {
 		When("page is empty", func() {
 			var (
 				st *status.Status
@@ -2047,7 +2047,7 @@ var _ = Describe("ChatService", func() {
 			)
 
 			BeforeEach(func() {
-				_, err := server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
+				_, err := server.SendInjectedMemoriesNotification(ctx, &apiv1.SendInjectedMemoriesNotificationRequest{
 					Page:      "",
 					MessageId: "msg-1",
 				})
@@ -2068,7 +2068,7 @@ var _ = Describe("ChatService", func() {
 			)
 
 			BeforeEach(func() {
-				_, err := server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
+				_, err := server.SendInjectedMemoriesNotification(ctx, &apiv1.SendInjectedMemoriesNotificationRequest{
 					Page:      "test-page",
 					MessageId: "",
 				})
@@ -2084,34 +2084,28 @@ var _ = Describe("ChatService", func() {
 
 		When("request is valid", func() {
 			var (
-				resp *apiv1.SendMemoriesNotificationResponse
+				resp *apiv1.SendInjectedMemoriesNotificationResponse
 				err  error
 			)
 
 			BeforeEach(func() {
 				indexReady := false
-				resp, err = server.SendMemoriesNotification(ctx, &apiv1.SendMemoriesNotificationRequest{
-					Page:      "test-page",
-					MessageId: "msg-1",
-					Calls: []*apiv1.MemorySearchCall{
+				resp, err = server.SendInjectedMemoriesNotification(ctx, &apiv1.SendInjectedMemoriesNotificationRequest{
+					Page:       "test-page",
+					MessageId:  "msg-1",
+					Query:      "where are batteries",
+					IndexReady: &indexReady,
+					Chunks: []*apiv1.InjectedMemoryChunk{
 						{
-							ToolCallId: "tc-sem-1",
-							ToolName:   "api_v1_SearchService_SemanticSearch",
-							Query:      "where are batteries",
-							IndexReady: &indexReady,
-							Results: []*apiv1.MemorySearchResult{
-								{
-									Rank:         1,
-									Identifier:   "household_batteries",
-									Title:        "Household Batteries",
-									Score:        0.8742,
-									ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
-									HeadingPath:  []string{"Storage", "Batteries"},
-									HeadingSlug:  "batteries",
-									ChunkOrdinal: 0,
-									ChunkCount:   2,
-								},
-							},
+							Rank:         1,
+							Identifier:   "household_batteries",
+							Title:        "Household Batteries",
+							Score:        0.8742,
+							ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
+							HeadingPath:  []string{"Storage", "Batteries"},
+							HeadingSlug:  "batteries",
+							ChunkOrdinal: 0,
+							ChunkCount:   2,
 						},
 					},
 				})
@@ -2125,21 +2119,20 @@ var _ = Describe("ChatService", func() {
 				Expect(resp).NotTo(BeNil())
 			})
 
-			It("should call NotifyMemories with converted fields", func() {
-				Expect(chatManager.notifyMemoriesCalls).To(HaveLen(1))
-				Expect(chatManager.notifyMemoriesCalls[0].page).To(Equal("test-page"))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.MessageID).To(Equal("msg-1"))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls).To(HaveLen(1))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Query).To(Equal("where are batteries"))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].IndexReady).NotTo(BeNil())
-				Expect(*chatManager.notifyMemoriesCalls[0].memories.Calls[0].IndexReady).To(BeFalse())
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results).To(HaveLen(1))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
-				Expect(chatManager.notifyMemoriesCalls[0].memories.Calls[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+			It("should call NotifyInjectedMemories with converted fields", func() {
+				Expect(chatManager.notifyInjectedMemoriesCalls).To(HaveLen(1))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].page).To(Equal("test-page"))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.MessageID).To(Equal("msg-1"))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.Memories.Query).To(Equal("where are batteries"))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.Memories.IndexReady).NotTo(BeNil())
+				Expect(*chatManager.notifyInjectedMemoriesCalls[0].event.Memories.IndexReady).To(BeFalse())
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.Memories.Chunks).To(HaveLen(1))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.Memories.Chunks[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
+				Expect(chatManager.notifyInjectedMemoriesCalls[0].event.Memories.Chunks[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
 			})
 		})
 
-		When("SubscribeChat replays a buffered message with memories", func() {
+		When("SubscribeChat replays a buffered message with injected memories", func() {
 			var streamServer *mockChatStreamServer
 
 			BeforeEach(func() {
@@ -2152,20 +2145,16 @@ var _ = Describe("ChatService", func() {
 						Page:      "replay-mem-page",
 						Sequence:  1,
 						Timestamp: time.Now(),
-						Memories: []chatbuffer.MemorySearchCall{
-							{
-								ToolCallID: "tc-sem-replay",
-								ToolName:   "api_v1_SearchService_SemanticSearch",
-								Query:      "batteries",
-								IndexReady: &indexReady,
-								Results: []chatbuffer.MemorySearchResult{
-									{
-										Rank:       1,
-										Identifier: "household_batteries",
-										Title:      "Household Batteries",
-										Score:      0.91,
-										ChunkText:  "Kitchen junk drawer.",
-									},
+						InjectedMemories: &chatbuffer.InjectedMemories{
+							Query:      "batteries",
+							IndexReady: &indexReady,
+							Chunks: []chatbuffer.InjectedMemoryChunk{
+								{
+									Rank:       1,
+									Identifier: "household_batteries",
+									Title:      "Household Batteries",
+									Score:      0.91,
+									ChunkText:  "Kitchen junk drawer.",
 								},
 							},
 						},
@@ -2175,14 +2164,14 @@ var _ = Describe("ChatService", func() {
 				_ = server.SubscribeChat(&apiv1.SubscribeChatRequest{Page: "replay-mem-page"}, streamServer)
 			})
 
-			It("should replay both the message and its memories event", func() {
+			It("should replay both the message and its injected memories event", func() {
 				Expect(streamServer.events).To(HaveLen(2))
 				Expect(streamServer.events[0].GetNewMessage()).NotTo(BeNil())
-				Expect(streamServer.events[1].GetMemories()).NotTo(BeNil())
-				Expect(streamServer.events[1].GetMemories().GetMessageId()).To(Equal("msg-mem-1"))
-				Expect(streamServer.events[1].GetMemories().GetCalls()).To(HaveLen(1))
-				Expect(streamServer.events[1].GetMemories().GetCalls()[0].GetQuery()).To(Equal("batteries"))
-				Expect(streamServer.events[1].GetMemories().GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Kitchen junk drawer."))
+				Expect(streamServer.events[1].GetInjectedMemories()).NotTo(BeNil())
+				Expect(streamServer.events[1].GetInjectedMemories().GetMessageId()).To(Equal("msg-mem-1"))
+				Expect(streamServer.events[1].GetInjectedMemories().GetQuery()).To(Equal("batteries"))
+				Expect(streamServer.events[1].GetInjectedMemories().GetChunks()).To(HaveLen(1))
+				Expect(streamServer.events[1].GetInjectedMemories().GetChunks()[0].GetChunkText()).To(Equal("Kitchen junk drawer."))
 			})
 		})
 	})

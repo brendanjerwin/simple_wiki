@@ -2097,7 +2097,7 @@ var _ = Describe("Manager", func() {
 			})
 		})
 
-		When("memories notifications are sent for an assistant message", func() {
+		When("an injected memories notification is sent for an assistant message", func() {
 			var (
 				eventChan <-chan chatbuffer.Event
 				replayed  []*chatbuffer.Message
@@ -2115,78 +2115,75 @@ var _ = Describe("Manager", func() {
 
 				indexReady := true
 				headingPath := []string{"Storage", "Batteries"}
-				calls := []chatbuffer.MemorySearchCall{
+				chunks := []chatbuffer.InjectedMemoryChunk{
 					{
-						ToolCallID: "tc-sem-1",
-						ToolName:   "api_v1_SearchService_SemanticSearch",
-						Query:      "where are batteries",
-						IndexReady: &indexReady,
-						Results: []chatbuffer.MemorySearchResult{
-							{
-								Rank:         1,
-								Identifier:   "household_batteries",
-								Title:        "Household Batteries",
-								Score:        0.875,
-								ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
-								HeadingPath:  headingPath,
-								HeadingSlug:  "batteries",
-								ChunkOrdinal: 0,
-								ChunkCount:   2,
-							},
-						},
+						Rank:         1,
+						Identifier:   "household_batteries",
+						Title:        "Household Batteries",
+						Score:        0.875,
+						ChunkText:    "AA and AAA batteries live in the kitchen junk drawer.",
+						HeadingPath:  headingPath,
+						HeadingSlug:  "batteries",
+						ChunkOrdinal: 0,
+						ChunkCount:   2,
 					},
 				}
-				manager.NotifyMemories("memories-page", chatbuffer.MemoriesEvent{
+				memories := chatbuffer.InjectedMemories{
+					Query:      "where are batteries",
+					IndexReady: &indexReady,
+					Chunks:     chunks,
+				}
+				manager.NotifyInjectedMemories("memories-page", chatbuffer.InjectedMemoriesEvent{
 					MessageID: msgID,
-					Calls:     calls,
+					Memories:  memories,
 				})
 
 				// Mutate caller-owned slices and pointers after notify to verify deep-copy isolation.
 				indexReady = false
 				headingPath[0] = "MUTATED"
-				calls[0].Query = "MUTATED"
-				calls[0].Results[0].Title = "MUTATED"
+				chunks[0].Title = "MUTATED"
 
 				var unsubReplay func()
 				replayed, _, unsubReplay = manager.SubscribeToPageWithReplay("memories-page")
 				DeferCleanup(unsubReplay)
 			})
 
-			It("should broadcast a memories event to live subscribers without aliasing caller memory", func() {
+			It("should broadcast an injected memories event to live subscribers without aliasing caller memory", func() {
 				var evt chatbuffer.Event
 				Eventually(eventChan).Should(Receive(&evt))
-				Expect(evt.Type).To(Equal(chatbuffer.EventTypeMemories))
-				Expect(evt.Memories).NotTo(BeNil())
-				Expect(evt.Memories.MessageID).To(Equal(msgID))
-				Expect(evt.Memories.Calls).To(HaveLen(1))
-				Expect(evt.Memories.Calls[0].Query).To(Equal("where are batteries"))
-				Expect(evt.Memories.Calls[0].IndexReady).NotTo(BeNil())
-				Expect(*evt.Memories.Calls[0].IndexReady).To(BeTrue())
-				Expect(evt.Memories.Calls[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
-				Expect(evt.Memories.Calls[0].Results[0].Title).To(Equal("Household Batteries"))
+				Expect(evt.Type).To(Equal(chatbuffer.EventTypeInjectedMemories))
+				Expect(evt.InjectedMemories).NotTo(BeNil())
+				Expect(evt.InjectedMemories.MessageID).To(Equal(msgID))
+				Expect(evt.InjectedMemories.Memories.Query).To(Equal("where are batteries"))
+				Expect(evt.InjectedMemories.Memories.IndexReady).NotTo(BeNil())
+				Expect(*evt.InjectedMemories.Memories.IndexReady).To(BeTrue())
+				Expect(evt.InjectedMemories.Memories.Chunks).To(HaveLen(1))
+				Expect(evt.InjectedMemories.Memories.Chunks[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+				Expect(evt.InjectedMemories.Memories.Chunks[0].Title).To(Equal("Household Batteries"))
 			})
 
-			It("should attach deep-copied memories to the replayed message", func() {
+			It("should attach deep-copied injected memories to the replayed message", func() {
 				Expect(replayed).To(HaveLen(1))
-				Expect(replayed[0].Memories).To(HaveLen(1))
-				Expect(replayed[0].Memories[0].ToolCallID).To(Equal("tc-sem-1"))
-				Expect(replayed[0].Memories[0].Query).To(Equal("where are batteries"))
-				Expect(replayed[0].Memories[0].IndexReady).NotTo(BeNil())
-				Expect(*replayed[0].Memories[0].IndexReady).To(BeTrue())
-				Expect(replayed[0].Memories[0].Results).To(HaveLen(1))
-				Expect(replayed[0].Memories[0].Results[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
-				Expect(replayed[0].Memories[0].Results[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
+				Expect(replayed[0].InjectedMemories).NotTo(BeNil())
+				Expect(replayed[0].InjectedMemories.Query).To(Equal("where are batteries"))
+				Expect(replayed[0].InjectedMemories.IndexReady).NotTo(BeNil())
+				Expect(*replayed[0].InjectedMemories.IndexReady).To(BeTrue())
+				Expect(replayed[0].InjectedMemories.Chunks).To(HaveLen(1))
+				Expect(replayed[0].InjectedMemories.Chunks[0].ChunkText).To(Equal("AA and AAA batteries live in the kitchen junk drawer."))
+				Expect(replayed[0].InjectedMemories.Chunks[0].HeadingPath).To(Equal([]string{"Storage", "Batteries"}))
 			})
 
-			When("a second cumulative memories notification updates the same message", func() {
+			When("a replacement injected memories notification updates the same message", func() {
 				var replayedAfter []*chatbuffer.Message
 
 				BeforeEach(func() {
-					manager.NotifyMemories("memories-page", chatbuffer.MemoriesEvent{
+					manager.NotifyInjectedMemories("memories-page", chatbuffer.InjectedMemoriesEvent{
 						MessageID: msgID,
-						Calls: []chatbuffer.MemorySearchCall{
-							{ToolCallID: "tc-sem-1", Query: "where are batteries"},
-							{ToolCallID: "tc-sem-2", Query: "spare 9V batteries"},
+						Memories: chatbuffer.InjectedMemories{
+							Query: "spare 9V batteries",
+							Chunks: []chatbuffer.InjectedMemoryChunk{
+								{Rank: 1, Identifier: "garage", Title: "Garage", ChunkText: "Bin B3 has 9V batteries."},
+							},
 						},
 					})
 					var unsubAfter func()
@@ -2194,12 +2191,68 @@ var _ = Describe("Manager", func() {
 					DeferCleanup(unsubAfter)
 				})
 
-				It("should replace the stored memories with the cumulative snapshot", func() {
+				It("should replace the stored injected memories payload", func() {
 					Expect(replayedAfter).To(HaveLen(1))
-					Expect(replayedAfter[0].Memories).To(HaveLen(2))
-					Expect(replayedAfter[0].Memories[0].Query).To(Equal("where are batteries"))
-					Expect(replayedAfter[0].Memories[1].Query).To(Equal("spare 9V batteries"))
+					Expect(replayedAfter[0].InjectedMemories).NotTo(BeNil())
+					Expect(replayedAfter[0].InjectedMemories.Query).To(Equal("spare 9V batteries"))
+					Expect(replayedAfter[0].InjectedMemories.Chunks).To(HaveLen(1))
+					Expect(replayedAfter[0].InjectedMemories.Chunks[0].Identifier).To(Equal("garage"))
 				})
+			})
+		})
+
+		When("a zero-hit or errored harness memory disclosure is recorded alongside a turn with no injection", func() {
+			var (
+				replayed []*chatbuffer.Message
+			)
+
+			BeforeEach(func() {
+				zeroMsgID, err := manager.AddAssistantMessage("memories-empty-err", "Answer with no hits.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+				ready := true
+				manager.NotifyInjectedMemories("memories-empty-err", chatbuffer.InjectedMemoriesEvent{
+					MessageID: zeroMsgID,
+					Memories: chatbuffer.InjectedMemories{
+						Query:      "obscure query",
+						IndexReady: &ready,
+						Chunks:     []chatbuffer.InjectedMemoryChunk{},
+					},
+				})
+
+				errMsgID, err := manager.AddAssistantMessage("memories-empty-err", "Answer after search timeout.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+				manager.NotifyInjectedMemories("memories-empty-err", chatbuffer.InjectedMemoriesEvent{
+					MessageID: errMsgID,
+					Memories: chatbuffer.InjectedMemories{
+						Query:   "timed out query",
+						IsError: true,
+						Error:   "deadline_exceeded: semantic search timed out",
+						Chunks:  []chatbuffer.InjectedMemoryChunk{},
+					},
+				})
+
+				_, err = manager.AddAssistantMessage("memories-empty-err", "Answer without pre-inference search.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+
+				var unsub func()
+				replayed, _, unsub = manager.SubscribeToPageWithReplay("memories-empty-err")
+				DeferCleanup(unsub)
+			})
+
+			It("should replay the zero-hit payload distinctly from no injection", func() {
+				Expect(replayed).To(HaveLen(3))
+				Expect(replayed[0].InjectedMemories).NotTo(BeNil())
+				Expect(replayed[0].InjectedMemories.Query).To(Equal("obscure query"))
+				Expect(replayed[0].InjectedMemories.IsError).To(BeFalse())
+				Expect(replayed[0].InjectedMemories.Chunks).To(BeEmpty())
+				Expect(replayed[2].InjectedMemories).To(BeNil())
+			})
+
+			It("should replay the errored payload with its error message", func() {
+				Expect(replayed[1].InjectedMemories).NotTo(BeNil())
+				Expect(replayed[1].InjectedMemories.Query).To(Equal("timed out query"))
+				Expect(replayed[1].InjectedMemories.IsError).To(BeTrue())
+				Expect(replayed[1].InjectedMemories.Error).To(Equal("deadline_exceeded: semantic search timed out"))
 			})
 		})
 	})

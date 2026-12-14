@@ -46,7 +46,7 @@ Each service owns a reserved frontmatter namespace or a distinct concern. The de
 
 - **`ScheduledTurnService`** — pool↔server bridge for headless agent turns. Never exposed as MCP; it is internal to the scheduler.
 - **Streaming RPCs** (`WatchPage`, `WatchList`, `StreamJobStatus`, `SubscribeChat`, etc.) — MCP's request/response tool model has no representation for an open stream. Use the gRPC-Web transcoder or `wiki-cli` for streaming updates.
-- **Pool-only / frontend-only ChatService RPCs** — `SendChatReply`, `EditChatMessage`, `ReactToMessage`, `SendToolCallNotification`, `SendPlanNotification`, `SendMemoriesNotification`, `SendTurnStatus`, and `RespondToPermission` are annotated `(api.v1.exclude_from_mcp)` and removed from the tool surface. Agent-applicable chat tools (`SendMessage`, `GetChatStatus`, `CancelAgentPrompt`) remain.
+- **Pool-only / frontend-only ChatService RPCs** — `SendChatReply`, `EditChatMessage`, `ReactToMessage`, `SendToolCallNotification`, `SendPlanNotification`, `SendInjectedMemoriesNotification`, `SendTurnStatus`, and `RespondToPermission` are annotated `(api.v1.exclude_from_mcp)` and removed from the tool surface. Agent-applicable chat tools (`SendMessage`, `GetChatStatus`, `CancelAgentPrompt`) remain.
 
 ## Discovering tools at runtime
 

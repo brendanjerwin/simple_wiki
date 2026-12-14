@@ -269,12 +269,12 @@ func replayMessageAttachments(msg *chatbuffer.Message, stream apiv1.ChatService_
 			}
 		}
 	}
-	if len(msg.Memories) > 0 {
+	if msg.InjectedMemories != nil {
 		memoriesEvent := bufferEventToProto(chatbuffer.Event{
-			Type: chatbuffer.EventTypeMemories,
-			Memories: &chatbuffer.MemoriesEvent{
+			Type: chatbuffer.EventTypeInjectedMemories,
+			InjectedMemories: &chatbuffer.InjectedMemoriesEvent{
 				MessageID: msg.ID,
-				Calls:     msg.Memories,
+				Memories:  *msg.InjectedMemories,
 			},
 		})
 		if memoriesEvent != nil {
@@ -422,8 +422,8 @@ func bufferEventToProto(event chatbuffer.Event) *apiv1.ChatEvent {
 		return backgroundTaskEventToProto(event.BackgroundTask)
 	case chatbuffer.EventTypeAgentChanged:
 		return agentChangedEventToProto(event.AgentChanged)
-	case chatbuffer.EventTypeMemories:
-		return memoriesEventToProto(event.Memories)
+	case chatbuffer.EventTypeInjectedMemories:
+		return injectedMemoriesEventToProto(event.InjectedMemories)
 	default:
 		return nil
 	}
@@ -538,47 +538,40 @@ func planEventToProto(plan *chatbuffer.PlanEvent) *apiv1.ChatEvent {
 	}
 }
 
-// memoriesEventToProto converts a chatbuffer memories event to a ChatEvent.
-func memoriesEventToProto(memories *chatbuffer.MemoriesEvent) *apiv1.ChatEvent {
-	if memories == nil {
+// injectedMemoriesEventToProto converts a chatbuffer injected-memories event to
+// a ChatEvent carrying ChatInjectedMemories.
+func injectedMemoriesEventToProto(event *chatbuffer.InjectedMemoriesEvent) *apiv1.ChatEvent {
+	if event == nil {
 		return nil
 	}
-	calls := make([]*apiv1.MemorySearchCall, len(memories.Calls))
-	for i, c := range memories.Calls {
-		results := make([]*apiv1.MemorySearchResult, len(c.Results))
-		for j, r := range c.Results {
-			results[j] = &apiv1.MemorySearchResult{
-				Rank:         int32(r.Rank),
-				Identifier:   r.Identifier,
-				Title:        r.Title,
-				Score:        r.Score,
-				ChunkText:    r.ChunkText,
-				HeadingPath:  append([]string(nil), r.HeadingPath...),
-				HeadingSlug:  r.HeadingSlug,
-				ChunkOrdinal: int32(r.ChunkOrdinal),
-				ChunkCount:   int32(r.ChunkCount),
-			}
-		}
-		var indexReady *bool
-		if c.IndexReady != nil {
-			v := *c.IndexReady
-			indexReady = &v
-		}
-		calls[i] = &apiv1.MemorySearchCall{
-			ToolCallId: c.ToolCallID,
-			ToolName:   c.ToolName,
-			Query:      c.Query,
-			Results:    results,
-			IndexReady: indexReady,
-			IsError:    c.IsError,
-			Error:      c.Error,
+	chunks := make([]*apiv1.InjectedMemoryChunk, len(event.Memories.Chunks))
+	for i, ch := range event.Memories.Chunks {
+		chunks[i] = &apiv1.InjectedMemoryChunk{
+			Rank:         int32(ch.Rank),
+			Identifier:   ch.Identifier,
+			Title:        ch.Title,
+			Score:        ch.Score,
+			ChunkText:    ch.ChunkText,
+			HeadingPath:  append([]string(nil), ch.HeadingPath...),
+			HeadingSlug:  ch.HeadingSlug,
+			ChunkOrdinal: int32(ch.ChunkOrdinal),
+			ChunkCount:   int32(ch.ChunkCount),
 		}
 	}
+	var indexReady *bool
+	if event.Memories.IndexReady != nil {
+		v := *event.Memories.IndexReady
+		indexReady = &v
+	}
 	return &apiv1.ChatEvent{
-		Event: &apiv1.ChatEvent_Memories{
-			Memories: &apiv1.ChatMemories{
-				MessageId: memories.MessageID,
-				Calls:     calls,
+		Event: &apiv1.ChatEvent_InjectedMemories{
+			InjectedMemories: &apiv1.ChatInjectedMemories{
+				MessageId:  event.MessageID,
+				Query:      event.Memories.Query,
+				Chunks:     chunks,
+				IndexReady: indexReady,
+				IsError:    event.Memories.IsError,
+				Error:      event.Memories.Error,
 			},
 		},
 	}
@@ -877,9 +870,9 @@ func (s *Server) SendPlanNotification(_ context.Context, req *apiv1.SendPlanNoti
 	return &apiv1.SendPlanNotificationResponse{}, nil
 }
 
-// SendMemoriesNotification implements the SendMemoriesNotification RPC.
-// Broadcasts cumulative SemanticSearch memory retrievals to all page subscribers.
-func (s *Server) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+// SendInjectedMemoriesNotification implements the SendInjectedMemoriesNotification RPC.
+// Broadcasts the harness-injected memory payload for a turn to all page subscribers.
+func (s *Server) SendInjectedMemoriesNotification(_ context.Context, req *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error) {
 	if req.Page == "" {
 		return nil, status.Error(codes.InvalidArgument, errPageRequired)
 	}
@@ -887,45 +880,39 @@ func (s *Server) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemo
 		return nil, status.Error(codes.InvalidArgument, errMessageIDRequired)
 	}
 
-	calls := make([]chatbuffer.MemorySearchCall, 0, len(req.Calls))
-	for _, c := range req.Calls {
-		if c == nil {
+	chunks := make([]chatbuffer.InjectedMemoryChunk, 0, len(req.GetChunks()))
+	for _, ch := range req.GetChunks() {
+		if ch == nil {
 			continue
 		}
-		results := make([]chatbuffer.MemorySearchResult, len(c.GetResults()))
-		for j, r := range c.GetResults() {
-			results[j] = chatbuffer.MemorySearchResult{
-				Rank:         int(r.GetRank()),
-				Identifier:   r.GetIdentifier(),
-				Title:        r.GetTitle(),
-				Score:        r.GetScore(),
-				ChunkText:    r.GetChunkText(),
-				HeadingPath:  append([]string(nil), r.GetHeadingPath()...),
-				HeadingSlug:  r.GetHeadingSlug(),
-				ChunkOrdinal: int(r.GetChunkOrdinal()),
-				ChunkCount:   int(r.GetChunkCount()),
-			}
-		}
-		var indexReady *bool
-		if c.IndexReady != nil {
-			v := *c.IndexReady
-			indexReady = &v
-		}
-		calls = append(calls, chatbuffer.MemorySearchCall{
-			ToolCallID: c.GetToolCallId(),
-			ToolName:   c.GetToolName(),
-			Query:      c.GetQuery(),
-			Results:    results,
-			IndexReady: indexReady,
-			IsError:    c.GetIsError(),
-			Error:      c.GetError(),
+		chunks = append(chunks, chatbuffer.InjectedMemoryChunk{
+			Rank:         int(ch.GetRank()),
+			Identifier:   ch.GetIdentifier(),
+			Title:        ch.GetTitle(),
+			Score:        ch.GetScore(),
+			ChunkText:    ch.GetChunkText(),
+			HeadingPath:  append([]string(nil), ch.GetHeadingPath()...),
+			HeadingSlug:  ch.GetHeadingSlug(),
+			ChunkOrdinal: int(ch.GetChunkOrdinal()),
+			ChunkCount:   int(ch.GetChunkCount()),
 		})
 	}
-	s.chatBufferManager.NotifyMemories(req.Page, chatbuffer.MemoriesEvent{
+	var indexReady *bool
+	if req.IndexReady != nil {
+		v := *req.IndexReady
+		indexReady = &v
+	}
+	s.chatBufferManager.NotifyInjectedMemories(req.Page, chatbuffer.InjectedMemoriesEvent{
 		MessageID: req.MessageId,
-		Calls:     calls,
+		Memories: chatbuffer.InjectedMemories{
+			Query:      req.GetQuery(),
+			Chunks:     chunks,
+			IndexReady: indexReady,
+			IsError:    req.GetIsError(),
+			Error:      req.GetError(),
+		},
 	})
-	return &apiv1.SendMemoriesNotificationResponse{}, nil
+	return &apiv1.SendInjectedMemoriesNotificationResponse{}, nil
 }
 
 // SendTurnStatus implements the SendTurnStatus RPC.

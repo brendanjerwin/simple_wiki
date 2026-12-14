@@ -19,26 +19,26 @@ import (
 const _ = grpc.SupportPackageIsVersion8
 
 const (
-	ChatService_SendMessage_FullMethodName                = "/api.v1.ChatService/SendMessage"
-	ChatService_SubscribeChat_FullMethodName              = "/api.v1.ChatService/SubscribeChat"
-	ChatService_SendChatReply_FullMethodName              = "/api.v1.ChatService/SendChatReply"
-	ChatService_EditChatMessage_FullMethodName            = "/api.v1.ChatService/EditChatMessage"
-	ChatService_ReactToMessage_FullMethodName             = "/api.v1.ChatService/ReactToMessage"
-	ChatService_ClearChat_FullMethodName                  = "/api.v1.ChatService/ClearChat"
-	ChatService_GetChatStatus_FullMethodName              = "/api.v1.ChatService/GetChatStatus"
-	ChatService_SubscribePageChatMessages_FullMethodName  = "/api.v1.ChatService/SubscribePageChatMessages"
-	ChatService_SubscribeInstanceRequests_FullMethodName  = "/api.v1.ChatService/SubscribeInstanceRequests"
-	ChatService_SendToolCallNotification_FullMethodName   = "/api.v1.ChatService/SendToolCallNotification"
-	ChatService_SendPlanNotification_FullMethodName       = "/api.v1.ChatService/SendPlanNotification"
-	ChatService_SendMemoriesNotification_FullMethodName   = "/api.v1.ChatService/SendMemoriesNotification"
-	ChatService_SendTurnStatus_FullMethodName             = "/api.v1.ChatService/SendTurnStatus"
-	ChatService_CancelAgentPrompt_FullMethodName          = "/api.v1.ChatService/CancelAgentPrompt"
-	ChatService_SubscribePageCancellations_FullMethodName = "/api.v1.ChatService/SubscribePageCancellations"
-	ChatService_RespondToPermission_FullMethodName        = "/api.v1.ChatService/RespondToPermission"
-	ChatService_RequestPermissionFromUser_FullMethodName  = "/api.v1.ChatService/RequestPermissionFromUser"
-	ChatService_GetChatMessages_FullMethodName            = "/api.v1.ChatService/GetChatMessages"
-	ChatService_NotifyAgentAttached_FullMethodName        = "/api.v1.ChatService/NotifyAgentAttached"
-	ChatService_GetChatAttachment_FullMethodName          = "/api.v1.ChatService/GetChatAttachment"
+	ChatService_SendMessage_FullMethodName                      = "/api.v1.ChatService/SendMessage"
+	ChatService_SubscribeChat_FullMethodName                    = "/api.v1.ChatService/SubscribeChat"
+	ChatService_SendChatReply_FullMethodName                    = "/api.v1.ChatService/SendChatReply"
+	ChatService_EditChatMessage_FullMethodName                  = "/api.v1.ChatService/EditChatMessage"
+	ChatService_ReactToMessage_FullMethodName                   = "/api.v1.ChatService/ReactToMessage"
+	ChatService_ClearChat_FullMethodName                        = "/api.v1.ChatService/ClearChat"
+	ChatService_GetChatStatus_FullMethodName                    = "/api.v1.ChatService/GetChatStatus"
+	ChatService_SubscribePageChatMessages_FullMethodName        = "/api.v1.ChatService/SubscribePageChatMessages"
+	ChatService_SubscribeInstanceRequests_FullMethodName        = "/api.v1.ChatService/SubscribeInstanceRequests"
+	ChatService_SendToolCallNotification_FullMethodName         = "/api.v1.ChatService/SendToolCallNotification"
+	ChatService_SendPlanNotification_FullMethodName             = "/api.v1.ChatService/SendPlanNotification"
+	ChatService_SendInjectedMemoriesNotification_FullMethodName = "/api.v1.ChatService/SendInjectedMemoriesNotification"
+	ChatService_SendTurnStatus_FullMethodName                   = "/api.v1.ChatService/SendTurnStatus"
+	ChatService_CancelAgentPrompt_FullMethodName                = "/api.v1.ChatService/CancelAgentPrompt"
+	ChatService_SubscribePageCancellations_FullMethodName       = "/api.v1.ChatService/SubscribePageCancellations"
+	ChatService_RespondToPermission_FullMethodName              = "/api.v1.ChatService/RespondToPermission"
+	ChatService_RequestPermissionFromUser_FullMethodName        = "/api.v1.ChatService/RequestPermissionFromUser"
+	ChatService_GetChatMessages_FullMethodName                  = "/api.v1.ChatService/GetChatMessages"
+	ChatService_NotifyAgentAttached_FullMethodName              = "/api.v1.ChatService/NotifyAgentAttached"
+	ChatService_GetChatAttachment_FullMethodName                = "/api.v1.ChatService/GetChatAttachment"
 )
 
 // ChatServiceClient is the client API for ChatService service.
@@ -81,10 +81,11 @@ type ChatServiceClient interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(ctx context.Context, in *SendPlanNotificationRequest, opts ...grpc.CallOption) (*SendPlanNotificationResponse, error)
-	// SendMemoriesNotification is called by the pool daemon when the agent completes
-	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
-	// stored on the assistant message and broadcast to page subscribers.
-	SendMemoriesNotification(ctx context.Context, in *SendMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendMemoriesNotificationResponse, error)
+	// SendInjectedMemoriesNotification is called by the pool daemon after its
+	// pre-inference semantic search to attach the exact memory payload inserted
+	// into the interactive turn (or the zero-hit / error record) to the turn's
+	// assistant message and broadcast it to page subscribers.
+	SendInjectedMemoriesNotification(ctx context.Context, in *SendInjectedMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendInjectedMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(ctx context.Context, in *SendTurnStatusRequest, opts ...grpc.CallOption) (*SendTurnStatusResponse, error)
@@ -305,10 +306,10 @@ func (c *chatServiceClient) SendPlanNotification(ctx context.Context, in *SendPl
 	return out, nil
 }
 
-func (c *chatServiceClient) SendMemoriesNotification(ctx context.Context, in *SendMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendMemoriesNotificationResponse, error) {
+func (c *chatServiceClient) SendInjectedMemoriesNotification(ctx context.Context, in *SendInjectedMemoriesNotificationRequest, opts ...grpc.CallOption) (*SendInjectedMemoriesNotificationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SendMemoriesNotificationResponse)
-	err := c.cc.Invoke(ctx, ChatService_SendMemoriesNotification_FullMethodName, in, out, cOpts...)
+	out := new(SendInjectedMemoriesNotificationResponse)
+	err := c.cc.Invoke(ctx, ChatService_SendInjectedMemoriesNotification_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -458,10 +459,11 @@ type ChatServiceServer interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(context.Context, *SendPlanNotificationRequest) (*SendPlanNotificationResponse, error)
-	// SendMemoriesNotification is called by the pool daemon when the agent completes
-	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
-	// stored on the assistant message and broadcast to page subscribers.
-	SendMemoriesNotification(context.Context, *SendMemoriesNotificationRequest) (*SendMemoriesNotificationResponse, error)
+	// SendInjectedMemoriesNotification is called by the pool daemon after its
+	// pre-inference semantic search to attach the exact memory payload inserted
+	// into the interactive turn (or the zero-hit / error record) to the turn's
+	// assistant message and broadcast it to page subscribers.
+	SendInjectedMemoriesNotification(context.Context, *SendInjectedMemoriesNotificationRequest) (*SendInjectedMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(context.Context, *SendTurnStatusRequest) (*SendTurnStatusResponse, error)
@@ -533,8 +535,8 @@ func (UnimplementedChatServiceServer) SendToolCallNotification(context.Context, 
 func (UnimplementedChatServiceServer) SendPlanNotification(context.Context, *SendPlanNotificationRequest) (*SendPlanNotificationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendPlanNotification not implemented")
 }
-func (UnimplementedChatServiceServer) SendMemoriesNotification(context.Context, *SendMemoriesNotificationRequest) (*SendMemoriesNotificationResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SendMemoriesNotification not implemented")
+func (UnimplementedChatServiceServer) SendInjectedMemoriesNotification(context.Context, *SendInjectedMemoriesNotificationRequest) (*SendInjectedMemoriesNotificationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SendInjectedMemoriesNotification not implemented")
 }
 func (UnimplementedChatServiceServer) SendTurnStatus(context.Context, *SendTurnStatusRequest) (*SendTurnStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendTurnStatus not implemented")
@@ -780,20 +782,20 @@ func _ChatService_SendPlanNotification_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ChatService_SendMemoriesNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SendMemoriesNotificationRequest)
+func _ChatService_SendInjectedMemoriesNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendInjectedMemoriesNotificationRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ChatServiceServer).SendMemoriesNotification(ctx, in)
+		return srv.(ChatServiceServer).SendInjectedMemoriesNotification(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ChatService_SendMemoriesNotification_FullMethodName,
+		FullMethod: ChatService_SendInjectedMemoriesNotification_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ChatServiceServer).SendMemoriesNotification(ctx, req.(*SendMemoriesNotificationRequest))
+		return srv.(ChatServiceServer).SendInjectedMemoriesNotification(ctx, req.(*SendInjectedMemoriesNotificationRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -985,8 +987,8 @@ var ChatService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ChatService_SendPlanNotification_Handler,
 		},
 		{
-			MethodName: "SendMemoriesNotification",
-			Handler:    _ChatService_SendMemoriesNotification_Handler,
+			MethodName: "SendInjectedMemoriesNotification",
+			Handler:    _ChatService_SendInjectedMemoriesNotification_Handler,
 		},
 		{
 			MethodName: "SendTurnStatus",
