@@ -2202,5 +2202,64 @@ var _ = Describe("Manager", func() {
 				})
 			})
 		})
+
+		When("a zero-hit or errored harness memory disclosure is recorded", func() {
+			var (
+				replayed []*chatbuffer.Message
+			)
+
+			BeforeEach(func() {
+				zeroMsgID, err := manager.AddAssistantMessage("memories-empty-err", "Answer with no hits.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+				ready := true
+				manager.NotifyMemories("memories-empty-err", chatbuffer.MemoriesEvent{
+					MessageID: zeroMsgID,
+					Calls: []chatbuffer.MemorySearchCall{
+						{
+							ToolCallID: "harness-memory-zero",
+							ToolName:   "harness_semantic_search",
+							Query:      "obscure query",
+							IndexReady: &ready,
+							Results:    []chatbuffer.MemorySearchResult{},
+						},
+					},
+				})
+
+				errMsgID, err := manager.AddAssistantMessage("memories-empty-err", "Answer after search timeout.", "", "agent-1", "Assistant")
+				Expect(err).NotTo(HaveOccurred())
+				manager.NotifyMemories("memories-empty-err", chatbuffer.MemoriesEvent{
+					MessageID: errMsgID,
+					Calls: []chatbuffer.MemorySearchCall{
+						{
+							ToolCallID: "harness-memory-err",
+							ToolName:   "harness_semantic_search",
+							Query:      "timed out query",
+							IsError:    true,
+							Error:      "deadline_exceeded: semantic search timed out",
+							Results:    []chatbuffer.MemorySearchResult{},
+						},
+					},
+				})
+
+				var unsub func()
+				replayed, _, unsub = manager.SubscribeToPageWithReplay("memories-empty-err")
+				DeferCleanup(unsub)
+			})
+
+			It("should replay the zero-hit search call distinctly from no injection", func() {
+				Expect(replayed).To(HaveLen(2))
+				Expect(replayed[0].Memories).To(HaveLen(1))
+				Expect(replayed[0].Memories[0].Query).To(Equal("obscure query"))
+				Expect(replayed[0].Memories[0].IsError).To(BeFalse())
+				Expect(replayed[0].Memories[0].Results).To(BeEmpty())
+			})
+
+			It("should replay the errored search call with its error message", func() {
+				Expect(replayed[1].Memories).To(HaveLen(1))
+				Expect(replayed[1].Memories[0].Query).To(Equal("timed out query"))
+				Expect(replayed[1].Memories[0].IsError).To(BeTrue())
+				Expect(replayed[1].Memories[0].Error).To(Equal("deadline_exceeded: semantic search timed out"))
+			})
+		})
 	})
 })

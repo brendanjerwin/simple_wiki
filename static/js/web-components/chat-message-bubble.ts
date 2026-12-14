@@ -881,18 +881,12 @@ export class ChatMessageBubble extends LitElement {
  private _renderToolCalls() {
   if (this.toolCalls.length === 0) return nothing;
 
-  // Suppress tool calls that have been promoted to background tasks or
-  // surfaced in the dedicated Memories disclosure so showing both is avoided.
+  // Suppress tool calls that have been promoted to background tasks so showing
+  // both is avoided. Model-initiated SemanticSearch calls remain ordinary tool
+  // calls — they are distinct from the harness-injected Memories disclosure.
   const suppressedIds = new Set<string>();
   if (this.backgroundTask) {
    suppressedIds.add(this.backgroundTask.toolCallId);
-  }
-  if (this.memories) {
-   for (const call of this.memories) {
-    if (call.toolCallId) {
-     suppressedIds.add(call.toolCallId);
-    }
-   }
   }
   const visible = this.toolCalls.filter((tc) => !suppressedIds.has(tc.toolCallId));
   if (visible.length === 0) return nothing;

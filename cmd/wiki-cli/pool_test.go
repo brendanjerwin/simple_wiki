@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -19,6 +20,8 @@ import (
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
+	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
+	"github.com/brendanjerwin/simple_wiki/tailscale"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -105,7 +108,8 @@ type mockChatReplier struct {
 	memoriesNotifyCalled bool
 	memoriesNotifyErr    error
 
-	turnStatusCalls []bool
+	turnStatusCalls    []bool
+	turnStatusOutcomes []string
 
 	permReq    *apiv1.RequestPermissionFromUserRequest
 	permResp   *apiv1.RequestPermissionFromUserResponse
@@ -168,6 +172,7 @@ func (m *mockChatReplier) SendMemoriesNotification(_ context.Context, req *apiv1
 
 func (m *mockChatReplier) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
 	m.turnStatusCalls = append(m.turnStatusCalls, req.Active)
+	m.turnStatusOutcomes = append(m.turnStatusOutcomes, req.Outcome)
 	return &apiv1.SendTurnStatusResponse{}, nil
 }
 
@@ -1791,7 +1796,7 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client = newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = "You are an assistant for page X."
-			result = buildPromptText(client, "", "Hello there")
+			result = buildPromptText(client, "", "Hello there", "")
 		})
 
 		It("should prepend the page context to the message", func() {
@@ -1817,7 +1822,7 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client := newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = ""
-			result = buildPromptText(client, "", "Just a message")
+			result = buildPromptText(client, "", "Just a message", "")
 		})
 
 		It("should return only the message content", func() {
@@ -1832,8 +1837,8 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client := newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = "Some context"
-			firstResult = buildPromptText(client, "", "First message")
-			secondResult = buildPromptText(client, "", "Second message")
+			firstResult = buildPromptText(client, "", "First message", "")
+			secondResult = buildPromptText(client, "", "Second message", "")
 		})
 
 		It("should include context in the first call", func() {
@@ -1851,7 +1856,7 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client := newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = ""
-			result = buildPromptText(client, "Alice", "Hello there")
+			result = buildPromptText(client, "Alice", "Hello there", "")
 		})
 
 		It("should prefix the message with the sender name", func() {
@@ -1865,7 +1870,7 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client := newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = "You are an assistant for page X."
-			result = buildPromptText(client, "Bob", "What is the status?")
+			result = buildPromptText(client, "Bob", "What is the status?", "")
 		})
 
 		It("should include the sender name prefix in the message portion", func() {
@@ -1883,7 +1888,7 @@ var _ = Describe("buildPromptText", func() {
 		BeforeEach(func() {
 			client := newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = ""
-			result = buildPromptText(client, "", "Just a message")
+			result = buildPromptText(client, "", "Just a message", "")
 		})
 
 		It("should return the message without a sender prefix", func() {
@@ -1908,7 +1913,7 @@ var _ = Describe("buildPromptBlocks", func() {
 		BeforeEach(func() {
 			client = newWikiChatClient("test-page", "http://localhost:1")
 			client.attachmentClient = nil
-			blocks = buildPromptBlocks(ctx, client, "", "Hello with ![img](/api/chat-attachments/abc-123)")
+			blocks = buildPromptBlocks(ctx, client, "", "Hello with ![img](/api/chat-attachments/abc-123)", "")
 		})
 
 		It("should return a single text block", func() {
@@ -1929,7 +1934,7 @@ var _ = Describe("buildPromptBlocks", func() {
 		BeforeEach(func() {
 			client = newWikiChatClient("test-page", "http://localhost:1")
 			client.attachmentClient = &fakeAttachmentFetcher{}
-			blocks = buildPromptBlocks(ctx, client, "", "Plain message with no attachments")
+			blocks = buildPromptBlocks(ctx, client, "", "Plain message with no attachments", "")
 		})
 
 		It("should return a single text block", func() {
@@ -1951,7 +1956,7 @@ var _ = Describe("buildPromptBlocks", func() {
 				mimeType: "image/png",
 			}
 			client.attachmentClient = fetcher
-			blocks = buildPromptBlocks(ctx, client, "", "Look at this: ![img](/api/chat-attachments/abc-def-123)")
+			blocks = buildPromptBlocks(ctx, client, "", "Look at this: ![img](/api/chat-attachments/abc-def-123)", "")
 		})
 
 		It("should return a text block plus an image block", func() {
@@ -1982,7 +1987,7 @@ var _ = Describe("buildPromptBlocks", func() {
 			client.attachmentClient = &fakeAttachmentFetcher{
 				err: errors.New("not found"),
 			}
-			blocks = buildPromptBlocks(ctx, client, "", "Look: ![img](/api/chat-attachments/baad-cafe)")
+			blocks = buildPromptBlocks(ctx, client, "", "Look: ![img](/api/chat-attachments/baad-cafe)", "")
 		})
 
 		It("should return only the text block (skip failed attachment)", func() {
@@ -2002,7 +2007,7 @@ var _ = Describe("buildPromptBlocks", func() {
 				data:     []byte("some pdf bytes"),
 				mimeType: "application/pdf",
 			}
-			blocks = buildPromptBlocks(ctx, client, "", "See ![doc](/api/chat-attachments/0a1b2c3d)")
+			blocks = buildPromptBlocks(ctx, client, "", "See ![doc](/api/chat-attachments/0a1b2c3d)", "")
 		})
 
 		It("should return only the text block (skip non-image)", func() {
@@ -2024,7 +2029,7 @@ var _ = Describe("buildPromptBlocks", func() {
 			}
 			// Build a message with 6 attachments (max is 5); use hex-only IDs to match chatAttachmentURLPattern
 			msg := "a ![i](/api/chat-attachments/aaaa-0001) b ![i](/api/chat-attachments/aaaa-0002) c ![i](/api/chat-attachments/aaaa-0003) d ![i](/api/chat-attachments/aaaa-0004) e ![i](/api/chat-attachments/aaaa-0005) f ![i](/api/chat-attachments/aaaa-0006)"
-			blocks = buildPromptBlocks(ctx, client, "", msg)
+			blocks = buildPromptBlocks(ctx, client, "", msg, "")
 		})
 
 		It("should cap image blocks at maxAttachmentsPerMessage", func() {
@@ -2043,13 +2048,13 @@ var _ = Describe("buildPromptBlocks", func() {
 		BeforeEach(func() {
 			client = newWikiChatClient("test-page", "http://localhost:1")
 			client.pageContext = "Some context"
-			textOnlyBlocks := buildPromptBlocks(ctx, client, "Alice", "Hello")
+			textOnlyBlocks := buildPromptBlocks(ctx, client, "Alice", "Hello", "")
 			textOnlyText = textOnlyBlocks[0].Text.Text
 
 			client2 := newWikiChatClient("test-page", "http://localhost:1")
 			client2.pageContext = "Some context"
 			client2.attachmentClient = &fakeAttachmentFetcher{}
-			mixedBlocks := buildPromptBlocks(ctx, client2, "Alice", "Hello")
+			mixedBlocks := buildPromptBlocks(ctx, client2, "Alice", "Hello", "")
 			mixedText = mixedBlocks[0].Text.Text
 		})
 
@@ -3796,6 +3801,10 @@ var _ = Describe("interface compliance", func() {
 
 	It("should satisfy acpAgent with *acp.ClientSideConnection", func() {
 		var _ acpAgent = (*acp.ClientSideConnection)(nil)
+	})
+
+	It("should satisfy semanticSearcher with the connect SearchServiceClient", func() {
+		var _ semanticSearcher = apiv1connect.SearchServiceClient(nil)
 	})
 })
 
@@ -5952,7 +5961,7 @@ var _ = Describe("buildPromptText with handoff transcript", func() {
 				pageContext:       "You are the assistant for page X.",
 				handoffTranscript: "Brendan: First question\nOld Agent: First answer",
 			}
-			result = buildPromptText(client, "Brendan", "Follow-up question")
+			result = buildPromptText(client, "Brendan", "Follow-up question", "")
 		})
 
 		It("should include the handoff transcript header and lines", func() {
@@ -5974,7 +5983,7 @@ var _ = Describe("buildPromptText with handoff transcript", func() {
 			client := &wikiChatClient{
 				handoffTranscript: "Brendan: First question",
 			}
-			result = buildPromptText(client, "", "Next question")
+			result = buildPromptText(client, "", "Next question", "")
 		})
 
 		It("should include the transcript and the user message without page context header duplication", func() {
@@ -5989,7 +5998,7 @@ var _ = Describe("buildPromptText with handoff transcript", func() {
 
 		BeforeEach(func() {
 			client := &wikiChatClient{}
-			result = buildPromptText(client, "", "Just a message")
+			result = buildPromptText(client, "", "Just a message", "")
 		})
 
 		It("should return the bare message", func() {
@@ -6146,184 +6155,800 @@ var _ = Describe("tool payload serialization helpers", func() {
 			Expect(replier.toolNotifyReq.ErrorMessage).To(Equal(`"read-only filesystem"`))
 		})
 	})
+})
 
-	Describe("SemanticSearch memories streaming through wikiChatClient", func() {
-		When("a pi-acp turn runs two SemanticSearch mcp proxy calls and an unrelated read tool", func() {
-			var (
-				replier   *mockChatReplier
-				client    *wikiChatClient
-				longChunk string
-			)
+var _ = Describe("Model-initiated SemanticSearch tool calls through wikiChatClient", func() {
+	When("a model invokes SemanticSearch via ACP tool calls during a turn", func() {
+		var replier *mockChatReplier
 
-			BeforeEach(func() {
-				replier = &mockChatReplier{
-					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-mem-turn"},
-				}
-				client = &wikiChatClient{
-					page:       "kitchen",
-					chatClient: replier,
-				}
-				client.beginTurn("user-msg-1")
+		BeforeEach(func() {
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-model-tool"},
+			}
+			client := &wikiChatClient{
+				page:       "kitchen",
+				chatClient: replier,
+			}
+			client.beginTurn("user-msg-1")
 
-				longChunk = strings.Repeat("AA and AAA batteries live in the kitchen junk drawer. ", 400)
-				innerResp1 := string(mustMarshalFixture(map[string]any{
-					"results": []map[string]any{
-						{
-							"identifier":    "household_batteries",
-							"title":         "Household Batteries",
-							"chunk_text":    longChunk,
-							"heading_path":  []string{"Storage", "Batteries"},
-							"heading_slug":  "batteries",
-							"chunk_ordinal": 0,
-							"chunk_count":   2,
-							"score":         0.89,
-						},
-					},
-					"index_ready": true,
-				}))
-				rawOut1 := mustMarshalFixture(map[string]any{
-					"content": []map[string]any{{"type": "text", "text": innerResp1}},
-					"details": map[string]any{
-						"serverName":  "wiki",
-						"mcpToolName": "api_v1_SearchService_SemanticSearch",
-						"rawContent":  []map[string]any{{"type": "text", "text": innerResp1}},
-					},
-				})
-
-				// pi-acp initial tool_call has title="mcp" and partial/empty rawInput.
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-sem-1",
-					Title:      "mcp",
-					Status:     acp.ToolCallStatusPending,
-					RawInput:   json.RawMessage(`{}`),
-				})
-				// tool_execution_start sends full rawInput without title.
-				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
-					ToolCallId: "tc-sem-1",
-					Status:     acp.PatchSet(acp.ToolCallStatusInProgress),
-					RawInput:   acp.PatchSet(json.RawMessage(`{"tool":"wiki_api_v1_SearchService_SemanticSearch","args":"{\"query\":\"where are batteries\"}"}`)),
-				})
-				// tool_execution_end drops title and rawInput, carries rawOutput + content.
-				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
-					ToolCallId: "tc-sem-1",
-					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
-					RawOutput:  acp.PatchSet(rawOut1),
-				})
-
-				// Unrelated non-memory tool should not affect memories.
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-read-1",
-					Title:      "api_v1_PageManagementService_ReadPage",
-					Status:     acp.ToolCallStatusInProgress,
-					RawInput:   json.RawMessage(`{"identifier":"kitchen"}`),
-				})
-				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
-					ToolCallId: "tc-read-1",
-					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
-					RawOutput:  acp.PatchSet(json.RawMessage(`{"content":[{"type":"text","text":"page body"}]}`)),
-				})
-
-				// Second SemanticSearch in the same turn accumulates into one disclosure.
-				rawOut2 := mustMarshalFixture(map[string]any{
-					"content": []map[string]any{{"type": "text", "text": `{"results":[{"identifier":"garage_organizer","title":"Garage Organizer","chunk_text":"Spare 9V batteries in bin B3.","score":0.71}],"index_ready":true}`}},
-				})
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-sem-2",
-					Title:      "api_v1_SearchService_SemanticSearch",
-					Status:     acp.ToolCallStatusInProgress,
-					RawInput:   json.RawMessage(`{"query":"spare 9V batteries"}`),
-				})
-				client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
-					ToolCallId: "tc-sem-2",
-					Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
-					RawOutput:  acp.PatchSet(rawOut2),
-				})
+			client.handleToolCall(&acp.SessionUpdateToolCall{
+				ToolCallId: "tc-sem-model-1",
+				Title:      "api_v1_SearchService_SemanticSearch",
+				Status:     acp.ToolCallStatusInProgress,
+				RawInput:   json.RawMessage(`{"query":"where are batteries"}`),
 			})
-
-			It("should send two cumulative SendMemoriesNotification snapshots without truncating chunk text", func() {
-				Expect(replier.memoriesNotifyCalled).To(BeTrue())
-				Expect(replier.memoriesNotifyReqs).To(HaveLen(2))
-				Expect(replier.memoriesNotifyReqs[0].GetPage()).To(Equal("kitchen"))
-				Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("msg-mem-turn"))
-				Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
-				Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("where are batteries"))
-				Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal(longChunk))
-
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()).To(HaveLen(2))
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()[0].GetQuery()).To(Equal("where are batteries"))
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()[1].GetQuery()).To(Equal("spare 9V batteries"))
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()[1].GetResults()[0].GetChunkText()).To(Equal("Spare 9V batteries in bin B3."))
-			})
-
-			It("should still send standard SendToolCallNotification events for all tools", func() {
-				Expect(replier.toolNotifyCalled).To(BeTrue())
-				Expect(replier.toolNotifyReq.GetToolCallId()).To(Equal("tc-sem-2"))
+			client.handleToolCallUpdate(&acp.SessionToolCallUpdate{
+				ToolCallId: "tc-sem-model-1",
+				Status:     acp.PatchSet(acp.ToolCallStatusCompleted),
+				RawOutput:  acp.PatchSet(json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[{\"identifier\":\"household_batteries\",\"title\":\"Household Batteries\",\"chunk_text\":\"Kitchen drawer.\",\"score\":0.9}],\"index_ready\":true}"}]}`)),
 			})
 		})
 
-		When("a turn only invokes non-SemanticSearch tools", func() {
-			var replier *mockChatReplier
-
-			BeforeEach(func() {
-				replier = &mockChatReplier{
-					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-no-mem"},
-				}
-				client := &wikiChatClient{
-					page:       "kitchen",
-					chatClient: replier,
-				}
-				client.beginTurn("user-msg-2")
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-sc-1",
-					Title:      "api_v1_SearchService_SearchContent",
-					Status:     acp.ToolCallStatusCompleted,
-					RawInput:   json.RawMessage(`{"query":"batteries"}`),
-					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
-				})
-			})
-
-			It("should never call SendMemoriesNotification", func() {
-				Expect(replier.memoriesNotifyCalled).To(BeFalse())
-				Expect(replier.memoriesNotifyReqs).To(BeEmpty())
-			})
+		It("should NOT call SendMemoriesNotification for model-initiated searches", func() {
+			Expect(replier.memoriesNotifyCalled).To(BeFalse())
+			Expect(replier.memoriesNotifyReqs).To(BeEmpty())
 		})
 
-		When("a new turn begins after a turn with memories", func() {
-			var replier *mockChatReplier
-
-			BeforeEach(func() {
-				replier = &mockChatReplier{
-					sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "msg-turn-2"},
-				}
-				client := &wikiChatClient{
-					page:       "kitchen",
-					chatClient: replier,
-				}
-				client.beginTurn("user-1")
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-turn-1",
-					Title:      "api_v1_SearchService_SemanticSearch",
-					Status:     acp.ToolCallStatusCompleted,
-					RawInput:   json.RawMessage(`{"query":"first turn query"}`),
-					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
-				})
-				client.endTurn()
-
-				client.beginTurn("user-2")
-				client.handleToolCall(&acp.SessionUpdateToolCall{
-					ToolCallId: "tc-turn-2",
-					Title:      "api_v1_SearchService_SemanticSearch",
-					Status:     acp.ToolCallStatusCompleted,
-					RawInput:   json.RawMessage(`{"query":"second turn query"}`),
-					RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[]}"}]}`),
-				})
-			})
-
-			It("should reset accumulated memories at the start of the new turn", func() {
-				Expect(replier.memoriesNotifyReqs).To(HaveLen(2))
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()).To(HaveLen(1))
-				Expect(replier.memoriesNotifyReqs[1].GetCalls()[0].GetQuery()).To(Equal("second turn query"))
-			})
+		It("should continue forwarding SemanticSearch as an ordinary tool call", func() {
+			Expect(replier.toolNotifyCalled).To(BeTrue())
+			Expect(replier.toolNotifyReq.GetToolCallId()).To(Equal("tc-sem-model-1"))
+			Expect(replier.toolNotifyReq.GetStatus()).To(Equal(string(acp.ToolCallStatusCompleted)))
 		})
 	})
 })
+
+var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
+	When("SemanticSearch returns matching chunks for an interactive turn", func() {
+		var (
+			events        []string
+			capturedQuery string
+			capturedLimit int32
+			capturedCap   int32
+			capturedMin   *float32
+			promptText    string
+			restoredIdx   int
+			injectedIdx   int
+			userIdx       int
+			replier       *mockChatReplier
+			longChunk     string
+		)
+
+		BeforeEach(func() {
+			events = nil
+			longChunk = strings.Repeat("AA and AAA batteries live in the kitchen junk drawer. ", 80)
+
+			searcher := &fakeSemanticSearcher{
+				fn: func(_ context.Context, req *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					events = append(events, "semantic_search")
+					capturedQuery = req.GetQuery()
+					capturedLimit = req.GetLimit()
+					capturedCap = req.GetMaxChunksPerPage()
+					capturedMin = req.MinScore
+					return &apiv1.SemanticSearchResponse{
+						IndexReady: true,
+						Results: []*apiv1.SemanticSearchResult{
+							{
+								Identifier:   "household_batteries",
+								Title:        "Household Batteries",
+								ChunkText:    longChunk,
+								HeadingPath:  []string{"Storage", "Batteries"},
+								HeadingSlug:  "batteries",
+								ChunkOrdinal: 0,
+								ChunkCount:   2,
+								Score:        14.25,
+							},
+							{
+								Identifier:   "garage_organizer",
+								Title:        "Garage Organizer",
+								ChunkText:    "Spare 9V batteries live in bin B3.",
+								HeadingPath:  []string{"Garage", "West Shelf"},
+								HeadingSlug:  "west-shelf",
+								ChunkOrdinal: 1,
+								ChunkCount:   3,
+								Score:        11.1,
+							},
+						},
+					}, nil
+				},
+			}
+
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "reply-harness-1"},
+			}
+
+			agent := &recordingACPAgent{
+				onPrompt: func(req acp.PromptRequest) {
+					events = append(events, "acp_prompt")
+					if len(req.Prompt) > 0 && req.Prompt[0].Text != nil {
+						promptText = req.Prompt[0].Text.Text
+					}
+				},
+			}
+
+			entry := &instanceEntry{
+				page:       "kitchen",
+				conn:       agent,
+				sessionID:  "sess-1",
+				lastActive: time.Now(),
+				state:      StateIdle,
+			}
+			client := &wikiChatClient{
+				page:         "kitchen",
+				chatClient:   replier,
+				searchClient: searcher,
+				pageContext:  "## Your Restored Memory\n\n```json\n{\"key_context\":\"Kitchen page\"}\n```",
+			}
+
+			forwardUserMessage(context.Background(), entry, client, make(chan struct{}), &apiv1.ChatMessage{
+				Id:         "user-msg-harness-1",
+				Content:    "Where are the batteries?",
+				SenderName: "Alice",
+				Sender:     apiv1.Sender_USER,
+			})
+			restoredIdx = strings.Index(promptText, "## Your Restored Memory")
+			injectedIdx = strings.Index(promptText, harnessMemoryHeading)
+			userIdx = strings.Index(promptText, "User message: [Alice]: Where are the batteries?")
+		})
+
+		It("should run SemanticSearch strictly before sending the ACP prompt", func() {
+			Expect(events).To(Equal([]string{"semantic_search", "acp_prompt"}))
+		})
+
+		It("should query SemanticSearch with raw message, limit 5, max 2 per page, no threshold", func() {
+			Expect(capturedQuery).To(Equal("Where are the batteries?"))
+			Expect(capturedLimit).To(Equal(int32(5)))
+			Expect(capturedCap).To(Equal(int32(2)))
+			Expect(capturedMin).To(BeNil())
+		})
+
+		It("should separate the injected memory block cleanly from Restored Memory", func() {
+			Expect(restoredIdx).To(BeNumerically(">=", 0))
+			Expect(injectedIdx).To(BeNumerically(">", restoredIdx))
+			Expect(userIdx).To(BeNumerically(">", injectedIdx))
+			Expect(promptText[restoredIdx:injectedIdx]).To(ContainSubstring("---"))
+			Expect(promptText[injectedIdx:userIdx]).To(ContainSubstring("---"))
+		})
+
+		It("should emit a disclosure whose chunks match the injected prompt byte for byte", func() {
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("reply-harness-1"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("Where are the batteries?"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeFalse())
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(HaveLen(2))
+
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal(longChunk))
+			Expect(promptText).To(ContainSubstring("### 1. " + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetTitle() + " (`" + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetIdentifier() + "`) — Storage › Batteries"))
+			Expect(promptText).To(ContainSubstring(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()))
+
+			Expect(promptText).To(ContainSubstring("### 2. " + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetTitle() + " (`" + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetIdentifier() + "`) — Garage › West Shelf"))
+			Expect(promptText).To(ContainSubstring(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetChunkText()))
+		})
+	})
+
+	When("SemanticSearch returns more than 2 chunks for one page and more than 5 total", func() {
+		var (
+			promptText string
+			replier    *mockChatReplier
+		)
+
+		BeforeEach(func() {
+			searcher := &fakeSemanticSearcher{
+				fn: func(_ context.Context, _ *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					return &apiv1.SemanticSearchResponse{
+						IndexReady: true,
+						Results: []*apiv1.SemanticSearchResult{
+							{Identifier: "dup_page", Title: "Dup Page", ChunkText: "chunk-dup-1", Score: 15.0},
+							{Identifier: "dup_page", Title: "Dup Page", ChunkText: "chunk-dup-2", Score: 14.0},
+							{Identifier: "dup_page", Title: "Dup Page", ChunkText: "chunk-dup-3-overflow", Score: 13.0},
+							{Identifier: "page_two", Title: "Page Two", ChunkText: "chunk-two-1", Score: 12.0},
+							{Identifier: "page_three", Title: "Page Three", ChunkText: "chunk-three-1", Score: 11.0},
+							{Identifier: "page_four", Title: "Page Four", ChunkText: "chunk-four-1", Score: 10.0},
+							{Identifier: "page_five", Title: "Page Five", ChunkText: "chunk-five-overflow", Score: 9.0},
+						},
+					}, nil
+				},
+			}
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "reply-cap"},
+			}
+			agent := &recordingACPAgent{
+				onPrompt: func(req acp.PromptRequest) {
+					promptText = req.Prompt[0].Text.Text
+				},
+			}
+			entry := &instanceEntry{page: "p", conn: agent, sessionID: "s", lastActive: time.Now(), state: StateIdle}
+			client := &wikiChatClient{page: "p", chatClient: replier, searchClient: searcher}
+
+			forwardUserMessage(context.Background(), entry, client, make(chan struct{}), &apiv1.ChatMessage{
+				Id:      "user-cap",
+				Content: "cap test query",
+				Sender:  apiv1.Sender_USER,
+			})
+		})
+
+		It("should cap the injected prompt text at 2 per page and 5 total", func() {
+			Expect(promptText).To(ContainSubstring("chunk-dup-1"))
+			Expect(promptText).To(ContainSubstring("chunk-dup-2"))
+			Expect(promptText).NotTo(ContainSubstring("chunk-dup-3-overflow"))
+			Expect(promptText).NotTo(ContainSubstring("chunk-five-overflow"))
+		})
+
+		It("should cap the disclosed results identically", func() {
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(HaveLen(5))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("chunk-dup-1"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetChunkText()).To(Equal("chunk-dup-2"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[2].GetChunkText()).To(Equal("chunk-two-1"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[3].GetChunkText()).To(Equal("chunk-three-1"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[4].GetChunkText()).To(Equal("chunk-four-1"))
+		})
+	})
+
+	When("SemanticSearch returns zero results", func() {
+		var (
+			promptText string
+			replier    *mockChatReplier
+		)
+
+		BeforeEach(func() {
+			searcher := &fakeSemanticSearcher{
+				fn: func(_ context.Context, _ *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					return &apiv1.SemanticSearchResponse{
+						IndexReady: true,
+						Results:    []*apiv1.SemanticSearchResult{},
+					}, nil
+				},
+			}
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "reply-empty"},
+			}
+			agent := &recordingACPAgent{
+				onPrompt: func(req acp.PromptRequest) {
+					promptText = req.Prompt[0].Text.Text
+				},
+			}
+			entry := &instanceEntry{page: "p", conn: agent, sessionID: "s", lastActive: time.Now(), state: StateIdle}
+			client := &wikiChatClient{page: "p", chatClient: replier, searchClient: searcher}
+
+			forwardUserMessage(context.Background(), entry, client, make(chan struct{}), &apiv1.ChatMessage{
+				Id:      "user-empty",
+				Content: "totally unrelated query",
+				Sender:  apiv1.Sender_USER,
+			})
+		})
+
+		It("should send the user message without injecting any memory block", func() {
+			Expect(promptText).To(Equal("totally unrelated query"))
+			Expect(promptText).NotTo(ContainSubstring(harnessMemoryHeading))
+		})
+
+		It("should emit a disclosure recording the 0-hit search", func() {
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("totally unrelated query"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeFalse())
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(BeEmpty())
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].IndexReady).NotTo(BeNil())
+			Expect(*replier.memoriesNotifyReqs[0].GetCalls()[0].IndexReady).To(BeTrue())
+		})
+	})
+
+	When("SemanticSearch fails with an error", func() {
+		var (
+			promptCalled bool
+			promptText   string
+			replier      *mockChatReplier
+		)
+
+		BeforeEach(func() {
+			promptCalled = false
+			searcher := &fakeSemanticSearcher{
+				fn: func(_ context.Context, _ *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition, "semantic search is disabled")
+				},
+			}
+			replier = &mockChatReplier{
+				sendReplyResp: &apiv1.SendChatReplyResponse{MessageId: "reply-err"},
+			}
+			agent := &recordingACPAgent{
+				onPrompt: func(req acp.PromptRequest) {
+					promptCalled = true
+					promptText = req.Prompt[0].Text.Text
+				},
+			}
+			entry := &instanceEntry{page: "p", conn: agent, sessionID: "s", lastActive: time.Now(), state: StateIdle}
+			client := &wikiChatClient{page: "p", chatClient: replier, searchClient: searcher}
+
+			forwardUserMessage(context.Background(), entry, client, make(chan struct{}), &apiv1.ChatMessage{
+				Id:      "user-err",
+				Content: "where is the wrench",
+				Sender:  apiv1.Sender_USER,
+			})
+		})
+
+		It("should proceed with the ACP prompt without injecting a memory block", func() {
+			Expect(promptCalled).To(BeTrue())
+			Expect(promptText).To(Equal("where is the wrench"))
+			Expect(promptText).NotTo(ContainSubstring(harnessMemoryHeading))
+		})
+
+		It("should record the errored retrieval attempt in the disclosure", func() {
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("where is the wrench"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeTrue())
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetError()).To(ContainSubstring("semantic search is disabled"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(BeEmpty())
+		})
+	})
+
+	When("the user cancels the turn while SemanticSearch is in flight", func() {
+		var (
+			promptCalled bool
+			entry        *instanceEntry
+			replier      *mockChatReplier
+		)
+
+		BeforeEach(func() {
+			promptCalled = false
+			cancelChan := make(chan struct{}, 1)
+			searcher := &fakeSemanticSearcher{
+				fn: func(ctx context.Context, _ *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					cancelChan <- struct{}{}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}
+			replier = &mockChatReplier{}
+			agent := &recordingACPAgent{
+				onPrompt: func(_ acp.PromptRequest) {
+					promptCalled = true
+				},
+			}
+			entry = &instanceEntry{page: "p", conn: agent, sessionID: "s", lastActive: time.Now(), state: StateIdle}
+			client := &wikiChatClient{page: "p", chatClient: replier, searchClient: searcher}
+
+			forwardUserMessage(context.Background(), entry, client, cancelChan, &apiv1.ChatMessage{
+				Id:      "user-cancel",
+				Content: "cancelled query",
+				Sender:  apiv1.Sender_USER,
+			})
+		})
+
+		It("should abort before invoking Prompt with cancelled outcome", func() {
+			Expect(promptCalled).To(BeFalse())
+			Expect(entry.State()).To(Equal(StateIdle))
+			Expect(replier.turnStatusOutcomes).To(Equal([]string{"", turnOutcomeCancelled}))
+		})
+
+		It("should not emit a memories notification for the aborted turn", func() {
+			Expect(replier.memoriesNotifyCalled).To(BeFalse())
+		})
+	})
+
+	When("initial SendChatReply fails before Prompt and succeeds when the agent streams text", func() {
+		var replier *mockChatReplier
+
+		BeforeEach(func() {
+			replier = &mockChatReplier{
+				sendReplyErr: errors.New("transient create failure"),
+			}
+			searcher := &fakeSemanticSearcher{
+				fn: func(_ context.Context, _ *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					return &apiv1.SemanticSearchResponse{
+						IndexReady: true,
+						Results: []*apiv1.SemanticSearchResult{
+							{Identifier: "p1", Title: "Page 1", ChunkText: "Recovered memory", Score: 9.0},
+						},
+					}, nil
+				},
+			}
+			client := &wikiChatClient{page: "p", chatClient: replier, searchClient: searcher}
+			agent := &recordingACPAgent{
+				onPrompt: func(_ acp.PromptRequest) {
+					// Recover SendChatReply before the agent emits its first chunk.
+					replier.sendReplyErr = nil
+					replier.sendReplyResp = &apiv1.SendChatReplyResponse{MessageId: "late-bubble-1"}
+					_ = client.SessionUpdate(context.Background(), acp.SessionNotification{
+						Update: acp.SessionUpdate{
+							AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
+								Content: acp.ContentBlock{
+									Text: &acp.ContentBlockText{Type: "text", Text: "Here is your answer."},
+								},
+							},
+						},
+					})
+				},
+			}
+			entry := &instanceEntry{page: "p", conn: agent, sessionID: "s", lastActive: time.Now(), state: StateIdle}
+
+			forwardUserMessage(context.Background(), entry, client, make(chan struct{}), &apiv1.ChatMessage{
+				Id:      "user-late-bubble",
+				Content: "late bubble query",
+				Sender:  apiv1.Sender_USER,
+			})
+		})
+
+		It("should flush the pending memories notification once the assistant bubble is created", func() {
+			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
+			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("late-bubble-1"))
+			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Recovered memory"))
+		})
+	})
+})
+
+var _ = Describe("Live-shaped wiki-cli harness memory E2E", func() {
+	When("a user message streams through Connect ChatService into bridgeMessages with live SemanticSearch and chatbuffer replay", func() {
+		var (
+			eventOrder       []string
+			searchHeaderVal  string
+			searchReq        *apiv1.SemanticSearchRequest
+			agentPromptText  string
+			liveMemoriesEvt  *chatbuffer.MemoriesEvent
+			replayedMessages []*chatbuffer.Message
+			injectedChunk1   string
+			injectedChunk2   string
+		)
+
+		BeforeEach(func() {
+			var orderMu sync.Mutex
+			recordEvent := func(name string) {
+				orderMu.Lock()
+				eventOrder = append(eventOrder, name)
+				orderMu.Unlock()
+			}
+
+			injectedChunk1 = "Spare 9V batteries for smoke detectors are stored in bin B3 on the west garage shelf."
+			injectedChunk2 = "AA and AAA batteries live in the kitchen junk drawer next to the flashlight."
+
+			bufMgr := chatbuffer.NewManager()
+			DeferCleanup(bufMgr.Close)
+
+			// Subscribe a browser-like observer to capture live ChatEvents.
+			liveEvents, unsubLive := bufMgr.SubscribeToPage("kitchen")
+			DeferCleanup(unsubLive)
+
+			liveMemDone := make(chan struct{})
+			go func() {
+				defer close(liveMemDone)
+				for evt := range liveEvents {
+					if evt.Type == chatbuffer.EventTypeMemories && evt.Memories != nil {
+						cp := *evt.Memories
+						liveMemoriesEvt = &cp
+						return
+					}
+				}
+			}()
+
+			chatHandler := &liveE2EChatHandler{bufMgr: bufMgr}
+			searchHandler := &liveE2ESearchHandler{
+				onSearch: func(req *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+					recordEvent("semantic_search")
+					searchReq = req
+					return &apiv1.SemanticSearchResponse{
+						IndexReady: true,
+						Results: []*apiv1.SemanticSearchResult{
+							{
+								Identifier:   "garage_organizer",
+								Title:        "Garage Organizer",
+								ChunkText:    injectedChunk1,
+								HeadingPath:  []string{"Garage", "West Shelf"},
+								HeadingSlug:  "west-shelf",
+								ChunkOrdinal: 1,
+								ChunkCount:   3,
+								Score:        16.8,
+							},
+							{
+								Identifier:   "household_batteries",
+								Title:        "Household Batteries",
+								ChunkText:    injectedChunk2,
+								HeadingPath:  []string{"Storage", "Batteries"},
+								HeadingSlug:  "batteries",
+								ChunkOrdinal: 0,
+								ChunkCount:   2,
+								Score:        13.4,
+							},
+						},
+					}, nil
+				},
+			}
+
+			srv := connect.NewServer()
+			apiv1connect.RegisterChatServiceHandler(srv, chatHandler)
+			apiv1connect.RegisterSearchServiceHandler(srv, searchHandler)
+			mux := http.NewServeMux()
+			connecthttp.Mount(mux, srv)
+			httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == apiv1connect.SearchServiceSemanticSearchProcedure {
+					searchHeaderVal = r.Header.Get(tailscale.WikiIsAgentHeader)
+				}
+				mux.ServeHTTP(w, r)
+			}))
+			DeferCleanup(httpSrv.Close)
+
+			chatClient := newWikiChatClient("kitchen", httpSrv.URL)
+			chatClient.pageContext = "## Your Restored Memory\n\n```json\n{\"key_context\":\"Tracking household supplies\"}\n```"
+
+			turnFinished := make(chan struct{})
+			stubAgent := &recordingACPAgent{
+				onPrompt: func(req acp.PromptRequest) {
+					recordEvent("acp_prompt")
+					if len(req.Prompt) > 0 && req.Prompt[0].Text != nil {
+						agentPromptText = req.Prompt[0].Text.Text
+					}
+					// Simulate a model-initiated SemanticSearch tool call; it must stay
+					// an ordinary tool call and never overwrite the harness disclosure.
+					_ = chatClient.SessionUpdate(context.Background(), acp.SessionNotification{
+						Update: acp.SessionUpdate{
+							ToolCall: &acp.SessionUpdateToolCall{
+								ToolCallId: "tc-model-search",
+								Title:      "api_v1_SearchService_SemanticSearch",
+								Status:     acp.ToolCallStatusCompleted,
+								Kind:       acp.ToolKindSearch,
+								RawInput:   json.RawMessage(`{"query":"model side query"}`),
+								RawOutput:  json.RawMessage(`{"content":[{"type":"text","text":"{\"results\":[{\"identifier\":\"other\",\"title\":\"Other\",\"chunk_text\":\"Model chunk\",\"score\":5.0}]}"}]}`),
+							},
+						},
+					})
+					// Stream assistant text into the turn's bubble.
+					_ = chatClient.SessionUpdate(context.Background(), acp.SessionNotification{
+						Update: acp.SessionUpdate{
+							AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
+								Content: acp.ContentBlock{
+									Text: &acp.ContentBlockText{Type: "text", Text: "Spare 9V batteries are in bin B3 on the west garage shelf."},
+								},
+							},
+						},
+					})
+					close(turnFinished)
+				},
+			}
+
+			entry := &instanceEntry{
+				page:       "kitchen",
+				agentID:    defaultPoolAgentID,
+				conn:       stubAgent,
+				sessionID:  "live-sess-1",
+				lastActive: time.Now(),
+				createdAt:  time.Now(),
+				state:      StateBridgeConnecting,
+			}
+			chatClient.entry = entry
+
+			daemon := &poolDaemon{
+				wikiURL:          httpSrv.URL,
+				poolAgentID:      defaultPoolAgentID,
+				inventoryClient:  &fakeAgentInventoryClient{},
+				attachmentClient: &fakeAgentAttachmentClient{},
+				instances:        map[string]*instanceEntry{"kitchen": entry},
+			}
+
+			bridgeCtx, bridgeCancel := context.WithCancel(context.Background())
+			DeferCleanup(bridgeCancel)
+
+			wikiChatSvc := apiv1connect.NewChatServiceClient(newConnectClient(&http.Client{}, httpSrv.URL))
+			bridgeDone := make(chan struct{})
+			go func() {
+				defer close(bridgeDone)
+				_ = daemon.bridgeMessages(bridgeCtx, entry, wikiChatSvc, chatClient)
+			}()
+
+			Eventually(func() bool {
+				return bufMgr.HasPageChannelSubscriber("kitchen")
+			}, "5s", "10ms").Should(BeTrue())
+
+			_, addErr := bufMgr.AddUserMessage("kitchen", "Where are the spare 9V batteries?", "Alice")
+			Expect(addErr).NotTo(HaveOccurred())
+
+			Eventually(turnFinished, "5s").Should(BeClosed())
+			Eventually(liveMemDone, "5s").Should(BeClosed())
+			// Wait for forwardUserMessage to finish turning Idle before canceling bridge.
+			Eventually(func() InstanceState {
+				return entry.State()
+			}, "5s", "10ms").Should(Equal(StateIdle))
+
+			bridgeCancel()
+			Eventually(bridgeDone, "5s").Should(BeClosed())
+
+			var unsubReplay func()
+			replayedMessages, _, unsubReplay = bufMgr.SubscribeToPageWithReplay("kitchen")
+			DeferCleanup(unsubReplay)
+		})
+
+		It("should call SemanticSearch with the user message and agent header before invoking the agent", func() {
+			Expect(eventOrder).To(Equal([]string{"semantic_search", "acp_prompt"}))
+			Expect(searchReq).NotTo(BeNil())
+			Expect(searchReq.GetQuery()).To(Equal("Where are the spare 9V batteries?"))
+			Expect(searchReq.GetLimit()).To(Equal(int32(5)))
+			Expect(searchReq.GetMaxChunksPerPage()).To(Equal(int32(2)))
+			Expect(searchReq.MinScore).To(BeNil())
+			Expect(searchHeaderVal).To(Equal("true"))
+		})
+
+		It("should inject the retrieved memory block into the agent prompt separated from Restored Memory", func() {
+			Expect(agentPromptText).To(ContainSubstring("## Your Restored Memory"))
+			Expect(agentPromptText).To(ContainSubstring(harnessMemoryHeading))
+			Expect(agentPromptText).To(ContainSubstring("Garage Organizer"))
+			Expect(agentPromptText).To(ContainSubstring("`garage_organizer`"))
+			Expect(agentPromptText).To(ContainSubstring("Garage › West Shelf"))
+			Expect(agentPromptText).To(ContainSubstring(injectedChunk1))
+			Expect(agentPromptText).To(ContainSubstring(injectedChunk2))
+			Expect(agentPromptText).To(ContainSubstring("User message: [Alice]: Where are the spare 9V batteries?"))
+		})
+
+		It("should emit live memories equal to the injected chunks", func() {
+			Expect(liveMemoriesEvt).NotTo(BeNil())
+			Expect(liveMemoriesEvt.Calls).To(HaveLen(1))
+			Expect(liveMemoriesEvt.Calls[0].Query).To(Equal("Where are the spare 9V batteries?"))
+			Expect(liveMemoriesEvt.Calls[0].Results).To(HaveLen(2))
+			Expect(liveMemoriesEvt.Calls[0].Results[0].Identifier).To(Equal("garage_organizer"))
+			Expect(liveMemoriesEvt.Calls[0].Results[0].ChunkText).To(Equal(injectedChunk1))
+			Expect(liveMemoriesEvt.Calls[0].Results[1].Identifier).To(Equal("household_batteries"))
+			Expect(liveMemoriesEvt.Calls[0].Results[1].ChunkText).To(Equal(injectedChunk2))
+		})
+
+		It("should replay the exact harness memories on the assistant message", func() {
+			Expect(replayedMessages).To(HaveLen(2))
+			Expect(replayedMessages[1].Sender).To(Equal("assistant"))
+			Expect(replayedMessages[1].Content).To(Equal("Spare 9V batteries are in bin B3 on the west garage shelf."))
+			Expect(replayedMessages[1].Memories).To(HaveLen(1))
+			Expect(replayedMessages[1].Memories[0].Query).To(Equal("Where are the spare 9V batteries?"))
+			Expect(replayedMessages[1].Memories[0].Results).To(HaveLen(2))
+			Expect(replayedMessages[1].Memories[0].Results[0].ChunkText).To(Equal(injectedChunk1))
+			Expect(replayedMessages[1].Memories[0].Results[1].ChunkText).To(Equal(injectedChunk2))
+		})
+
+		It("should keep the model-initiated SemanticSearch as an ordinary tool call", func() {
+			Expect(replayedMessages).To(HaveLen(2))
+			Expect(replayedMessages[1].ToolCalls).To(HaveLen(1))
+			Expect(replayedMessages[1].ToolCalls[0].ToolCallID).To(Equal("tc-model-search"))
+		})
+	})
+})
+
+// recordingACPAgent is a stub acpAgent that runs a callback on Prompt.
+type recordingACPAgent struct {
+	onPrompt func(acp.PromptRequest)
+}
+
+func (*recordingACPAgent) Initialize(_ context.Context, _ acp.InitializeRequest) (acp.InitializeResponse, error) {
+	return acp.InitializeResponse{}, nil
+}
+
+func (*recordingACPAgent) NewSession(_ context.Context, _ acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	return acp.NewSessionResponse{SessionId: "rec-sess"}, nil
+}
+
+func (a *recordingACPAgent) Prompt(_ context.Context, req acp.PromptRequest) (acp.PromptResponse, error) {
+	if a.onPrompt != nil {
+		a.onPrompt(req)
+	}
+	return acp.PromptResponse{}, nil
+}
+
+// liveE2ESearchHandler implements Connect SearchServiceHandler for live-shaped E2E tests.
+type liveE2ESearchHandler struct {
+	apiv1connect.UnimplementedSearchServiceHandler
+	onSearch func(*apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error)
+}
+
+func (h *liveE2ESearchHandler) SemanticSearch(_ context.Context, req *apiv1.SemanticSearchRequest) (*apiv1.SemanticSearchResponse, error) {
+	return h.onSearch(req)
+}
+
+// liveE2EChatHandler wires a real chatbuffer.Manager behind Connect ChatServiceHandler
+// for live-shaped wiki-cli E2E tests.
+type liveE2EChatHandler struct {
+	apiv1connect.UnimplementedChatServiceHandler
+	bufMgr *chatbuffer.Manager
+}
+
+func (h *liveE2EChatHandler) SubscribePageChatMessages(ctx context.Context, req *apiv1.SubscribePageChatMessagesRequest, stream apiv1connect.ChatServiceSubscribePageChatMessagesServerStream) error {
+	_, msgChan, unsub := h.bufMgr.SubscribeToPageChannelWithReplay(req.GetPage())
+	defer unsub()
+	for {
+		select {
+		case msg, ok := <-msgChan:
+			if !ok {
+				return nil
+			}
+			sender := apiv1.Sender_USER
+			if msg.Sender == "assistant" {
+				sender = apiv1.Sender_ASSISTANT
+			}
+			if err := stream.Send(&apiv1.ChatMessage{
+				Id:         msg.ID,
+				Sender:     sender,
+				Content:    msg.Content,
+				Page:       msg.Page,
+				SenderName: msg.SenderName,
+			}); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+func (h *liveE2EChatHandler) SubscribePageCancellations(ctx context.Context, req *apiv1.SubscribePageCancellationsRequest, _ apiv1connect.ChatServiceSubscribePageCancellationsServerStream) error {
+	_, unsub := h.bufMgr.SubscribeToCancellation(req.GetPage())
+	defer unsub()
+	<-ctx.Done()
+	return nil
+}
+
+func (h *liveE2EChatHandler) SendChatReply(_ context.Context, req *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error) {
+	id, err := h.bufMgr.AddAssistantMessage(req.GetPage(), req.GetContent(), req.GetReplyToId(), req.GetAgentId(), req.GetAgentDisplayName())
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.SendChatReplyResponse{MessageId: id}, nil
+}
+
+func (h *liveE2EChatHandler) EditChatMessage(_ context.Context, req *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error) {
+	if err := h.bufMgr.EditMessage(req.GetMessageId(), req.GetNewContent(), req.GetStreaming()); err != nil {
+		return nil, err
+	}
+	return &apiv1.EditChatMessageResponse{}, nil
+}
+
+func (h *liveE2EChatHandler) SendToolCallNotification(_ context.Context, req *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error) {
+	h.bufMgr.NotifyToolCall(req.GetPage(), chatbuffer.ToolCallEvent{
+		MessageID:    req.GetMessageId(),
+		ToolCallID:   req.GetToolCallId(),
+		Title:        req.GetTitle(),
+		Status:       req.GetStatus(),
+		Kind:         req.GetKind(),
+		Detail:       req.GetDetail(),
+		Arguments:    req.GetArguments(),
+		Result:       req.GetResult(),
+		ErrorMessage: req.GetErrorMessage(),
+	})
+	return &apiv1.SendToolCallNotificationResponse{}, nil
+}
+
+func (h *liveE2EChatHandler) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+	calls := make([]chatbuffer.MemorySearchCall, 0, len(req.GetCalls()))
+	for _, c := range req.GetCalls() {
+		results := make([]chatbuffer.MemorySearchResult, len(c.GetResults()))
+		for j, r := range c.GetResults() {
+			results[j] = chatbuffer.MemorySearchResult{
+				Rank:         int(r.GetRank()),
+				Identifier:   r.GetIdentifier(),
+				Title:        r.GetTitle(),
+				Score:        r.GetScore(),
+				ChunkText:    r.GetChunkText(),
+				HeadingPath:  append([]string(nil), r.GetHeadingPath()...),
+				HeadingSlug:  r.GetHeadingSlug(),
+				ChunkOrdinal: int(r.GetChunkOrdinal()),
+				ChunkCount:   int(r.GetChunkCount()),
+			}
+		}
+		var indexReady *bool
+		if c.IndexReady != nil {
+			v := *c.IndexReady
+			indexReady = &v
+		}
+		calls = append(calls, chatbuffer.MemorySearchCall{
+			ToolCallID: c.GetToolCallId(),
+			ToolName:   c.GetToolName(),
+			Query:      c.GetQuery(),
+			Results:    results,
+			IndexReady: indexReady,
+			IsError:    c.GetIsError(),
+			Error:      c.GetError(),
+		})
+	}
+	h.bufMgr.NotifyMemories(req.GetPage(), chatbuffer.MemoriesEvent{
+		MessageID: req.GetMessageId(),
+		Calls:     calls,
+	})
+	return &apiv1.SendMemoriesNotificationResponse{}, nil
+}
+
+func (h *liveE2EChatHandler) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
+	h.bufMgr.NotifyTurnStatusWithOutcome(req.GetPage(), req.GetActive(), req.GetOutcome())
+	return &apiv1.SendTurnStatusResponse{}, nil
+}

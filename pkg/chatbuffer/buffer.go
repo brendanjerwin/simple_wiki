@@ -174,8 +174,8 @@ type PlanEvent struct {
 	Entries   []PlanEntry
 }
 
-// MemorySearchResult is one ranked chunk returned by a SemanticSearch tool call,
-// taken verbatim from the tool result handed to the model.
+// MemorySearchResult is one ranked chunk returned by a SemanticSearch memory
+// retrieval, taken verbatim from the payload injected into the turn prompt.
 type MemorySearchResult struct {
 	Rank         int      `json:"rank"`
 	Identifier   string   `json:"identifier"`
@@ -188,8 +188,8 @@ type MemorySearchResult struct {
 	ChunkCount   int      `json:"chunkCount,omitempty"`
 }
 
-// MemorySearchCall records one SemanticSearch invocation and the exact results
-// handed back to the model in a turn.
+// MemorySearchCall records one harness-driven SemanticSearch invocation and
+// the exact results (or zero-hit / error state) recorded for the turn.
 type MemorySearchCall struct {
 	ToolCallID string               `json:"toolCallId"`
 	ToolName   string               `json:"toolName"`
@@ -200,8 +200,8 @@ type MemorySearchCall struct {
 	Error      string               `json:"error,omitempty"`
 }
 
-// MemoriesEvent carries the cumulative list of SemanticSearch memory retrieval
-// calls observed so far for one assistant message.
+// MemoriesEvent carries the harness-injected SemanticSearch memory retrieval
+// disclosure for one assistant message.
 type MemoriesEvent struct {
 	MessageID string
 	Calls     []MemorySearchCall

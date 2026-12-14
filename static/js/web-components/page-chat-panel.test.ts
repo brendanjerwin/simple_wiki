@@ -2526,6 +2526,104 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
+    describe('when event is memories with zero hits or error', () => {
+      beforeEach(async () => {
+        const msgZero: ChatMessageState = {
+          id: 'mem-zero-msg',
+          sender: Sender.ASSISTANT,
+          content: 'No hits reply',
+          renderedHtml: '<p>No hits reply</p>',
+          timestamp: new Date(),
+          senderName: 'TestPersona',
+          agentDisplayName: '',
+          systemEvent: false,
+          replyToId: '',
+          reactions: [],
+          edited: false,
+          toolCalls: [],
+          plan: [],
+          memories: [],
+          sequence: 0n,
+        };
+        const msgErr: ChatMessageState = {
+          id: 'mem-err-msg',
+          sender: Sender.ASSISTANT,
+          content: 'Error fallback reply',
+          renderedHtml: '<p>Error fallback reply</p>',
+          timestamp: new Date(),
+          senderName: 'TestPersona',
+          agentDisplayName: '',
+          systemEvent: false,
+          replyToId: '',
+          reactions: [],
+          edited: false,
+          toolCalls: [],
+          plan: [],
+          memories: [],
+          sequence: 1n,
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
+        (el as any).messagesById.set('mem-zero-msg', msgZero);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
+        (el as any).messagesById.set('mem-err-msg', msgErr);
+        el.messages = [msgZero, msgErr];
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleChatEvent({
+          event: {
+            case: 'memories',
+            value: {
+              messageId: 'mem-zero-msg',
+              calls: [
+                {
+                  toolCallId: 'harness-memory-zero',
+                  toolName: 'harness_semantic_search',
+                  query: 'obscure query',
+                  indexReady: true,
+                  isError: false,
+                  error: '',
+                  results: [],
+                },
+              ],
+            },
+          },
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleChatEvent({
+          event: {
+            case: 'memories',
+            value: {
+              messageId: 'mem-err-msg',
+              calls: [
+                {
+                  toolCallId: 'harness-memory-err',
+                  toolName: 'harness_semantic_search',
+                  query: 'timeout query',
+                  isError: true,
+                  error: 'deadline_exceeded: semantic search timed out',
+                  results: [],
+                },
+              ],
+            },
+          },
+        });
+        await el.updateComplete;
+      });
+
+      it('should preserve the zero-hit search call on the message', () => {
+        expect(el.messages[0]!.memories).to.have.length(1);
+        expect(el.messages[0]!.memories[0]!.query).to.equal('obscure query');
+        expect(el.messages[0]!.memories[0]!.results).to.have.length(0);
+        expect(el.messages[0]!.memories[0]!.isError).to.equal(false);
+      });
+
+      it('should preserve the errored search call on the message', () => {
+        expect(el.messages[1]!.memories).to.have.length(1);
+        expect(el.messages[1]!.memories[0]!.isError).to.equal(true);
+        expect(el.messages[1]!.memories[0]!.error).to.equal('deadline_exceeded: semantic search timed out');
+      });
+    });
+
     describe('when event case is undefined', () => {
 
       it('should not throw', async () => {
@@ -4231,6 +4329,80 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
         it('should clear pending buffered memories on clearVisibleChat and page change', () => {
           expect(pendingSizeAfterClear).to.equal(0);
           expect(pendingSizeAfterPageChange).to.equal(0);
+        });
+      });
+
+      describe('when zero-hit and errored memories arrive before addMessage and are replayed', () => {
+        let zeroMsgState: ChatMessageState | undefined;
+        let errMsgState: ChatMessageState | undefined;
+
+        beforeEach(async () => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+          (el as any).updateMemories('msg-zero-replay', [{
+            toolCallId: 'harness-memory-zero',
+            toolName: 'harness_semantic_search',
+            query: 'obscure topic',
+            indexReady: true,
+            isError: false,
+            error: '',
+            results: [],
+          }]);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
+          (el as any).updateMemories('msg-err-replay', [{
+            toolCallId: 'harness-memory-err',
+            toolName: 'harness_semantic_search',
+            query: 'timed out topic',
+            isError: true,
+            error: 'deadline_exceeded: semantic search timed out',
+            results: [],
+          }]);
+
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          await (el as any).addMessage(create(ChatMessageSchema, {
+            id: 'msg-zero-replay',
+            sender: Sender.ASSISTANT,
+            content: '\u200B',
+            sequence: 2n,
+          }));
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          await (el as any).addMessage(create(ChatMessageSchema, {
+            id: 'msg-err-replay',
+            sender: Sender.ASSISTANT,
+            content: '\u200B',
+            sequence: 3n,
+          }));
+
+          // Simulate replay duplicate messages arriving on reconnect.
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          await (el as any).addMessage(create(ChatMessageSchema, {
+            id: 'msg-zero-replay',
+            sender: Sender.ASSISTANT,
+            content: 'Zero-hit answer',
+            sequence: 2n,
+          }));
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+          await (el as any).addMessage(create(ChatMessageSchema, {
+            id: 'msg-err-replay',
+            sender: Sender.ASSISTANT,
+            content: 'Error fallback answer',
+            sequence: 3n,
+          }));
+          await el.updateComplete;
+          zeroMsgState = el.messages.find((m) => m.id === 'msg-zero-replay');
+          errMsgState = el.messages.find((m) => m.id === 'msg-err-replay');
+        });
+
+        it('should preserve buffered zero-hit memories across replay', () => {
+          expect(zeroMsgState?.memories).to.have.lengthOf(1);
+          expect(zeroMsgState?.memories[0]?.query).to.equal('obscure topic');
+          expect(zeroMsgState?.memories[0]?.results).to.have.lengthOf(0);
+          expect(zeroMsgState?.memories[0]?.isError).to.equal(false);
+        });
+
+        it('should preserve buffered errored memories across replay', () => {
+          expect(errMsgState?.memories).to.have.lengthOf(1);
+          expect(errMsgState?.memories[0]?.isError).to.equal(true);
+          expect(errMsgState?.memories[0]?.error).to.equal('deadline_exceeded: semantic search timed out');
         });
       });
     });

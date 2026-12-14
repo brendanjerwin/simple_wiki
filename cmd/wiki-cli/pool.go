@@ -54,6 +54,11 @@ const (
 
 	// Structured log messages.
 	logMsgStateTransitionError = "state transition error"
+
+	// Turn outcome constants.
+	turnOutcomeSuccess   = "success"
+	turnOutcomeCancelled = "cancelled"
+	turnOutcomeError     = "error"
 )
 
 // permissionRequestTimeout is the maximum time to wait for a user to respond
@@ -1062,6 +1067,7 @@ type wikiChatClient struct {
 	handoffTranscript string // recent "sender: content" lines from the previous agent, prepended once
 	chatClient        chatReplier
 	attachmentClient  attachmentFetcher // used by buildPromptBlocks to fetch image bytes
+	searchClient      semanticSearcher  // used by forwardUserMessage for pre-inference memory injection
 	entry             *instanceEntry    // back-reference for state transitions
 
 	// toolDetails remembers the best input-derived detail (tool name + args, or
@@ -1070,36 +1076,38 @@ type wikiChatClient struct {
 	// keeping the call detail is what shows "what the agent is using".
 	toolDetails map[string]string
 
-	// toolNames and toolInputs remember the tool name and full untruncated
-	// rawInput per tool-call id across ACP updates (pi-acp drops both on
-	// tool_execution_end), so SemanticSearch calls can be parsed on completion.
-	toolNames  map[string]string
-	toolInputs map[string]json.RawMessage
-	// memoryCalls accumulates SemanticSearch invocations observed in this turn.
-	memoryCalls []chatbuffer.MemorySearchCall
+	// pendingMemories holds a turn's harness-injected memories payload when
+	// ensureMessageBubble failed transiently before Prompt, so streamOrCreateReply
+	// can flush it as soon as the assistant bubble is created.
+	pendingMemories []chatbuffer.MemorySearchCall
 }
 
 func newWikiChatClient(page, wikiURL string) *wikiChatClient {
 	httpClient := &http.Client{}
 	client := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, wikiURL))
+	// Use the agent-aware HTTP client for SemanticSearch so the wiki enforces
+	// wiki.authorization agent rules (allow_agent_access) before injecting
+	// chunks into the agent's prompt.
+	searchClient := apiv1connect.NewSearchServiceClient(newConnectClient(newAgentAwareHTTPClient(nil), wikiURL))
 	return &wikiChatClient{
 		page:             page,
 		wikiURL:          wikiURL,
 		chatClient:       client,
 		attachmentClient: client,
+		searchClient:     searchClient,
 	}
 }
 
-func (c *wikiChatClient) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
+func (c *wikiChatClient) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
 	u := n.Update
 
 	switch {
 	case u.AgentMessageChunk != nil:
 		return c.handleAgentMessage(u.AgentMessageChunk)
 	case u.ToolCall != nil:
-		c.handleToolCallWithContext(ctx, u.ToolCall)
+		c.handleToolCall(u.ToolCall)
 	case u.ToolCallUpdate != nil:
-		c.handleToolCallUpdateWithContext(ctx, u.ToolCallUpdate)
+		c.handleToolCallUpdate(u.ToolCallUpdate)
 	case u.AgentThoughtChunk != nil:
 		c.handleThought(u.AgentThoughtChunk)
 	case u.Plan != nil:
@@ -1361,10 +1369,6 @@ func (c *wikiChatClient) sendRichToolCallNotification(
 
 // handleToolCall sends a tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCall(tc *acp.SessionUpdateToolCall) {
-	c.handleToolCallWithContext(context.Background(), tc)
-}
-
-func (c *wikiChatClient) handleToolCallWithContext(ctx context.Context, tc *acp.SessionUpdateToolCall) {
 	// Verbose per-notification payload dump, opt-in via WIKI_ACP_DEBUG (pi-acp
 	// streams many partial updates, so this is noisy). The identifying data
 	// lives in rawInput/content/rawOutput, not the generic title.
@@ -1400,20 +1404,11 @@ func (c *wikiChatClient) handleToolCallWithContext(ctx context.Context, tc *acp.
 			ErrorMessage: errMsg,
 		})
 	}
-	eventName := tc.Title
-	if tc.Name != nil && strings.TrimSpace(*tc.Name) != "" {
-		eventName = *tc.Name
-	}
-	c.maybeRecordMemories(ctx, msgID, string(tc.ToolCallId), eventName, tc.RawInput, tc.Content, tc.RawOutput, string(tc.Status))
 	slog.Info("tool call", logKeyPage, c.page, logKeyTool, tc.Title, "kind", string(tc.Kind), "status", string(tc.Status), "detail", detail)
 }
 
 // handleToolCallUpdate sends an updated tool call notification to the wiki chat.
 func (c *wikiChatClient) handleToolCallUpdate(tcu *acp.SessionToolCallUpdate) {
-	c.handleToolCallUpdateWithContext(context.Background(), tcu)
-}
-
-func (c *wikiChatClient) handleToolCallUpdateWithContext(ctx context.Context, tcu *acp.SessionToolCallUpdate) {
 	msgID := c.ensureMessageBubble()
 	if msgID == "" {
 		return
@@ -1426,10 +1421,6 @@ func (c *wikiChatClient) handleToolCallUpdateWithContext(ctx context.Context, tc
 	title := ""
 	if t, ok := tcu.Title.Value(); ok {
 		title = t
-	}
-	name := ""
-	if n, ok := tcu.Name.Value(); ok {
-		name = n
 	}
 	kind := ""
 	if k, ok := tcu.Kind.Value(); ok {
@@ -1467,9 +1458,6 @@ func (c *wikiChatClient) handleToolCallUpdateWithContext(ctx context.Context, tc
 		Result:       resultText,
 		ErrorMessage: errMsg,
 	})
-
-	eventName := firstNonEmpty(name, title)
-	c.maybeRecordMemories(ctx, msgID, string(tcu.ToolCallId), eventName, rawInput, content, rawOutput, status)
 
 	// One concise summary line per finished tool call (skipping the many partial
 	// streaming updates) so tool usage is greppable for optimization analysis.
@@ -1553,7 +1541,12 @@ func (c *wikiChatClient) streamOrCreateReply(msgID, replyTo, text string) {
 		} else if resp != nil {
 			c.mu.Lock()
 			c.currentMsg = resp.MessageId
+			pending := c.pendingMemories
+			c.pendingMemories = nil
 			c.mu.Unlock()
+			if len(pending) > 0 && resp.MessageId != "" {
+				c.sendMemoriesNotification(context.Background(), resp.MessageId, pending)
+			}
 		}
 	} else {
 		_, err := c.chatClient.EditChatMessage(context.Background(), &apiv1.EditChatMessageRequest{
@@ -1598,87 +1591,59 @@ func (c *wikiChatClient) beginTurn(replyToID string) {
 	c.replyToID = replyToID
 	c.currentMsg = ""
 	c.toolDetails = make(map[string]string)
-	c.toolNames = make(map[string]string)
-	c.toolInputs = make(map[string]json.RawMessage)
-	c.memoryCalls = nil
+	c.pendingMemories = nil
 	c.mu.Unlock()
 }
 
-// recordToolMetadata remembers the tool name and full untruncated rawInput
-// for toolCallID across partial ACP updates (pi-acp omits both on completion).
-func (c *wikiChatClient) recordToolMetadata(toolCallID, eventName string, rawInput json.RawMessage) (string, json.RawMessage) {
+// retrieveTurnMemories runs harness-driven semantic memory retrieval for the
+// current interactive chat turn. Returns (injection, true) whenever retrieval
+// was attempted (including zero-hit and errored attempts so the disclosure
+// distinguishes them from turns with no retrieval), or (_, false) when
+// searchClient is unwired or query is blank.
+func (c *wikiChatClient) retrieveTurnMemories(ctx context.Context, query string) (harnessMemoryInjection, bool) {
+	if c.searchClient == nil || strings.TrimSpace(query) == "" {
+		return harnessMemoryInjection{}, false
+	}
+
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.toolNames == nil {
-		c.toolNames = make(map[string]string)
-	}
-	if c.toolInputs == nil {
-		c.toolInputs = make(map[string]json.RawMessage)
-	}
-	if strings.TrimSpace(eventName) != "" {
-		c.toolNames[toolCallID] = eventName
-	}
-	if isNonEmptyJSONRaw(rawInput) {
-		c.toolInputs[toolCallID] = append(json.RawMessage(nil), rawInput...)
-	}
-	return c.toolNames[toolCallID], c.toolInputs[toolCallID]
-}
+	replyTo := c.replyToID
+	c.mu.Unlock()
 
-// maybeRecordMemories tracks ACP tool metadata and, on terminal completion of a
-// SemanticSearch call, accumulates the parsed payload and emits a cumulative
-// SendMemoriesNotification for the current turn.
-func (c *wikiChatClient) maybeRecordMemories(
-	ctx context.Context,
-	msgID string,
-	toolCallID string,
-	eventName string,
-	rawInput json.RawMessage,
-	content []acp.ToolCallContent,
-	rawOutput json.RawMessage,
-	status string,
-) {
-	trackedName, trackedInput := c.recordToolMetadata(toolCallID, eventName, rawInput)
-	isCompleted := status == string(acp.ToolCallStatusCompleted)
-	isFailed := status == string(acp.ToolCallStatusFailed)
-	if !isCompleted && !isFailed {
-		return
-	}
-
-	call, ok := extractMemorySearchCallFromACP(
-		toolCallID,
-		eventName,
-		trackedName,
-		trackedInput,
-		content,
-		rawOutput,
-		acp.ToolCallStatus(status),
+	callID := harnessMemoryCallIDPrefix + firstNonEmpty(replyTo, "turn")
+	injection := retrieveHarnessMemories(
+		ctx,
+		c.searchClient,
+		callID,
+		query,
+		defaultHarnessMemoryLimit,
+		defaultHarnessMemoryMaxChunksPerPage,
+		nil,
 	)
-	if !ok || msgID == "" {
-		return
+	if injection.IsError && ctx.Err() == nil {
+		slog.Warn("harness memory retrieval failed; proceeding without injected memories",
+			logKeyPage, c.page, logKeyError, injection.Error)
 	}
-
-	c.mu.Lock()
-	replaced := false
-	for i := range c.memoryCalls {
-		if c.memoryCalls[i].ToolCallID == call.ToolCallID && call.ToolCallID != "" {
-			c.memoryCalls[i] = call
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		c.memoryCalls = append(c.memoryCalls, call)
-	}
-	snapshot := make([]chatbuffer.MemorySearchCall, len(c.memoryCalls))
-	copy(snapshot, c.memoryCalls)
-	c.mu.Unlock()
-
-	c.sendMemoriesNotification(ctx, msgID, snapshot)
+	return injection, true
 }
 
-// sendMemoriesNotification delivers the cumulative memories snapshot to the
-// wiki server with explicit per-attempt timeout, overall deadline, and
-// jittered exponential-backoff retries.
+// emitInjectedMemories delivers the harness-injected memories disclosure for
+// the current turn, creating the assistant message bubble first so the
+// disclosure attaches to the turn's reply and survives chatbuffer replay.
+func (c *wikiChatClient) emitInjectedMemories(ctx context.Context, call chatbuffer.MemorySearchCall) {
+	calls := []chatbuffer.MemorySearchCall{call}
+	msgID := c.ensureMessageBubble()
+	if msgID == "" {
+		c.mu.Lock()
+		c.pendingMemories = calls
+		c.mu.Unlock()
+		return
+	}
+	c.sendMemoriesNotification(ctx, msgID, calls)
+}
+
+// sendMemoriesNotification delivers the turn's memories snapshot to the wiki
+// server with explicit per-attempt timeout, overall deadline, and jittered
+// exponential-backoff retries.
 func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID string, calls []chatbuffer.MemorySearchCall) {
 	if c.chatClient == nil || msgID == "" || len(calls) == 0 {
 		return
@@ -1688,7 +1653,7 @@ func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID str
 		MessageId: msgID,
 		Calls:     memorySearchCallsToProto(calls),
 	}
-	err := retryMemoriesNotification(
+	err := retryWithBudget(
 		ctx,
 		func(attemptCtx context.Context) error {
 			_, callErr := c.chatClient.SendMemoriesNotification(attemptCtx, req)
@@ -1705,27 +1670,6 @@ func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID str
 	if err != nil {
 		slog.Error("failed to send memories notification", logKeyPage, c.page, "message_id", msgID, "call_count", len(calls), logKeyError, err)
 	}
-}
-
-// setMemoryCallsAndNotify replaces the turn's accumulated memory search calls
-// (e.g. from an AG-UI ACTIVITY_SNAPSHOT) and forwards them to the wiki server.
-func (c *wikiChatClient) setMemoryCallsAndNotify(ctx context.Context, calls []chatbuffer.MemorySearchCall) {
-	if len(calls) == 0 {
-		return
-	}
-	msgID := c.ensureMessageBubble()
-	if msgID == "" {
-		return
-	}
-	stored := make([]chatbuffer.MemorySearchCall, len(calls))
-	copy(stored, calls)
-	snapshot := make([]chatbuffer.MemorySearchCall, len(calls))
-	copy(snapshot, calls)
-	c.mu.Lock()
-	c.memoryCalls = stored
-	c.mu.Unlock()
-
-	c.sendMemoriesNotification(ctx, msgID, snapshot)
 }
 
 // notifyTurnStatus reports to the wiki whether an agent turn is actively in
@@ -2275,8 +2219,27 @@ func subscribeCancellations(ctx context.Context, wikiClient pageMessageSource, p
 	return cancelChan
 }
 
-// forwardUserMessage processes a single user message from the chat stream: prepares
-// context, sends it as an ACP prompt, and manages heartbeats and cancellation.
+// prepareTurnMemories runs pre-inference SemanticSearch for an interactive turn.
+// Returns (injection, outcomeOnAbort, aborted). When aborted is true the caller
+// must exit early without invoking the agent.
+func prepareTurnMemories(ctx, promptCtx context.Context, page string, chatClient *wikiChatClient, query string) (*harnessMemoryInjection, string, bool) {
+	inj, attempted := chatClient.retrieveTurnMemories(promptCtx, query)
+	if !attempted {
+		return nil, "", false
+	}
+	if promptCtx.Err() != nil {
+		if ctx.Err() == nil {
+			slog.Info("memory retrieval cancelled", logKeyPage, page, logKeyAction, turnOutcomeCancelled)
+			return nil, turnOutcomeCancelled, true
+		}
+		return nil, turnOutcomeError, true
+	}
+	return &inj, "", false
+}
+
+// forwardUserMessage processes a single user message from the chat stream: retrieves
+// harness memories, prepares context, discloses injected memories, sends the ACP prompt,
+// and manages heartbeats and cancellation.
 func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *wikiChatClient, cancelChan <-chan struct{}, msg *apiv1.ChatMessage) {
 	slog.Info("bridge: received user message", logKeyPage, entry.page, "message_id", msg.Id, "content_preview", truncate(msg.Content, truncateLimitForBridge))
 	entry.touch()
@@ -2285,8 +2248,8 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 	defer chatClient.endTurn()
 
 	// Mark the turn active for the whole prompt so the UI shows the Stop button
-	// during thinking and tool use, not just while awaiting the first token.
-	turnOutcome := "success"
+	// during retrieval, thinking, and tool use, not just while awaiting the first token.
+	turnOutcome := turnOutcomeSuccess
 	chatClient.notifyTurnStatus(true, "")
 	defer func() {
 		chatClient.notifyTurnStatus(false, turnOutcome)
@@ -2299,7 +2262,25 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 
 	go listenForCancelSignal(promptCtx, promptCancel, cancelChan, entry.page)
 
-	promptBlocks := buildPromptBlocks(promptCtx, chatClient, msg.SenderName, msg.Content)
+	memInjection, abortOutcome, aborted := prepareTurnMemories(ctx, promptCtx, entry.page, chatClient, msg.Content)
+	if aborted {
+		turnOutcome = abortOutcome
+		return
+	}
+
+	memoryBlock := ""
+	if memInjection != nil {
+		memoryBlock = memInjection.formatPromptBlock()
+	}
+
+	promptBlocks := buildPromptBlocks(promptCtx, chatClient, msg.SenderName, msg.Content, memoryBlock)
+
+	if memInjection != nil {
+		// Emit the exact injected (or empty/errored) payload using the outer
+		// bridge ctx so a later Stop click does not drop the disclosure for
+		// memories already injected into this turn.
+		chatClient.emitInjectedMemories(ctx, memInjection.toMemorySearchCall())
+	}
 
 	if err := entry.setState(StatePrompting); err != nil {
 		slog.Warn(logMsgStateTransitionError, logKeyPage, entry.page, logKeyError, err)
@@ -2317,14 +2298,14 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 
 	if promptErr != nil {
 		if promptCtx.Err() != nil && ctx.Err() == nil {
-			turnOutcome = "cancelled"
-			slog.Info("prompt cancelled", logKeyPage, entry.page, logKeyAction, "cancelled")
+			turnOutcome = turnOutcomeCancelled
+			slog.Info("prompt cancelled", logKeyPage, entry.page, logKeyAction, turnOutcomeCancelled)
 		} else {
-			turnOutcome = "error"
+			turnOutcome = turnOutcomeError
 			slog.Error("failed to send prompt to agent", logKeyPage, entry.page, logKeyError, promptErr)
 		}
 	} else if promptCtx.Err() != nil {
-		turnOutcome = "cancelled"
+		turnOutcome = turnOutcomeCancelled
 	}
 
 	if err := entry.setState(StateIdle); err != nil {
@@ -2360,12 +2341,14 @@ func listenForCancelSignal(ctx context.Context, cancel context.CancelFunc, cance
 	}
 }
 
-// buildPromptText prepends page context (and, on an agent switch, the recent
-// transcript handed off from the previous agent) to the user message content
-// if available, consuming both so they are only prepended once. If senderName
-// is non-empty, the message is prefixed with "[senderName]: " to identify the
-// speaker in group chats.
-func buildPromptText(chatClient *wikiChatClient, senderName, messageContent string) string {
+// buildPromptText prepends page context, optional agent-switch transcript
+// hand-off, and optional harness-injected wiki memories to the user message
+// content. Page context and hand-off transcript are consumed once per session;
+// memoryBlock is injected per interactive turn and separated from Restored
+// Memory and the user message by horizontal rules. If senderName is non-empty,
+// the message is prefixed with "[senderName]: " to identify the speaker in
+// group chats.
+func buildPromptText(chatClient *wikiChatClient, senderName, messageContent, memoryBlock string) string {
 	chatClient.mu.Lock()
 	pageContext := chatClient.pageContext
 	chatClient.pageContext = "" // only prepend once
@@ -2385,6 +2368,12 @@ func buildPromptText(chatClient *wikiChatClient, senderName, messageContent stri
 	if pageContext != "" {
 		precede += pageContext + newline
 	}
+	if memoryBlock != "" {
+		if precede != "" {
+			precede += "\n---\n\n"
+		}
+		precede += memoryBlock + newline
+	}
 
 	if precede == "" {
 		return formattedMessage
@@ -2402,8 +2391,8 @@ func buildPromptText(chatClient *wikiChatClient, senderName, messageContent stri
 //
 // A message with no image attachments produces the same single TextBlock
 // as the previous single-block path.
-func buildPromptBlocks(ctx context.Context, chatClient *wikiChatClient, senderName, messageContent string) []acp.ContentBlock {
-	promptText := buildPromptText(chatClient, senderName, messageContent)
+func buildPromptBlocks(ctx context.Context, chatClient *wikiChatClient, senderName, messageContent, memoryBlock string) []acp.ContentBlock {
+	promptText := buildPromptText(chatClient, senderName, messageContent, memoryBlock)
 	blocks := []acp.ContentBlock{acp.TextBlock(promptText)}
 
 	if chatClient.attachmentClient == nil {

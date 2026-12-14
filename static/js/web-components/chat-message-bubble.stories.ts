@@ -511,8 +511,8 @@ export const WithMemoriesInjected: Story = {
   render: () => {
     const memories: MemorySearchCallState[] = [
       {
-        toolCallId: 'tc-mem-1',
-        toolName: 'api_v1_SearchService_SemanticSearch',
+        toolCallId: 'harness-memory-1',
+        toolName: 'harness_semantic_search',
         query: 'where are spare batteries stored',
         indexReady: true,
         isError: false,
@@ -545,7 +545,7 @@ export const WithMemoriesInjected: Story = {
     ];
     const toolCalls: ToolCallState[] = [
       {
-        toolCallId: 'tc-mem-1',
+        toolCallId: 'tc-sem-model-1',
         title: 'mcp',
         status: 'completed',
         kind: 'other',
@@ -568,7 +568,7 @@ export const WithMemoriesInjected: Story = {
         <chat-message-bubble
           message-id="msg-memories-single"
           .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<details><summary>Thinking...</summary><p>The semantic search returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
+          .renderedHtml=${'<details><summary>Thinking...</summary><p>The injected wiki memories returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
           .memories=${memories}
           .toolCalls=${toolCalls}
         ></chat-message-bubble>
@@ -578,7 +578,40 @@ export const WithMemoriesInjected: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Collapsed-by-default per-turn Memories disclosure alongside the Reasoning channel. Expand the disclosure to inspect the query and verbatim injected chunks.',
+        story: 'Collapsed-by-default per-turn harness-injected Memories disclosure alongside the Reasoning channel and ordinary model tool calls (including model-initiated SemanticSearch). Expand the disclosure to inspect the query and verbatim injected chunks.',
+      },
+    },
+  },
+};
+
+export const WithEmptyMemorySearch: Story = {
+  render: () => {
+    const memories: MemorySearchCallState[] = [
+      {
+        toolCallId: 'harness-memory-empty',
+        toolName: 'harness_semantic_search',
+        query: 'obscure topic with no wiki notes yet',
+        indexReady: true,
+        isError: false,
+        error: '',
+        results: [],
+      },
+    ];
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-memories-empty"
+          .sender=${Sender.ASSISTANT}
+          .renderedHtml=${'<p>I did not find any existing notes on that topic yet, so here is a fresh answer.</p>'}
+          .memories=${memories}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'When pre-inference SemanticSearch runs and returns 0 hits, nothing is injected into the prompt and the disclosure shows "Memories (0 results)" so users can distinguish a zero-hit search from a turn with no retrieval.',
       },
     },
   },
@@ -588,8 +621,8 @@ export const WithMultipleMemorySearchesAndBackfill: Story = {
   render: () => {
     const memories: MemorySearchCallState[] = [
       {
-        toolCallId: 'tc-mem-m1',
-        toolName: 'api_v1_SearchService_SemanticSearch',
+        toolCallId: 'harness-memory-m1',
+        toolName: 'harness_semantic_search',
         query: 'curbside trash pickup schedule',
         indexReady: true,
         isError: false,
@@ -599,7 +632,7 @@ export const WithMultipleMemorySearchesAndBackfill: Story = {
             rank: 1,
             identifier: 'trash_schedule',
             title: 'Trash Schedule',
-            score: 0.918,
+            score: 14.918,
             chunkText: 'Trash and recycling bins go out Monday evening for Tuesday morning curbside pickup. Yard waste runs every other Wednesday.',
             headingPath: ['Weekly'],
             headingSlug: 'weekly',
@@ -609,8 +642,8 @@ export const WithMultipleMemorySearchesAndBackfill: Story = {
         ],
       },
       {
-        toolCallId: 'tc-mem-m2',
-        toolName: 'api_v1_SearchService_SemanticSearch',
+        toolCallId: 'harness-memory-m2',
+        toolName: 'harness_semantic_search',
         query: 'holiday trash delay schedule',
         indexReady: false,
         isError: false,
@@ -632,7 +665,7 @@ export const WithMultipleMemorySearchesAndBackfill: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Multiple SemanticSearch calls in one turn accumulate into a single Memories disclosure, including the index backfilling badge when indexReady is false.',
+        story: 'Disclosure rendering multiple memory search records, including the index backfilling badge when indexReady is false.',
       },
     },
   },
@@ -642,11 +675,11 @@ export const WithMemorySearchError: Story = {
   render: () => {
     const memories: MemorySearchCallState[] = [
       {
-        toolCallId: 'tc-mem-err',
-        toolName: 'api_v1_SearchService_SemanticSearch',
+        toolCallId: 'harness-memory-err',
+        toolName: 'harness_semantic_search',
         query: 'router admin password',
         isError: true,
-        error: 'FAILED_PRECONDITION: semantic search is disabled',
+        error: 'failed_precondition: semantic search is not enabled; use SearchContent for keyword search',
         results: [],
       },
     ];
@@ -655,7 +688,7 @@ export const WithMemorySearchError: Story = {
         <chat-message-bubble
           message-id="msg-memories-error"
           .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<p>Semantic search was unavailable, so I checked keyword search instead.</p>'}
+          .renderedHtml=${'<p>Here is my reply without injected wiki memories.</p>'}
           .memories=${memories}
         ></chat-message-bubble>
       </div>
@@ -664,7 +697,7 @@ export const WithMemorySearchError: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'When SemanticSearch fails, the collapsed summary surfaces the error state and expanding shows the exact error message returned to the model.',
+        story: 'When pre-inference SemanticSearch fails or times out, the turn still proceeds without injecting a memory block and the disclosure surfaces the error state.',
       },
     },
   },

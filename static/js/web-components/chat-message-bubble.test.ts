@@ -1294,17 +1294,18 @@ describe('ChatMessageBubble', () => {
       });
     });
 
-    describe('when a single SemanticSearch call returned results', () => {
+    describe('when a single harness memory retrieval returned results alongside model tool calls', () => {
       let el: ChatMessageBubble;
       let longChunk: string;
       let detailsEl: HTMLDetailsElement | null;
+      let pills: NodeListOf<Element>;
 
       beforeEach(async () => {
         longChunk = 'AA and AAA batteries live in the kitchen junk drawer. '.repeat(25);
         const memories: MemorySearchCallState[] = [
           {
             toolCallId: 'tc-sem-1',
-            toolName: 'api_v1_SearchService_SemanticSearch',
+            toolName: 'harness_semantic_search',
             query: 'where are batteries',
             indexReady: true,
             isError: false,
@@ -1365,6 +1366,7 @@ describe('ChatMessageBubble', () => {
           ></chat-message-bubble>
         `);
         detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
+        pills = el.shadowRoot!.querySelectorAll('.tool-call-pill');
       });
 
       it('should render the memories disclosure collapsed by default', () => {
@@ -1378,9 +1380,10 @@ describe('ChatMessageBubble', () => {
         expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('Household Batteries');
       });
 
-      it('should suppress the redundant generic tool pill for SemanticSearch while keeping other tools', () => {
-        expect(el.shadowRoot!.querySelectorAll('.tool-call-pill')).to.have.lengthOf(1);
-        expect(el.shadowRoot!.querySelector('.tool-call-pill')?.getAttribute('title')).to.contain('ReadPage');
+      it('should keep model-initiated SemanticSearch tool calls visible as ordinary tool pills', () => {
+        expect(pills).to.have.lengthOf(2);
+        expect(pills[0]?.getAttribute('title')).to.contain('SemanticSearch');
+        expect(pills[1]?.getAttribute('title')).to.contain('ReadPage');
       });
 
       describe('when expanded by the user', () => {
@@ -1496,6 +1499,51 @@ describe('ChatMessageBubble', () => {
       it('should label the summary as an error and display the error text', () => {
         expect(el.shadowRoot!.querySelector('.memories-label')?.textContent).to.contain('Memories (error)');
         expect(el.shadowRoot!.querySelector('.memory-error')?.textContent).to.equal('FAILED_PRECONDITION: semantic search is disabled');
+      });
+    });
+
+    describe('when a single harness memory retrieval ran with zero hits', () => {
+      let el: ChatMessageBubble;
+      let detailsEl: HTMLDetailsElement | null;
+
+      beforeEach(async () => {
+        const memories: MemorySearchCallState[] = [
+          {
+            toolCallId: 'harness-memory-empty',
+            toolName: 'harness_semantic_search',
+            query: 'obscure topic with no hits',
+            indexReady: true,
+            isError: false,
+            error: '',
+            results: [],
+          },
+        ];
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-mem-zero"
+            .sender=${Sender.ASSISTANT}
+            .renderedHtml=${'<p>Here is my answer.</p>'}
+            .memories=${memories}
+          ></chat-message-bubble>
+        `);
+        detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
+      });
+
+      it('should render the disclosure collapsed by default', () => {
+        expect(detailsEl).to.exist;
+        expect(detailsEl!.open).to.equal(false);
+      });
+
+      it('should show zero results in the summary label', () => {
+        expect(detailsEl!.querySelector('.memories-label')?.textContent).to.contain('Memories (0 results)');
+      });
+
+      it('should show the query in the summary preview', () => {
+        expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('obscure topic with no hits');
+      });
+
+      it('should display the empty-hits note in the body', () => {
+        expect(el.shadowRoot!.querySelector('.memory-empty')?.textContent).to.contain('No matching memory chunks returned.');
       });
     });
   });

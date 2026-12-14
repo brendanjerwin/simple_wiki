@@ -295,7 +295,7 @@ test.describe('Chat Panel', () => {
       });
     });
 
-    test('should stream, accumulate, expand, and replay per-turn SemanticSearch memories while omitting turns without searches', async ({ page }) => {
+    test('should stream, expand, and replay harness-injected memories (hits and zero-hit) while keeping model SemanticSearch as an ordinary tool pill', async ({ page }) => {
       const subscribeReady = page.waitForRequest(
         (req) => req.url().includes('SubscribeChat'),
         { timeout: REQUEST_TIMEOUT_MS },
@@ -307,7 +307,8 @@ test.describe('Chat Panel', () => {
         'AA and AAA alkaline batteries live in the kitchen junk drawer next to the flashlight. ' +
         'Rechargeable NiMH cells and the smart charger are kept in the top organizer bin so they are easy to grab during a power outage.';
 
-      // Turn 1: assistant turn with thinking, two SemanticSearch calls, and one regular ReadPage tool.
+      // Turn 1: assistant turn with thinking, harness-injected memories (2 chunks),
+      // a model-initiated SemanticSearch tool call, and a regular ReadPage tool call.
       const reply1Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
         data: {
           page: testPage,
@@ -324,7 +325,7 @@ test.describe('Chat Panel', () => {
         data: {
           page: testPage,
           messageId: msg1Id,
-          toolCallId: 'tc-sem-1',
+          toolCallId: 'tc-sem-model-1',
           title: 'mcp',
           status: 'completed',
           kind: 'other',
@@ -343,9 +344,9 @@ test.describe('Chat Panel', () => {
         },
       });
 
-      const call1 = {
-        toolCallId: 'tc-sem-1',
-        toolName: 'api_v1_SearchService_SemanticSearch',
+      const harnessCall = {
+        toolCallId: 'harness-memory-turn-1',
+        toolName: 'harness_semantic_search',
         query: 'where are spare batteries stored',
         indexReady: true,
         results: [
@@ -353,26 +354,18 @@ test.describe('Chat Panel', () => {
             rank: 1,
             identifier: 'household_batteries',
             title: 'Household Batteries',
-            score: 0.874,
+            score: 14.874,
             chunkText: longChunk,
             headingPath: ['Storage', 'Batteries'],
             headingSlug: 'batteries',
             chunkOrdinal: 0,
             chunkCount: 2,
           },
-        ],
-      };
-      const call2 = {
-        toolCallId: 'tc-sem-2',
-        toolName: 'api_v1_SearchService_SemanticSearch',
-        query: 'spare 9V smoke detector batteries',
-        indexReady: true,
-        results: [
           {
-            rank: 1,
+            rank: 2,
             identifier: 'garage_organizer',
             title: 'Garage Organizer',
-            score: 0.612,
+            score: 11.612,
             chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
             headingPath: ['Garage', 'West Shelf'],
             headingSlug: 'west-shelf',
@@ -382,66 +375,104 @@ test.describe('Chat Panel', () => {
         ],
       };
 
-      // Emit first snapshot, then cumulative second snapshot with both searches.
       const mem1Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
-        data: { page: testPage, messageId: msg1Id, calls: [call1] },
+        data: { page: testPage, messageId: msg1Id, calls: [harnessCall] },
       });
       expect(mem1Resp.ok()).toBe(true);
 
-      const mem2Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
-        data: { page: testPage, messageId: msg1Id, calls: [call1, call2] },
-      });
-      expect(mem2Resp.ok()).toBe(true);
-
-      // Turn 2: assistant turn with no SemanticSearch — must show no Memories disclosure.
+      // Turn 2: harness retrieval ran with 0 hits — must show "Memories (0 results)"
+      // so users can distinguish a zero-hit search from no injection.
       const reply2Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
         data: {
           page: testPage,
-          content: 'Sure thing, let me know if you need anything else.',
+          content: 'I found no prior wiki notes on that topic.',
         },
       });
       expect(reply2Resp.ok()).toBe(true);
       const reply2Body = (await reply2Resp.json()) as { messageId: string };
       const msg2Id = reply2Body.messageId;
 
+      const mem2Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
+        data: {
+          page: testPage,
+          messageId: msg2Id,
+          calls: [
+            {
+              toolCallId: 'harness-memory-turn-2',
+              toolName: 'harness_semantic_search',
+              query: 'obscure topic with no hits',
+              indexReady: true,
+              results: [],
+            },
+          ],
+        },
+      });
+      expect(mem2Resp.ok()).toBe(true);
+
+      // Turn 3: assistant turn with no Memories event — must render nothing.
+      const reply3Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
+        data: {
+          page: testPage,
+          content: 'Sure thing, let me know if you need anything else.',
+        },
+      });
+      expect(reply3Resp.ok()).toBe(true);
+      const reply3Body = (await reply3Resp.json()) as { messageId: string };
+      const msg3Id = reply3Body.messageId;
+
       const bubble1 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"]`);
       const bubble2 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg2Id}"]`);
+      const bubble3 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg3Id}"]`);
       await expect(bubble1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await expect(bubble2).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(bubble3).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
 
-      // Turn 1 disclosure exists, starts collapsed, and shows accumulated counts.
-      const disclosure = bubble1.locator('.memories-disclosure');
-      await expect(disclosure).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      await expect(disclosure).not.toHaveAttribute('open', '');
-      await expect(disclosure.locator('.memories-label')).toContainText('Memories (2 searches · 2 results)');
+      // Turn 1 disclosure exists, starts collapsed, and shows injected chunk count.
+      const disclosure1 = bubble1.locator('.memories-disclosure');
+      await expect(disclosure1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(disclosure1).not.toHaveAttribute('open', '');
+      await expect(disclosure1.locator('.memories-label')).toContainText('Memories (2 results)');
 
-      // Generic tool pill remains for ReadPage, while SemanticSearch is not duplicated.
-      await expect(bubble1.locator('.tool-call-pill')).toHaveCount(1);
-      await expect(bubble1.locator('.tool-call-pill')).toHaveAttribute('title', /ReadPage/);
+      // Model-initiated SemanticSearch stays visible as an ordinary tool pill alongside ReadPage.
+      await expect(bubble1.locator('.tool-call-pill')).toHaveCount(2);
+      await expect(bubble1.locator('.tool-call-pill').nth(0)).toHaveAttribute('title', /SemanticSearch/);
+      await expect(bubble1.locator('.tool-call-pill').nth(1)).toHaveAttribute('title', /ReadPage/);
 
-      // Turn 2 without searches renders nothing.
-      await expect(bubble2.locator('.memories-disclosure')).toHaveCount(0);
+      // Turn 2 zero-hit disclosure renders collapsed with 0 results and query preview.
+      const disclosure2 = bubble2.locator('.memories-disclosure');
+      await expect(disclosure2).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(disclosure2).not.toHaveAttribute('open', '');
+      await expect(disclosure2.locator('.memories-label')).toContainText('Memories (0 results)');
+      await expect(disclosure2.locator('.memories-preview')).toContainText('obscure topic with no hits');
 
-      // Expand disclosure and verify queries, provenance metadata, and verbatim chunk text.
-      await disclosure.locator('.memories-summary').click();
-      await expect(disclosure).toHaveAttribute('open', '');
-      await expect(disclosure.locator('.memory-call')).toHaveCount(2);
-      await expect(disclosure.locator('.memory-query').nth(0)).toHaveText('where are spare batteries stored');
-      await expect(disclosure.locator('.memory-query').nth(1)).toHaveText('spare 9V smoke detector batteries');
-      await expect(disclosure.locator('.memory-title').nth(0)).toHaveText('Household Batteries');
-      await expect(disclosure.locator('.memory-title').nth(0)).toHaveAttribute('href', '/household_batteries#batteries');
-      await expect(disclosure.locator('.memory-id').nth(0)).toHaveText('household_batteries');
-      await expect(disclosure.locator('.memory-score').nth(0)).toHaveText('score 0.874');
-      await expect(disclosure.locator('.memory-chunk').nth(0)).toHaveText(longChunk);
+      // Turn 3 without injection renders no Memories disclosure.
+      await expect(bubble3.locator('.memories-disclosure')).toHaveCount(0);
 
-      // Reload the page to confirm chatbuffer replay restores the Memories disclosure.
+      // Expand Turn 1 disclosure and verify query, provenance metadata, and verbatim chunk text.
+      await disclosure1.locator('.memories-summary').click();
+      await expect(disclosure1).toHaveAttribute('open', '');
+      await expect(disclosure1.locator('.memory-call')).toHaveCount(1);
+      await expect(disclosure1.locator('.memory-query').nth(0)).toHaveText('where are spare batteries stored');
+      await expect(disclosure1.locator('.memory-title').nth(0)).toHaveText('Household Batteries');
+      await expect(disclosure1.locator('.memory-title').nth(0)).toHaveAttribute('href', '/household_batteries#batteries');
+      await expect(disclosure1.locator('.memory-id').nth(0)).toHaveText('household_batteries');
+      await expect(disclosure1.locator('.memory-score').nth(0)).toHaveText('score 14.874');
+      await expect(disclosure1.locator('.memory-chunk').nth(0)).toHaveText(longChunk);
+
+      // Reload the page to confirm chatbuffer replay restores both hits and zero-hit disclosures.
       await page.reload();
       await expect(page.locator('#rendered')).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
       await expect(page.locator('page-chat-panel .panel.open')).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      const replayedDisclosure = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"] .memories-disclosure`);
-      await expect(replayedDisclosure).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      await expect(replayedDisclosure).not.toHaveAttribute('open', '');
-      await expect(replayedDisclosure.locator('.memories-label')).toContainText('Memories (2 searches · 2 results)');
+      const replayedDisclosure1 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"] .memories-disclosure`);
+      await expect(replayedDisclosure1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(replayedDisclosure1).not.toHaveAttribute('open', '');
+      await expect(replayedDisclosure1.locator('.memories-label')).toContainText('Memories (2 results)');
+
+      const replayedDisclosure2 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg2Id}"] .memories-disclosure`);
+      await expect(replayedDisclosure2).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(replayedDisclosure2.locator('.memories-label')).toContainText('Memories (0 results)');
+
+      await expect(page.locator(`page-chat-panel chat-message-bubble[message-id="${msg3Id}"] .memories-disclosure`)).toHaveCount(0);
     });
   });
 });
