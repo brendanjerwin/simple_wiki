@@ -1653,20 +1653,10 @@ func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID str
 		MessageId: msgID,
 		Calls:     memorySearchCallsToProto(calls),
 	}
-	err := retryWithBudget(
-		ctx,
-		func(attemptCtx context.Context) error {
-			_, callErr := c.chatClient.SendMemoriesNotification(attemptCtx, req)
-			return callErr
-		},
-		defaultMemoriesNotifyAttemptTimeout,
-		defaultMemoriesNotifyOverallDeadline,
-		defaultMemoriesNotifyBaseBackoff,
-		defaultMemoriesNotifyMaxBackoff,
-		defaultMemoriesNotifyMaxAttempts,
-		nil,
-		nil,
-	)
+	err := memoriesNotifyRetryBudget.run(ctx, func(attemptCtx context.Context) error {
+		_, callErr := c.chatClient.SendMemoriesNotification(attemptCtx, req)
+		return callErr
+	})
 	if err != nil {
 		slog.Error("failed to send memories notification", logKeyPage, c.page, "message_id", msgID, "call_count", len(calls), logKeyError, err)
 	}

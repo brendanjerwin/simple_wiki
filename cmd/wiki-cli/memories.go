@@ -212,19 +212,7 @@ func retrieveHarnessMemories(
 		maxChunksPerPage = defaultHarnessMemoryMaxChunksPerPage
 	}
 	if runRetry == nil {
-		runRetry = func(ctx context.Context, fn func(context.Context) error) error {
-			return retryWithBudget(
-				ctx,
-				fn,
-				defaultHarnessMemoryAttemptTimeout,
-				defaultHarnessMemoryOverallDeadline,
-				defaultHarnessMemoryBaseBackoff,
-				defaultHarnessMemoryMaxBackoff,
-				defaultHarnessMemoryMaxAttempts,
-				nil,
-				nil,
-			)
-		}
+		runRetry = harnessMemoryRetryBudget.run
 	}
 
 	req := &apiv1.SemanticSearchRequest{
@@ -380,19 +368,51 @@ func retryTerminalError(parentCtx, overallCtx context.Context, err error) (bool,
 	return false, nil
 }
 
-// retryWithBudget invokes sendFn with an explicit per-attempt timeout, an
-// overall deadline, and exponential-backoff retries with equal jitter.
-func retryWithBudget(
+// retryBudget defines the explicit per-attempt timeout, overall deadline, and
+// exponential-backoff schedule for a bounded transient-retry operation.
+type retryBudget struct {
+	attemptTimeout  time.Duration
+	overallDeadline time.Duration
+	baseBackoff     time.Duration
+	maxBackoff      time.Duration
+	maxAttempts     int
+}
+
+var (
+	harnessMemoryRetryBudget = retryBudget{
+		attemptTimeout:  defaultHarnessMemoryAttemptTimeout,
+		overallDeadline: defaultHarnessMemoryOverallDeadline,
+		baseBackoff:     defaultHarnessMemoryBaseBackoff,
+		maxBackoff:      defaultHarnessMemoryMaxBackoff,
+		maxAttempts:     defaultHarnessMemoryMaxAttempts,
+	}
+
+	memoriesNotifyRetryBudget = retryBudget{
+		attemptTimeout:  defaultMemoriesNotifyAttemptTimeout,
+		overallDeadline: defaultMemoriesNotifyOverallDeadline,
+		baseBackoff:     defaultMemoriesNotifyBaseBackoff,
+		maxBackoff:      defaultMemoriesNotifyMaxBackoff,
+		maxAttempts:     defaultMemoriesNotifyMaxAttempts,
+	}
+)
+
+// run invokes sendFn under this retry budget using default jitter and sleep.
+func (b retryBudget) run(parentCtx context.Context, sendFn func(context.Context) error) error {
+	return b.runWithHooks(parentCtx, sendFn, rand.Float64, defaultSleepWithContext)
+}
+
+// runWithHooks invokes sendFn with an explicit per-attempt timeout, an overall
+// deadline, and exponential-backoff retries with equal jitter.
+func (b retryBudget) runWithHooks(
 	parentCtx context.Context,
 	sendFn func(context.Context) error,
-	attemptTimeout, overallDeadline, baseBackoff, maxBackoff time.Duration,
-	maxAttempts int,
 	jitterFn func() float64,
 	sleepFn func(context.Context, time.Duration) error,
 ) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	maxAttempts := b.maxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = 1
 	}
@@ -403,11 +423,11 @@ func retryWithBudget(
 		sleepFn = defaultSleepWithContext
 	}
 
-	overallCtx, overallCancel := context.WithTimeout(parentCtx, overallDeadline)
+	overallCtx, overallCancel := context.WithTimeout(parentCtx, b.overallDeadline)
 	defer overallCancel()
 
 	var lastErr error
-	backoff := baseBackoff
+	backoff := b.baseBackoff
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if overallCtx.Err() != nil {
 			if lastErr != nil {
@@ -416,7 +436,7 @@ func retryWithBudget(
 			return overallCtx.Err()
 		}
 
-		attemptCtx, attemptCancel := context.WithTimeout(overallCtx, attemptTimeout)
+		attemptCtx, attemptCancel := context.WithTimeout(overallCtx, b.attemptTimeout)
 		err := sendFn(attemptCtx)
 		attemptCancel()
 		if err == nil {
@@ -438,8 +458,8 @@ func retryWithBudget(
 			return sleepErr
 		}
 		backoff *= 2
-		if maxBackoff > 0 && backoff > maxBackoff {
-			backoff = maxBackoff
+		if b.maxBackoff > 0 && backoff > b.maxBackoff {
+			backoff = b.maxBackoff
 		}
 	}
 	return lastErr

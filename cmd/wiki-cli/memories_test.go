@@ -396,15 +396,17 @@ var _ = Describe("Harness memory retrieval", func() {
 						}, nil
 					},
 				}
+				fastBudget := retryBudget{
+					attemptTimeout:  50 * time.Millisecond,
+					overallDeadline: 500 * time.Millisecond,
+					baseBackoff:     10 * time.Millisecond,
+					maxBackoff:      50 * time.Millisecond,
+					maxAttempts:     2,
+				}
 				fastRetry := func(ctx context.Context, fn func(context.Context) error) error {
-					return retryWithBudget(
+					return fastBudget.runWithHooks(
 						ctx,
 						fn,
-						50*time.Millisecond,
-						500*time.Millisecond,
-						10*time.Millisecond,
-						50*time.Millisecond,
-						2,
 						func() float64 { return 0.5 },
 						func(_ context.Context, d time.Duration) error {
 							sleeps = append(sleeps, d)
@@ -451,15 +453,17 @@ var _ = Describe("Harness memory retrieval", func() {
 						return nil, connect.NewError(connect.CodeFailedPrecondition, "semantic search is disabled")
 					},
 				}
+				fastBudget := retryBudget{
+					attemptTimeout:  50 * time.Millisecond,
+					overallDeadline: 500 * time.Millisecond,
+					baseBackoff:     10 * time.Millisecond,
+					maxBackoff:      50 * time.Millisecond,
+					maxAttempts:     2,
+				}
 				fastRetry := func(ctx context.Context, fn func(context.Context) error) error {
-					return retryWithBudget(
+					return fastBudget.runWithHooks(
 						ctx,
 						fn,
-						50*time.Millisecond,
-						500*time.Millisecond,
-						10*time.Millisecond,
-						50*time.Millisecond,
-						2,
 						func() float64 { return 0.5 },
 						func(_ context.Context, _ time.Duration) error { return nil },
 					)
@@ -506,18 +510,15 @@ var _ = Describe("Harness memory retrieval", func() {
 						return nil, ctx.Err()
 					},
 				}
+				tightBudget := retryBudget{
+					attemptTimeout:  25 * time.Millisecond,
+					overallDeadline: 40 * time.Millisecond,
+					baseBackoff:     50 * time.Millisecond,
+					maxBackoff:      100 * time.Millisecond,
+					maxAttempts:     2,
+				}
 				tightRetry := func(ctx context.Context, fn func(context.Context) error) error {
-					return retryWithBudget(
-						ctx,
-						fn,
-						25*time.Millisecond,
-						40*time.Millisecond,
-						50*time.Millisecond,
-						100*time.Millisecond,
-						2,
-						func() float64 { return 1.0 },
-						nil,
-					)
+					return tightBudget.runWithHooks(ctx, fn, func() float64 { return 1.0 }, nil)
 				}
 				injection = retrieveHarnessMemories(
 					context.Background(),
@@ -546,7 +547,7 @@ var _ = Describe("Harness memory retrieval", func() {
 		})
 	})
 
-	Describe("retryWithBudget", func() {
+	Describe("retryBudget", func() {
 		When("a transient error occurs twice before succeeding", func() {
 			var (
 				attempts    int
@@ -559,7 +560,14 @@ var _ = Describe("Harness memory retrieval", func() {
 				attempts = 0
 				sleeps = nil
 				sawDeadline = nil
-				err = retryWithBudget(
+				budget := retryBudget{
+					attemptTimeout:  50 * time.Millisecond,
+					overallDeadline: 500 * time.Millisecond,
+					baseBackoff:     10 * time.Millisecond,
+					maxBackoff:      100 * time.Millisecond,
+					maxAttempts:     4,
+				}
+				err = budget.runWithHooks(
 					context.Background(),
 					func(attemptCtx context.Context) error {
 						attempts++
@@ -570,11 +578,6 @@ var _ = Describe("Harness memory retrieval", func() {
 						}
 						return nil
 					},
-					50*time.Millisecond,
-					500*time.Millisecond,
-					10*time.Millisecond,
-					100*time.Millisecond,
-					4,
 					func() float64 { return 0.5 },
 					func(_ context.Context, d time.Duration) error {
 						sleeps = append(sleeps, d)
@@ -607,17 +610,19 @@ var _ = Describe("Harness memory retrieval", func() {
 
 			BeforeEach(func() {
 				attempts = 0
-				err = retryWithBudget(
+				budget := retryBudget{
+					attemptTimeout:  50 * time.Millisecond,
+					overallDeadline: 500 * time.Millisecond,
+					baseBackoff:     10 * time.Millisecond,
+					maxBackoff:      100 * time.Millisecond,
+					maxAttempts:     4,
+				}
+				err = budget.runWithHooks(
 					context.Background(),
 					func(_ context.Context) error {
 						attempts++
 						return connect.NewError(connect.CodeInvalidArgument, "bad page")
 					},
-					50*time.Millisecond,
-					500*time.Millisecond,
-					10*time.Millisecond,
-					100*time.Millisecond,
-					4,
 					func() float64 { return 0.5 },
 					func(_ context.Context, _ time.Duration) error { return nil },
 				)
@@ -637,18 +642,20 @@ var _ = Describe("Harness memory retrieval", func() {
 
 			BeforeEach(func() {
 				attempts = 0
-				err = retryWithBudget(
+				budget := retryBudget{
+					attemptTimeout:  20 * time.Millisecond,
+					overallDeadline: 35 * time.Millisecond,
+					baseBackoff:     50 * time.Millisecond,
+					maxBackoff:      100 * time.Millisecond,
+					maxAttempts:     5,
+				}
+				err = budget.runWithHooks(
 					context.Background(),
 					func(attemptCtx context.Context) error {
 						attempts++
 						<-attemptCtx.Done()
 						return attemptCtx.Err()
 					},
-					20*time.Millisecond,
-					35*time.Millisecond,
-					50*time.Millisecond,
-					100*time.Millisecond,
-					5,
 					func() float64 { return 1.0 },
 					func(ctx context.Context, d time.Duration) error {
 						timer := time.NewTimer(d)
@@ -679,17 +686,19 @@ var _ = Describe("Harness memory retrieval", func() {
 				attempts = 0
 				canceledCtx, cancel := context.WithCancel(context.Background())
 				cancel()
-				err = retryWithBudget(
+				budget := retryBudget{
+					attemptTimeout:  50 * time.Millisecond,
+					overallDeadline: 500 * time.Millisecond,
+					baseBackoff:     10 * time.Millisecond,
+					maxBackoff:      100 * time.Millisecond,
+					maxAttempts:     4,
+				}
+				err = budget.runWithHooks(
 					canceledCtx,
 					func(_ context.Context) error {
 						attempts++
 						return nil
 					},
-					50*time.Millisecond,
-					500*time.Millisecond,
-					10*time.Millisecond,
-					100*time.Millisecond,
-					4,
 					func() float64 { return 0.5 },
 					func(_ context.Context, _ time.Duration) error { return nil },
 				)
