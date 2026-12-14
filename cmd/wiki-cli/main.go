@@ -101,7 +101,7 @@ func main() {
 // for it. The cost is one HTTP round-trip at startup which is acceptable
 // for a daemon that runs for hours or days.
 func shouldSkipVersionCheck(firstArg string) bool {
-	return firstArg == "mcp"
+	return firstArg == "mcp" || firstArg == "acp-adapter"
 }
 
 // attemptSelfUpdateAndReExec tries to bring this binary up to the running
@@ -366,6 +366,7 @@ describe that type too to see its nested structure.`,
 		buildVerifyScheduleFiredCommand(urlFlag),
 		buildMCPCommand(urlFlag),
 		buildPoolCommand(urlFlag),
+		buildACPAdapterCommand(urlFlag),
 		buildChecklistCommand(urlFlag),
 	}
 }
