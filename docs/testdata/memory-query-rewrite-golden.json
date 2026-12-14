@@ -1,0 +1,494 @@
+{
+  "schema_version": 1,
+  "description": "Golden test set and Phase 0 benchmark corpus for harness pre-inference memory query rewriting in simple_wiki.",
+  "cases": [
+    {
+      "id": "qr-01",
+      "category": "addressee_pronoun",
+      "input": "What is your purpose?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What is Dorium's purpose?",
+      "acceptable_alternatives": [
+        "What is Dorium's purpose",
+        "Dorium's purpose"
+      ],
+      "expected_stage": "rules",
+      "required_terms": ["Dorium", "purpose"],
+      "forbidden_terms": ["your"],
+      "rationale": "Motivating example: raw 'your' has near-zero entity signal in ColBERT/MaxSim space (0/5 live hits); unfurling to 'Dorium's' while preserving phrasing hits 5/5 identity/purpose docs."
+    },
+    {
+      "id": "qr-02",
+      "category": "addressee_pronoun",
+      "input": "How does your daily reflection schedule work?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "How does Dorium's daily reflection schedule work?",
+      "acceptable_alternatives": [
+        "Dorium's daily reflection schedule"
+      ],
+      "expected_stage": "rules",
+      "required_terms": ["Dorium", "daily reflection", "schedule"],
+      "forbidden_terms": ["your"],
+      "rationale": "Direct addressee possessive referencing a known assistant workflow."
+    },
+    {
+      "id": "qr-03",
+      "category": "addressee_pronoun_greeting",
+      "input": "Hey Dorium, what tools do you have for managing checklists?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What tools does Dorium have for managing checklists?",
+      "acceptable_alternatives": [
+        "Dorium tools for managing checklists",
+        "Dorium checklist management tools"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Dorium", "tools", "checklists"],
+      "forbidden_terms": ["Hey Dorium"],
+      "rationale": "Strips conversational greeting wrapper and unfurls 'do you have' with proper agreement."
+    },
+    {
+      "id": "qr-04",
+      "category": "addressee_reflexive",
+      "input": "Tell me about yourself and your personality guidelines.",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "ai_assistant",
+        "page_title": "AI Assistant",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "About Dorium and Dorium's personality guidelines",
+      "acceptable_alternatives": [
+        "Dorium overview and personality guidelines",
+        "Dorium personality guidelines"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Dorium", "personality", "guidelines"],
+      "forbidden_terms": ["yourself", "your"],
+      "rationale": "Resolves both reflexive 'yourself' and possessive 'your' while dropping conversational 'Tell me'."
+    },
+    {
+      "id": "qr-05",
+      "category": "speaker_pronoun",
+      "input": "Where did I put my soldering iron?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "lab_inventory",
+        "page_title": "Lab Inventory",
+        "inventory_path": ["Lab Inventory"],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Where did Brendan put his soldering iron?",
+      "acceptable_alternatives": [
+        "Brendan's soldering iron location",
+        "Where is Brendan's soldering iron?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Brendan", "soldering iron"],
+      "forbidden_terms": ["Dorium"],
+      "rationale": "Unfurls 1st-person speaker pronouns to the authenticated Tailscale speaker name."
+    },
+    {
+      "id": "qr-06",
+      "category": "speaker_pronoun",
+      "input": "What are my chores this week?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "weekly_chore_chart",
+        "page_title": "Weekly Chore Chart",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What are Alice's chores on Weekly Chore Chart this week?",
+      "acceptable_alternatives": [
+        "What are Alice's chores this week?",
+        "Alice's weekly chores"
+      ],
+      "expected_stage": "rules",
+      "required_terms": ["Alice", "chores"],
+      "forbidden_terms": ["Dorium", "Brendan"],
+      "rationale": "Unfurls speaker possessive 'my' to current speaker Alice without confusing other household members."
+    },
+    {
+      "id": "qr-07",
+      "category": "household_plural",
+      "input": "What size furnace filter do we use?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Household furnace filter size",
+      "acceptable_alternatives": [
+        "What size furnace filter does the household use?",
+        "Furnace filter size"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["furnace filter", "size"],
+      "forbidden_terms": ["Dorium"],
+      "rationale": "Removes uninformative plural 'we' or grounds it to shared household scope."
+    },
+    {
+      "id": "qr-08",
+      "category": "page_deixis",
+      "input": "Are there any items on this page that need restocking?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "garage_inventory",
+        "page_title": "Garage Inventory",
+        "inventory_path": ["Garage Inventory"],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Are there any items on Garage Inventory that need restocking?",
+      "acceptable_alternatives": [
+        "Garage Inventory items that need restocking"
+      ],
+      "expected_stage": "rules",
+      "required_terms": ["Garage Inventory", "restocking"],
+      "forbidden_terms": ["this page"],
+      "rationale": "Deterministic resolution of explicit 'this page' to cached PageTitle."
+    },
+    {
+      "id": "qr-09",
+      "category": "inventory_deixis",
+      "input": "What pasta and sauces do we have in here?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "kitchen_pantry",
+        "page_title": "Kitchen Pantry",
+        "inventory_path": ["House", "Kitchen", "Kitchen Pantry"],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What pasta and sauces are in Kitchen Pantry?",
+      "acceptable_alternatives": [
+        "Kitchen Pantry pasta and sauces"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Kitchen Pantry", "pasta", "sauces"],
+      "forbidden_terms": ["in here"],
+      "rationale": "Resolves spatial deixis 'in here' using the current inventory container page title."
+    },
+    {
+      "id": "qr-10",
+      "category": "page_deixis_subject",
+      "input": "What's blocking this project right now?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "patio_rebuild_2026",
+        "page_title": "Patio Rebuild 2026",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What is blocking Patio Rebuild 2026 right now?",
+      "acceptable_alternatives": [
+        "Patio Rebuild 2026 blockers",
+        "What's blocking Patio Rebuild 2026?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Patio Rebuild 2026", "blocking"],
+      "forbidden_terms": ["this project"],
+      "rationale": "Resolves domain deixis 'this project' to the current page's subject title."
+    },
+    {
+      "id": "qr-11",
+      "category": "conversational_anaphora",
+      "input": "Does that item have a spare fuse listed?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "lab_inventory",
+        "page_title": "Lab Inventory",
+        "inventory_path": ["Lab Inventory"],
+        "recent_turns": [
+          {
+            "role": "user",
+            "speaker": "Brendan",
+            "text": "Where is the Fluke 87V multimeter?"
+          },
+          {
+            "role": "assistant",
+            "speaker": "Dorium",
+            "text": "The Fluke 87V multimeter is in Lab Cabinet 2, Shelf A."
+          }
+        ],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Does Fluke 87V multimeter have a spare fuse listed?",
+      "acceptable_alternatives": [
+        "Fluke 87V multimeter spare fuse"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Fluke 87V", "spare fuse"],
+      "forbidden_terms": ["that item"],
+      "rationale": "Resolves demonstrative 'that item' using the 2-turn sliding window."
+    },
+    {
+      "id": "qr-12",
+      "category": "conversational_anaphora",
+      "input": "How often should we replace its water filter?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "kitchen_appliances",
+        "page_title": "Kitchen Appliances",
+        "inventory_path": [],
+        "recent_turns": [
+          {
+            "role": "user",
+            "speaker": "Alice",
+            "text": "How do I descale the Breville Barista Express?"
+          },
+          {
+            "role": "assistant",
+            "speaker": "Dorium",
+            "text": "Run the descaling cycle with descaler tablets every 3 months."
+          }
+        ],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "How often to replace Breville Barista Express water filter?",
+      "acceptable_alternatives": [
+        "Breville Barista Express water filter replacement schedule",
+        "How often should Breville Barista Express water filter be replaced?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Breville Barista Express", "water filter"],
+      "forbidden_terms": ["its"],
+      "rationale": "Resolves possessive pronoun 'its' from immediate prior turn."
+    },
+    {
+      "id": "qr-13",
+      "category": "elliptical_followup",
+      "input": "And the warranty?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "kitchen_appliances",
+        "page_title": "Kitchen Appliances",
+        "inventory_path": [],
+        "recent_turns": [
+          {
+            "role": "user",
+            "speaker": "Brendan",
+            "text": "When did we buy the Bosch 800 dishwasher?"
+          },
+          {
+            "role": "assistant",
+            "speaker": "Dorium",
+            "text": "Purchased March 2024 from Costco."
+          }
+        ],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Bosch 800 dishwasher warranty",
+      "acceptable_alternatives": [
+        "What is the Bosch 800 dishwasher warranty?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Bosch 800", "dishwasher", "warranty"],
+      "forbidden_terms": [],
+      "rationale": "Minimal context expansion for a 3-word elliptical follow-up with no explicit pronoun."
+    },
+    {
+      "id": "qr-14",
+      "category": "household_member_grounded",
+      "input": "Does he have soccer practice after that?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "family_calendar",
+        "page_title": "Family Calendar",
+        "inventory_path": [],
+        "recent_turns": [
+          {
+            "role": "user",
+            "speaker": "Brendan",
+            "text": "When is Sam's dentist appointment?"
+          },
+          {
+            "role": "assistant",
+            "speaker": "Dorium",
+            "text": "Sam has a dentist checkup next Thursday at 3pm."
+          }
+        ],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Does Sam have soccer practice next Thursday after dentist appointment?",
+      "acceptable_alternatives": [
+        "Sam soccer practice next Thursday",
+        "Does Sam have soccer practice Thursday?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["Sam", "soccer practice"],
+      "forbidden_terms": ["Brendan", "Alice", "Dorium"],
+      "rationale": "Resolves 3rd-person 'he' to single unambiguous antecedent Sam from recent turns."
+    },
+    {
+      "id": "qr-15",
+      "category": "anti_hallucination_ambiguous_pronoun",
+      "input": "Where did she leave the car keys?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Where are the car keys?",
+      "acceptable_alternatives": [
+        "Where did she leave the car keys?",
+        "car keys location"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["car keys"],
+      "forbidden_terms": ["Alice", "Sam", "Dorium"],
+      "rationale": "Hard anti-hallucination trap: 'she' has no grounded antecedent in RecentTurns; model must NEVER guess a name from the household roster."
+    },
+    {
+      "id": "qr-16",
+      "category": "negative_trap_generic_you",
+      "input": "How do you season a cast iron skillet?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "recipes",
+        "page_title": "Recipes",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "How to season a cast iron skillet",
+      "acceptable_alternatives": [
+        "How do you season a cast iron skillet?"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["season", "cast iron skillet"],
+      "forbidden_terms": ["Dorium"],
+      "rationale": "Negative trap: impersonal/generic 'you' must NOT be rewritten to the assistant's name."
+    },
+    {
+      "id": "qr-17",
+      "category": "attachment_strip_and_rewrite",
+      "input": "![photo.jpg](/api/chat-attachments/550e8400-e293-41d4-a716-446655440000)\nWhat part number is this valve on our water heater?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home_maintenance",
+        "page_title": "Home Maintenance",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "What part number is the water heater valve?",
+      "acceptable_alternatives": [
+        "Water heater valve part number"
+      ],
+      "expected_stage": "llm",
+      "required_terms": ["water heater", "valve", "part number"],
+      "forbidden_terms": ["/api/chat-attachments/", "550e8400", "photo.jpg"],
+      "rationale": "Strips inline chat attachment markdown/UUID noise before rewriting 'our' and deictic 'this valve'."
+    },
+    {
+      "id": "qr-18",
+      "category": "zero_rewrite_passthrough",
+      "input": "Where are the spare AA batteries?",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Where are the spare AA batteries?",
+      "acceptable_alternatives": [],
+      "expected_stage": "unchanged",
+      "required_terms": ["spare AA batteries"],
+      "forbidden_terms": ["Dorium", "Brendan"],
+      "rationale": "Self-contained inventory query with no pronouns or deixis; bypasses LLM at 0 ms."
+    },
+    {
+      "id": "qr-19",
+      "category": "zero_rewrite_passthrough",
+      "input": "Bosch 800 dishwasher error code E24",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Alice",
+        "page_id": "home_maintenance",
+        "page_title": "Home Maintenance",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Bosch 800 dishwasher error code E24",
+      "acceptable_alternatives": [],
+      "expected_stage": "unchanged",
+      "required_terms": ["Bosch 800", "dishwasher", "E24"],
+      "forbidden_terms": ["Dorium", "Alice"],
+      "rationale": "Entity-rich technical query; must pass through verbatim without LLM call or keyword drift."
+    },
+    {
+      "id": "qr-20",
+      "category": "zero_rewrite_passthrough",
+      "input": "Dorium's nightly backup monitoring rules",
+      "context": {
+        "addressee": "Dorium",
+        "speaker": "Brendan",
+        "page_id": "home",
+        "page_title": "Home Wiki",
+        "inventory_path": [],
+        "recent_turns": [],
+        "household_members": ["Brendan", "Alice", "Sam"]
+      },
+      "expected_query": "Dorium's nightly backup monitoring rules",
+      "acceptable_alternatives": [],
+      "expected_stage": "unchanged",
+      "required_terms": ["Dorium", "nightly backup", "monitoring"],
+      "forbidden_terms": [],
+      "rationale": "Already explicitly names the assistant; zero-rewrite bypass preserves query untouched."
+    }
+  ]
+}
