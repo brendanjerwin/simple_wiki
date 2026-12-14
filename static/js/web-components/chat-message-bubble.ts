@@ -3,7 +3,7 @@ import { property, state } from 'lit/decorators.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { colorCSS, typographyCSS } from './shared-styles.js';
 import { Sender } from '../gen/api/v1/chat_pb.js';
-import type { ToolCallState, PlanEntryState, BackgroundTaskState, MemorySearchCallState, MemorySearchResultState } from './page-chat-panel.js';
+import type { ToolCallState, PlanEntryState, BackgroundTaskState, InjectedMemoriesState, InjectedMemoryChunkState } from './page-chat-panel.js';
 export interface ReactionGroup {
  emoji: string;
  reactors: string[];
@@ -291,7 +291,7 @@ export class ChatMessageBubble extends LitElement {
         margin-bottom: 0;
       }
 
-      /* Collapsible per-turn SemanticSearch memories disclosure */
+      /* Collapsible per-turn harness-injected memories disclosure */
       .memories-disclosure {
         margin-bottom: 6px;
         border-left: 2px solid var(--color-border-default);
@@ -338,13 +338,13 @@ export class ChatMessageBubble extends LitElement {
         margin-bottom: 10px;
       }
 
-      .memory-call {
+      .memories-payload {
         display: flex;
         flex-direction: column;
         gap: 6px;
       }
 
-      .memory-call-header {
+      .memories-header {
         display: flex;
         align-items: center;
         gap: 6px;
@@ -398,7 +398,7 @@ export class ChatMessageBubble extends LitElement {
         font-size: 0.74rem;
       }
 
-      .memory-hit {
+      .memory-item {
         background: rgba(0, 0, 0, 0.18);
         border: 1px solid var(--color-border-subtle);
         border-radius: 6px;
@@ -408,7 +408,7 @@ export class ChatMessageBubble extends LitElement {
         gap: 5px;
       }
 
-      .memory-hit-meta {
+      .memory-item-meta {
         display: flex;
         align-items: center;
         gap: 5px;
@@ -693,7 +693,7 @@ export class ChatMessageBubble extends LitElement {
  declare plan: PlanEntryState[];
 
  @property({ attribute: false })
- declare memories: MemorySearchCallState[];
+ declare injectedMemories: InjectedMemoriesState | null;
  @state()
  private declare _nowMs: number;
 
@@ -718,7 +718,7 @@ export class ChatMessageBubble extends LitElement {
   this.reactions = [];
   this.toolCalls = [];
   this.plan = [];
-  this.memories = [];
+  this.injectedMemories = null;
   this._nowMs = Date.now();
   this._expandedToolCallIds = new Set();
   this.backgroundTask = null;
@@ -1145,112 +1145,109 @@ export class ChatMessageBubble extends LitElement {
    return cut.replace(/[\s([{"',;:–—-]+$/, '') + '…';
   }
 
-  private _memoriesSummaryLabel(calls: MemorySearchCallState[], totalHits: number, anyError: boolean): string {
-   const resultsWord = totalHits === 1 ? 'result' : 'results';
-   if (calls.length > 1) {
-    return `🧠 Memories (${calls.length} searches · ${totalHits} ${resultsWord})`;
-   }
-   if (anyError && totalHits === 0) {
+  private _memoriesSummaryLabel(memories: InjectedMemoriesState, hasError: boolean): string {
+   const count = memories.chunks.length;
+   if (hasError && count === 0) {
     return '🧠 Memories (error)';
    }
-   return `🧠 Memories (${totalHits} ${resultsWord})`;
+   if (count === 0) {
+    return '🧠 Memories (0 results)';
+   }
+   return `🧠 Memories (${count} injected)`;
   }
 
-  private _memoriesSummaryPreview(calls: MemorySearchCallState[], anyError: boolean): string {
+  private _memoriesSummaryPreview(memories: InjectedMemoriesState, hasError: boolean): string {
    const previewParts: string[] = [];
-   const firstCall = calls[0];
-   if (firstCall?.query) {
-    previewParts.push(`"${this._truncateMemoryPreview(firstCall.query, 40)}"`);
+   if (memories.query) {
+    previewParts.push(`"${this._truncateMemoryPreview(memories.query, 40)}"`);
    }
-   const firstHit = calls.flatMap((c) => c.results)[0];
-   if (firstHit) {
-    const hitTitle = firstHit.title || firstHit.identifier || 'result';
-    const snippet = this._truncateMemoryPreview(firstHit.chunkText, 55);
-    previewParts.push(`#${firstHit.rank} ${hitTitle}${snippet ? `: ${snippet}` : ''}`);
-   } else if (anyError) {
-    const errCall = calls.find((c) => c.error || c.isError);
-    if (errCall?.error) {
-     previewParts.push(this._truncateMemoryPreview(errCall.error, 60));
-    }
+   const firstChunk = memories.chunks[0];
+   if (firstChunk) {
+    const chunkTitle = firstChunk.title || firstChunk.identifier || 'memory';
+    const snippet = this._truncateMemoryPreview(firstChunk.chunkText, 55);
+    previewParts.push(`#${firstChunk.rank} ${chunkTitle}${snippet ? `: ${snippet}` : ''}`);
+   } else if (hasError && memories.error) {
+    previewParts.push(this._truncateMemoryPreview(memories.error, 60));
    }
    return previewParts.length > 0 ? ` — ${previewParts.join(' · ')}` : '';
   }
 
-  private _renderMemoryHit(hit: MemorySearchResultState) {
-   const titleText = hit.title || hit.identifier || '(untitled)';
+  private _renderInjectedMemoryChunk(chunk: InjectedMemoryChunkState) {
+   const titleText = chunk.title || chunk.identifier || '(untitled)';
    let pageHref = '';
-   if (hit.identifier) {
-    pageHref = hit.headingSlug
-     ? `/${encodeURIComponent(hit.identifier)}#${encodeURIComponent(hit.headingSlug)}`
-     : `/${encodeURIComponent(hit.identifier)}`;
+   if (chunk.identifier) {
+    pageHref = chunk.headingSlug
+     ? `/${encodeURIComponent(chunk.identifier)}#${encodeURIComponent(chunk.headingSlug)}`
+     : `/${encodeURIComponent(chunk.identifier)}`;
    }
-   const scoreText = Number.isFinite(hit.score) ? `score ${hit.score.toFixed(3)}` : '';
+   const scoreText = Number.isFinite(chunk.score) ? `score ${chunk.score.toFixed(3)}` : '';
 
    return html`
-      <div class="memory-hit">
-        <div class="memory-hit-meta">
-          <span class="memory-rank">#${hit.rank}</span>
+      <div class="memory-item">
+        <div class="memory-item-meta">
+          <span class="memory-rank">#${chunk.rank}</span>
           ${pageHref
      ? html`<a class="memory-title" href=${pageHref}>${titleText}</a>`
      : html`<span class="memory-title">${titleText}</span>`}
-          ${hit.identifier
-     ? html`<code class="memory-id">${hit.identifier}</code>`
+          ${chunk.identifier
+     ? html`<code class="memory-id">${chunk.identifier}</code>`
      : nothing}
-          ${hit.headingPath.length > 0
-     ? html`<span class="memory-path">${hit.headingPath.join(' › ')}</span>`
+          ${chunk.headingPath.length > 0
+     ? html`<span class="memory-path">${chunk.headingPath.join(' › ')}</span>`
      : nothing}
-          ${hit.chunkCount > 1
-     ? html`<span class="memory-chunk-pos">${hit.chunkOrdinal + 1}/${hit.chunkCount}</span>`
+          ${chunk.chunkCount > 1
+     ? html`<span class="memory-chunk-pos">${chunk.chunkOrdinal + 1}/${chunk.chunkCount}</span>`
      : nothing}
           ${scoreText
      ? html`<span class="memory-score">${scoreText}</span>`
      : nothing}
         </div>
-        <div class="memory-chunk">${hit.chunkText}</div>
+        <div class="memory-chunk">${chunk.chunkText}</div>
       </div>
     `;
   }
 
-  private _renderMemoryCall(call: MemorySearchCallState) {
-   const hits = call.results;
-   const hasError = call.isError || Boolean(call.error);
-   const countLabel = hasError && hits.length === 0
-    ? 'error'
-    : `${hits.length} ${hits.length === 1 ? 'result' : 'results'}`;
+  private _renderInjectedMemoriesPayload(memories: InjectedMemoriesState, hasError: boolean) {
+   const count = memories.chunks.length;
+   let countLabel = `${count} injected`;
+   if (hasError && count === 0) {
+    countLabel = 'error';
+   } else if (count === 0) {
+    countLabel = '0 results';
+   }
 
    return html`
-      <div class="memory-call">
-        <div class="memory-call-header">
-          <span>Query:</span>
-          <code class="memory-query">${call.query || '(empty query)'}</code>
+      <div class="memories-payload">
+        <div class="memories-header">
+          <span>Search query:</span>
+          <code class="memory-query">${memories.query || '(empty query)'}</code>
           <span class="memory-badge">${countLabel}</span>
-          ${call.indexReady === false
+          ${memories.indexReady === false
      ? html`<span class="memory-badge warn">index backfilling</span>`
      : nothing}
         </div>
-        ${this._renderMemoryCallBody(call, hasError)}
+        ${this._renderInjectedMemoriesBody(memories, hasError)}
       </div>
     `;
   }
 
-  private _renderMemoryCallBody(call: MemorySearchCallState, hasError: boolean) {
+  private _renderInjectedMemoriesBody(memories: InjectedMemoriesState, hasError: boolean) {
    if (hasError) {
-    return html`<div class="memory-error">${call.error || 'SemanticSearch failed'}</div>`;
+    return html`<div class="memory-error">${memories.error || 'Pre-inference search failed'}</div>`;
    }
-   if (call.results.length === 0) {
-    return html`<div class="memory-empty">No matching memory chunks returned.</div>`;
+   if (memories.chunks.length === 0) {
+    return html`<div class="memory-empty">Pre-inference search returned 0 results — no memories injected.</div>`;
    }
-   return call.results.map((hit) => this._renderMemoryHit(hit));
+   return memories.chunks.map((chunk) => this._renderInjectedMemoryChunk(chunk));
   }
 
   private _renderMemoriesDisclosure() {
-   if (!this.memories || this.memories.length === 0) return nothing;
+   if (!this.injectedMemories) return nothing;
 
-   const calls = this.memories;
-   const totalHits = calls.reduce((acc, c) => acc + c.results.length, 0);
-   const anyError = calls.some((c) => c.isError || Boolean(c.error));
-   const label = this._memoriesSummaryLabel(calls, totalHits, anyError);
-   const preview = this._memoriesSummaryPreview(calls, anyError);
+   const memories = this.injectedMemories;
+   const hasError = memories.isError || Boolean(memories.error);
+   const label = this._memoriesSummaryLabel(memories, hasError);
+   const preview = this._memoriesSummaryPreview(memories, hasError);
 
    return html`
       <details class="memories-disclosure">
@@ -1260,7 +1257,7 @@ export class ChatMessageBubble extends LitElement {
     : nothing}
         </summary>
         <div class="memories-body">
-          ${calls.map((call) => this._renderMemoryCall(call))}
+          ${this._renderInjectedMemoriesPayload(memories, hasError)}
         </div>
       </details>
     `;

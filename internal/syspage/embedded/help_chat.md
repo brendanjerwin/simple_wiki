@@ -90,20 +90,23 @@ As the assistant invokes tools, each one appears in the message it belongs to:
 - **Reasoning channel** — when an agent streams thinking/reasoning blocks, they
   are surfaced in a dedicated collapsible **💭 Reasoning** section above the
   final answer instead of cluttering the main message body.
-- **Memories injected disclosure** — before each interactive chat turn is sent
-  to the agent, the pool harness automatically runs `SearchService.SemanticSearch`
-  against the wiki using the user's message (top 5 chunks, max 2 per page, no
-  score cutoff) and injects any matches into the prompt as a delimited
-  `## Retrieved Wiki Memories (Automatically Injected)` block. A collapsed-by-default
-  **🧠 Memories** disclosure appears above the answer showing the exact payload
-  injected into that turn — query, result count, and every injected chunk's rank,
-  page title/link, page identifier, heading path, similarity score, and full
-  untruncated chunk text (never re-queried). When retrieval returns zero hits,
+- **Memories disclosure** — before each interactive chat turn is sent
+  to the agent, the pool harness automatically runs a pre-inference
+  `SearchService.SemanticSearch` against the wiki using the user's message (top
+  5 chunks, max 2 per page, no score cutoff) and inserts any matching chunks
+  into the prompt as a delimited `## Injected Wiki Memories` block. Those
+  inserted chunks — and only those chunks — are the turn's **memories**. A
+  collapsed-by-default **🧠 Memories** disclosure appears above the answer
+  showing the exact payload inserted into that turn — search query, injected
+  chunk count, and every injected chunk's rank, page title/link, page
+  identifier, heading path, similarity score, and full untruncated chunk text
+  (never re-queried). When the pre-inference search returns zero results,
   nothing is injected and the disclosure shows **Memories (0 results)** so you
-  can tell a zero-hit search apart from a turn with no retrieval; when retrieval
-  errors or times out, the turn still proceeds without a memory block and the
-  disclosure shows **Memories (error)**. Any `SemanticSearch` calls the agent
-  decides to make on its own remain ordinary tool calls in the tool-call row.
+  can tell a zero-hit search apart from a turn with no injection; when the
+  search errors or times out, the turn still proceeds without a memory block and
+  the disclosure shows **Memories (error)**. Any `SemanticSearch` tool calls the
+  agent chooses to invoke itself are ordinary searches rendered in the tool-call
+  row — never memories.
 - **Live agent state drawer** — when the page has persisted memory in
   `agent.chat_context` (goals, pending items, conversation summary, or key
   context), a **State** pill appears in the chat panel header to inspect it on
@@ -163,17 +166,18 @@ page. Any agent driven through the wiki pool surfaces them automatically:
 - ACP `plan` notifications are forwarded as a structured plan attached to the
   current assistant message — not flattened into the message text — so the UI can
   render the live checklist above.
-- Before forwarding each interactive user message, the pool daemon runs
-  `SearchService.SemanticSearch` with the user's message (`limit=5`,
-  `max_chunks_per_page=2`, no score threshold, bounded by a 3s per-attempt /
-  5s overall deadline with at most 1 retry for transient errors), injects any
-  matching chunks into the prompt under `## Retrieved Wiki Memories
-  (Automatically Injected)` (separated from the session-start `## Your Restored
-  Memory` frontmatter snapshot), and attaches the exact same payload (or its
-  zero-hit / error record) to the assistant message via
-  `SendMemoriesNotification` for live streaming and chatbuffer replay. Scheduled
+- Before forwarding each interactive user message, the pool daemon runs a
+  pre-inference `SearchService.SemanticSearch` with the user's message
+  (`limit=5`, `max_chunks_per_page=2`, no score threshold, bounded by a 3s
+  per-attempt / 5s overall deadline with at most 1 retry for transient errors),
+  inserts any matching chunks into the prompt under `## Injected Wiki Memories`
+  (separated from the session-start `## Your Restored Memory` frontmatter
+  snapshot), and attaches the exact same inserted payload (or its zero-hit /
+  error record) to the assistant message via `SendInjectedMemoriesNotification`
+  for live streaming (`ChatInjectedMemories`) and chatbuffer replay. Scheduled
   turns and A2A tasks do not go through interactive chat injection, and
-  model-initiated `SemanticSearch` tool calls remain ordinary tool calls.
+  model-initiated `SemanticSearch` tool calls remain ordinary tool calls (never
+  memories).
 
 ACP has no concept of sub-agents; an agent's own delegated work appears in the
 stream as ordinary tool calls, rendered like any other.

@@ -51,9 +51,9 @@ const (
 	// ChatServiceSendPlanNotificationProcedure is the procedure name of the ChatService's
 	// SendPlanNotification RPC.
 	ChatServiceSendPlanNotificationProcedure = "/api.v1.ChatService/SendPlanNotification"
-	// ChatServiceSendMemoriesNotificationProcedure is the procedure name of the ChatService's
-	// SendMemoriesNotification RPC.
-	ChatServiceSendMemoriesNotificationProcedure = "/api.v1.ChatService/SendMemoriesNotification"
+	// ChatServiceSendInjectedMemoriesNotificationProcedure is the procedure name of the ChatService's
+	// SendInjectedMemoriesNotification RPC.
+	ChatServiceSendInjectedMemoriesNotificationProcedure = "/api.v1.ChatService/SendInjectedMemoriesNotification"
 	// ChatServiceSendTurnStatusProcedure is the procedure name of the ChatService's SendTurnStatus RPC.
 	ChatServiceSendTurnStatusProcedure = "/api.v1.ChatService/SendTurnStatus"
 	// ChatServiceCancelAgentPromptProcedure is the procedure name of the ChatService's
@@ -157,11 +157,11 @@ var (
 			Procedure:  ChatServiceSendPlanNotificationProcedure,
 		}
 	})
-	chatServiceSendMemoriesNotificationSpec = sync.OnceValue(func() connect.Spec {
+	chatServiceSendInjectedMemoriesNotificationSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendMemoriesNotification"),
-			Procedure:  ChatServiceSendMemoriesNotificationProcedure,
+			Schema:     v1.File_api_v1_chat_proto.Services().ByName("ChatService").Methods().ByName("SendInjectedMemoriesNotification"),
+			Procedure:  ChatServiceSendInjectedMemoriesNotificationProcedure,
 		}
 	})
 	chatServiceSendTurnStatusSpec = sync.OnceValue(func() connect.Spec {
@@ -256,10 +256,11 @@ type ChatServiceClient interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(context.Context, *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error)
-	// SendMemoriesNotification is called by the pool daemon when the agent completes
-	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
-	// stored on the assistant message and broadcast to page subscribers.
-	SendMemoriesNotification(context.Context, *v1.SendMemoriesNotificationRequest) (*v1.SendMemoriesNotificationResponse, error)
+	// SendInjectedMemoriesNotification is called by the pool daemon after its
+	// pre-inference semantic search to attach the exact memory payload inserted
+	// into the interactive turn (or the zero-hit / error record) to the turn's
+	// assistant message and broadcast it to page subscribers.
+	SendInjectedMemoriesNotification(context.Context, *v1.SendInjectedMemoriesNotificationRequest) (*v1.SendInjectedMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error)
@@ -417,10 +418,11 @@ type ChatServiceHandler interface {
 	// agent reports or updates its execution plan. The plan is broadcast to page
 	// subscribers so the UI can show live task progress.
 	SendPlanNotification(context.Context, *v1.SendPlanNotificationRequest) (*v1.SendPlanNotificationResponse, error)
-	// SendMemoriesNotification is called by the pool daemon when the agent completes
-	// one or more SemanticSearch memory retrievals in a turn. The parsed calls are
-	// stored on the assistant message and broadcast to page subscribers.
-	SendMemoriesNotification(context.Context, *v1.SendMemoriesNotificationRequest) (*v1.SendMemoriesNotificationResponse, error)
+	// SendInjectedMemoriesNotification is called by the pool daemon after its
+	// pre-inference semantic search to attach the exact memory payload inserted
+	// into the interactive turn (or the zero-hit / error record) to the turn's
+	// assistant message and broadcast it to page subscribers.
+	SendInjectedMemoriesNotification(context.Context, *v1.SendInjectedMemoriesNotificationRequest) (*v1.SendInjectedMemoriesNotificationResponse, error)
 	// SendTurnStatus is called by the pool daemon when an agent turn starts and
 	// completes, so the UI can show the Stop button for the whole turn.
 	SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error)
@@ -469,7 +471,7 @@ func RegisterChatServiceHandler(server *connect.Server, svc ChatServiceHandler) 
 		connect.Method{Spec: chatServiceSubscribeInstanceRequestsSpec(), Handler: adapter.subscribeInstanceRequests},
 		connect.Method{Spec: chatServiceSendToolCallNotificationSpec(), Handler: adapter.sendToolCallNotification},
 		connect.Method{Spec: chatServiceSendPlanNotificationSpec(), Handler: adapter.sendPlanNotification},
-		connect.Method{Spec: chatServiceSendMemoriesNotificationSpec(), Handler: adapter.sendMemoriesNotification},
+		connect.Method{Spec: chatServiceSendInjectedMemoriesNotificationSpec(), Handler: adapter.sendInjectedMemoriesNotification},
 		connect.Method{Spec: chatServiceSendTurnStatusSpec(), Handler: adapter.sendTurnStatus},
 		connect.Method{Spec: chatServiceCancelAgentPromptSpec(), Handler: adapter.cancelAgentPrompt},
 		connect.Method{Spec: chatServiceSubscribePageCancellationsSpec(), Handler: adapter.subscribePageCancellations},
@@ -592,8 +594,8 @@ func (UnimplementedChatServiceHandler) SendPlanNotification(context.Context, *v1
 	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendPlanNotification is not implemented")
 }
 
-func (UnimplementedChatServiceHandler) SendMemoriesNotification(context.Context, *v1.SendMemoriesNotificationRequest) (*v1.SendMemoriesNotificationResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendMemoriesNotification is not implemented")
+func (UnimplementedChatServiceHandler) SendInjectedMemoriesNotification(context.Context, *v1.SendInjectedMemoriesNotificationRequest) (*v1.SendInjectedMemoriesNotificationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "api.v1.ChatService.SendInjectedMemoriesNotification is not implemented")
 }
 
 func (UnimplementedChatServiceHandler) SendTurnStatus(context.Context, *v1.SendTurnStatusRequest) (*v1.SendTurnStatusResponse, error) {
@@ -720,9 +722,9 @@ func (c *chatServiceClient) SendPlanNotification(ctx context.Context, req *v1.Se
 	return &res, nil
 }
 
-func (c *chatServiceClient) SendMemoriesNotification(ctx context.Context, req *v1.SendMemoriesNotificationRequest) (*v1.SendMemoriesNotificationResponse, error) {
-	var res v1.SendMemoriesNotificationResponse
-	if err := c.client.CallUnary(ctx, chatServiceSendMemoriesNotificationSpec(), req, &res); err != nil {
+func (c *chatServiceClient) SendInjectedMemoriesNotification(ctx context.Context, req *v1.SendInjectedMemoriesNotificationRequest) (*v1.SendInjectedMemoriesNotificationResponse, error) {
+	var res v1.SendInjectedMemoriesNotificationResponse
+	if err := c.client.CallUnary(ctx, chatServiceSendInjectedMemoriesNotificationSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -914,12 +916,12 @@ func (h chatServiceHandler) sendPlanNotification(ctx context.Context, _ connect.
 	return stream.Send(res)
 }
 
-func (h chatServiceHandler) sendMemoriesNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SendMemoriesNotificationRequest
+func (h chatServiceHandler) sendInjectedMemoriesNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendInjectedMemoriesNotificationRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.SendMemoriesNotification(ctx, &req)
+	res, err := h.svc.SendInjectedMemoriesNotification(ctx, &req)
 	if err != nil {
 		return err
 	}

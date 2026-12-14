@@ -44,19 +44,19 @@ var _ = Describe("Harness memory retrieval", func() {
 						{Identifier: "page_d", Title: "Page D", ChunkText: "D1-must-be-dropped-by-total-cap", Score: 6.5},
 					},
 				}
-				injection = buildHarnessMemoryInjection("harness-memory-1", "my query", resp, defaultHarnessMemoryLimit, defaultHarnessMemoryMaxChunksPerPage)
-				ids = make([]string, len(injection.Results))
-				texts = make([]string, len(injection.Results))
-				ranks = make([]int, len(injection.Results))
-				for i, r := range injection.Results {
-					ids[i] = r.Identifier
-					texts[i] = r.ChunkText
-					ranks[i] = r.Rank
+				injection = buildHarnessMemoryInjection("my query", resp, defaultPreInferenceSearchLimit, defaultPreInferenceSearchMaxChunksPerPage)
+				ids = make([]string, len(injection.Chunks))
+				texts = make([]string, len(injection.Chunks))
+				ranks = make([]int, len(injection.Chunks))
+				for i, ch := range injection.Chunks {
+					ids[i] = ch.Identifier
+					texts[i] = ch.ChunkText
+					ranks[i] = ch.Rank
 				}
 			})
 
-			It("should cap total results at 5", func() {
-				Expect(injection.Results).To(HaveLen(5))
+			It("should cap total injected chunks at 5", func() {
+				Expect(injection.Chunks).To(HaveLen(5))
 			})
 
 			It("should enforce at most 2 chunks per page in rank order", func() {
@@ -69,12 +69,12 @@ var _ = Describe("Harness memory retrieval", func() {
 			})
 
 			It("should fall back missing titles to the page identifier", func() {
-				Expect(injection.Results[2].Title).To(Equal("page_b"))
+				Expect(injection.Chunks[2].Title).To(Equal("page_b"))
 			})
 
 			It("should preserve MaxSim scores without thresholding", func() {
-				Expect(injection.Results[0].Score).To(BeNumerically("~", 12.5, 0.001))
-				Expect(injection.Results[4].Score).To(BeNumerically("~", 7.6, 0.001))
+				Expect(injection.Chunks[0].Score).To(BeNumerically("~", 12.5, 0.001))
+				Expect(injection.Chunks[4].Score).To(BeNumerically("~", 7.6, 0.001))
 			})
 
 			It("should record indexReady true", func() {
@@ -84,11 +84,11 @@ var _ = Describe("Harness memory retrieval", func() {
 		})
 	})
 
-	Describe("formatPromptBlock and toMemorySearchCall payload equality", func() {
+	Describe("formatPromptBlock and toInjectedMemories payload equality", func() {
 		When("an injection contains ranked chunks with heading paths and long prose", func() {
 			var (
 				promptBlock string
-				call        chatbuffer.MemorySearchCall
+				disclosed   chatbuffer.InjectedMemories
 				longChunk   string
 			)
 
@@ -96,10 +96,9 @@ var _ = Describe("Harness memory retrieval", func() {
 				longChunk = strings.Repeat("AA and AAA batteries live in the kitchen junk drawer. ", 120)
 				ready := true
 				injection := harnessMemoryInjection{
-					CallID:     "harness-memory-eq",
 					Query:      "where are batteries",
 					IndexReady: &ready,
-					Results: []chatbuffer.MemorySearchResult{
+					Chunks: []chatbuffer.InjectedMemoryChunk{
 						{
 							Rank:         1,
 							Identifier:   "household_batteries",
@@ -124,96 +123,92 @@ var _ = Describe("Harness memory retrieval", func() {
 					},
 				}
 				promptBlock = injection.formatPromptBlock()
-				call = injection.toMemorySearchCall()
+				disclosed = injection.toInjectedMemories()
 			})
 
-			It("should clearly delimit retrieved wiki memories in the prompt block", func() {
-				Expect(promptBlock).To(HavePrefix(harnessMemoryHeading))
-				Expect(promptBlock).To(ContainSubstring(harnessMemoryHeadingIntro))
+			It("should clearly delimit injected wiki memories in the prompt block", func() {
+				Expect(promptBlock).To(HavePrefix(injectedMemoriesHeading))
+				Expect(promptBlock).To(ContainSubstring(injectedMemoriesHeadingIntro))
 			})
 
 			It("should render every disclosed chunk identically in the prompt block", func() {
-				Expect(call.Results).To(HaveLen(2))
-				Expect(promptBlock).To(ContainSubstring("### 1. " + call.Results[0].Title + " (`" + call.Results[0].Identifier + "`) — Storage › Batteries"))
-				Expect(promptBlock).To(ContainSubstring(call.Results[0].ChunkText))
-				Expect(promptBlock).To(ContainSubstring("### 2. " + call.Results[1].Title + " (`" + call.Results[1].Identifier + "`)"))
-				Expect(promptBlock).To(ContainSubstring(call.Results[1].ChunkText))
+				Expect(disclosed.Chunks).To(HaveLen(2))
+				Expect(promptBlock).To(ContainSubstring("### 1. " + disclosed.Chunks[0].Title + " (`" + disclosed.Chunks[0].Identifier + "`) — Storage › Batteries"))
+				Expect(promptBlock).To(ContainSubstring(disclosed.Chunks[0].ChunkText))
+				Expect(promptBlock).To(ContainSubstring("### 2. " + disclosed.Chunks[1].Title + " (`" + disclosed.Chunks[1].Identifier + "`)"))
+				Expect(promptBlock).To(ContainSubstring(disclosed.Chunks[1].ChunkText))
 			})
 
-			It("should preserve query metadata in the disclosed MemorySearchCall", func() {
-				Expect(call.ToolCallID).To(Equal("harness-memory-eq"))
-				Expect(call.ToolName).To(Equal(harnessMemoryToolName))
-				Expect(call.Query).To(Equal("where are batteries"))
-				Expect(call.IsError).To(BeFalse())
-				Expect(call.Error).To(BeEmpty())
-				Expect(call.IndexReady).NotTo(BeNil())
-				Expect(*call.IndexReady).To(BeTrue())
+			It("should preserve query metadata in the disclosed InjectedMemories", func() {
+				Expect(disclosed.Query).To(Equal("where are batteries"))
+				Expect(disclosed.IsError).To(BeFalse())
+				Expect(disclosed.Error).To(BeEmpty())
+				Expect(disclosed.IndexReady).NotTo(BeNil())
+				Expect(*disclosed.IndexReady).To(BeTrue())
 			})
 		})
 
-		When("an injection ran with zero hits", func() {
+		When("a pre-inference search ran with zero hits", func() {
 			var (
 				promptBlock string
-				call        chatbuffer.MemorySearchCall
+				disclosed   chatbuffer.InjectedMemories
 			)
 
 			BeforeEach(func() {
 				ready := true
 				inj := harnessMemoryInjection{
-					CallID:     "harness-memory-empty",
 					Query:      "something obscure",
-					Results:    []chatbuffer.MemorySearchResult{},
+					Chunks:     []chatbuffer.InjectedMemoryChunk{},
 					IndexReady: &ready,
 				}
 				promptBlock = inj.formatPromptBlock()
-				call = inj.toMemorySearchCall()
+				disclosed = inj.toInjectedMemories()
 			})
 
 			It("should inject nothing into the prompt", func() {
 				Expect(promptBlock).To(BeEmpty())
 			})
 
-			It("should emit a non-error disclosure call with zero results", func() {
-				Expect(call.Query).To(Equal("something obscure"))
-				Expect(call.IsError).To(BeFalse())
-				Expect(call.Results).To(BeEmpty())
-				Expect(call.IndexReady).NotTo(BeNil())
-				Expect(*call.IndexReady).To(BeTrue())
+			It("should emit a non-error disclosure with zero chunks", func() {
+				Expect(disclosed.Query).To(Equal("something obscure"))
+				Expect(disclosed.IsError).To(BeFalse())
+				Expect(disclosed.Chunks).To(BeEmpty())
+				Expect(disclosed.IndexReady).NotTo(BeNil())
+				Expect(*disclosed.IndexReady).To(BeTrue())
 			})
 		})
 
-		When("an injection failed with an error", func() {
+		When("a pre-inference search failed with an error", func() {
 			var (
 				promptBlock string
-				call        chatbuffer.MemorySearchCall
+				disclosed   chatbuffer.InjectedMemories
 			)
 
 			BeforeEach(func() {
 				inj := harnessMemoryInjection{
-					CallID:  "harness-memory-err",
 					Query:   "failing query",
-					Results: []chatbuffer.MemorySearchResult{},
+					Chunks:  []chatbuffer.InjectedMemoryChunk{},
 					IsError: true,
 					Error:   "deadline_exceeded: semantic search timed out",
 				}
 				promptBlock = inj.formatPromptBlock()
-				call = inj.toMemorySearchCall()
+				disclosed = inj.toInjectedMemories()
 			})
 
 			It("should inject nothing into the prompt", func() {
 				Expect(promptBlock).To(BeEmpty())
 			})
 
-			It("should record the error in the disclosed MemorySearchCall", func() {
-				Expect(call.Query).To(Equal("failing query"))
-				Expect(call.IsError).To(BeTrue())
-				Expect(call.Error).To(Equal("deadline_exceeded: semantic search timed out"))
-				Expect(call.Results).To(BeEmpty())
+			It("should record the error in the disclosed InjectedMemories", func() {
+				Expect(disclosed.Query).To(Equal("failing query"))
+				Expect(disclosed.IsError).To(BeTrue())
+				Expect(disclosed.Error).To(Equal("deadline_exceeded: semantic search timed out"))
+				Expect(disclosed.Chunks).To(BeEmpty())
 			})
 		})
 	})
 
-	Describe("retrieveHarnessMemories", func() {
+	Describe("searchPreInferenceMemories", func() {
 		When("SemanticSearch succeeds on the first attempt with default retry budget", func() {
 			var (
 				capturedReq *apiv1.SemanticSearchRequest
@@ -241,13 +236,12 @@ var _ = Describe("Harness memory retrieval", func() {
 						}, nil
 					},
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					searcher,
-					"harness-memory-ok",
 					"when is trash pickup?",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					nil,
 				)
 			})
@@ -264,10 +258,10 @@ var _ = Describe("Harness memory retrieval", func() {
 				Expect(sawDeadline).To(BeTrue())
 			})
 
-			It("should return the retrieved result without error", func() {
+			It("should return the selected chunk without error", func() {
 				Expect(injection.IsError).To(BeFalse())
-				Expect(injection.Results).To(HaveLen(1))
-				Expect(injection.Results[0].ChunkText).To(Equal("Curbside pickup is Tuesday."))
+				Expect(injection.Chunks).To(HaveLen(1))
+				Expect(injection.Chunks[0].ChunkText).To(Equal("Curbside pickup is Tuesday."))
 			})
 		})
 
@@ -286,13 +280,12 @@ var _ = Describe("Harness memory retrieval", func() {
 						}, nil
 					},
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					searcher,
-					"harness-memory-zero",
 					"empty query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					nil,
 				)
 				promptBlock = injection.formatPromptBlock()
@@ -305,7 +298,7 @@ var _ = Describe("Harness memory retrieval", func() {
 			It("should record a non-error zero-hit disclosure", func() {
 				Expect(injection.IsError).To(BeFalse())
 				Expect(injection.Query).To(Equal("empty query"))
-				Expect(injection.Results).To(BeEmpty())
+				Expect(injection.Chunks).To(BeEmpty())
 				Expect(injection.IndexReady).NotTo(BeNil())
 				Expect(*injection.IndexReady).To(BeTrue())
 			})
@@ -318,13 +311,12 @@ var _ = Describe("Harness memory retrieval", func() {
 			)
 
 			BeforeEach(func() {
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					nil,
-					"harness-memory-nil",
 					"any query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					nil,
 				)
 				promptBlock = injection.formatPromptBlock()
@@ -334,7 +326,7 @@ var _ = Describe("Harness memory retrieval", func() {
 				Expect(promptBlock).To(BeEmpty())
 				Expect(injection.IsError).To(BeTrue())
 				Expect(injection.Error).To(ContainSubstring("not configured"))
-				Expect(injection.Results).To(BeEmpty())
+				Expect(injection.Chunks).To(BeEmpty())
 			})
 		})
 
@@ -354,13 +346,12 @@ var _ = Describe("Harness memory retrieval", func() {
 						return &apiv1.SemanticSearchResponse{}, nil
 					},
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					canceledCtx,
 					searcher,
-					"harness-memory-canceled",
 					"canceled query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					nil,
 				)
 			})
@@ -414,13 +405,12 @@ var _ = Describe("Harness memory retrieval", func() {
 						},
 					)
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					searcher,
-					"harness-memory-retry",
 					"retry query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					fastRetry,
 				)
 			})
@@ -433,8 +423,8 @@ var _ = Describe("Harness memory retrieval", func() {
 
 			It("should return the recovered chunk", func() {
 				Expect(injection.IsError).To(BeFalse())
-				Expect(injection.Results).To(HaveLen(1))
-				Expect(injection.Results[0].ChunkText).To(Equal("Recovered chunk"))
+				Expect(injection.Chunks).To(HaveLen(1))
+				Expect(injection.Chunks[0].ChunkText).To(Equal("Recovered chunk"))
 			})
 		})
 
@@ -468,13 +458,12 @@ var _ = Describe("Harness memory retrieval", func() {
 						func(_ context.Context, _ time.Duration) error { return nil },
 					)
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					searcher,
-					"harness-memory-disabled",
 					"disabled query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					fastRetry,
 				)
 				promptBlock = injection.formatPromptBlock()
@@ -487,7 +476,7 @@ var _ = Describe("Harness memory retrieval", func() {
 			It("should record the error with an empty prompt block", func() {
 				Expect(injection.IsError).To(BeTrue())
 				Expect(injection.Error).To(ContainSubstring("semantic search is disabled"))
-				Expect(injection.Results).To(BeEmpty())
+				Expect(injection.Chunks).To(BeEmpty())
 				Expect(promptBlock).To(BeEmpty())
 			})
 		})
@@ -520,13 +509,12 @@ var _ = Describe("Harness memory retrieval", func() {
 				tightRetry := func(ctx context.Context, fn func(context.Context) error) error {
 					return tightBudget.runWithHooks(ctx, fn, func() float64 { return 1.0 }, nil)
 				}
-				injection = retrieveHarnessMemories(
+				injection = searchPreInferenceMemories(
 					context.Background(),
 					searcher,
-					"harness-memory-timeout",
 					"slow query",
-					defaultHarnessMemoryLimit,
-					defaultHarnessMemoryMaxChunksPerPage,
+					defaultPreInferenceSearchLimit,
+					defaultPreInferenceSearchMaxChunksPerPage,
 					tightRetry,
 				)
 				elapsed = time.Since(start)
@@ -541,7 +529,7 @@ var _ = Describe("Harness memory retrieval", func() {
 			It("should record a timeout error with an empty prompt block", func() {
 				Expect(injection.IsError).To(BeTrue())
 				Expect(injection.Error).To(ContainSubstring("deadline exceeded"))
-				Expect(injection.Results).To(BeEmpty())
+				Expect(injection.Chunks).To(BeEmpty())
 				Expect(promptBlock).To(BeEmpty())
 			})
 		})

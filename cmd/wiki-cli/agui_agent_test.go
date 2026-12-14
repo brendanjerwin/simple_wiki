@@ -1318,21 +1318,15 @@ var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected isolation", func() {
 					"messageId":    "memories-run-1",
 					"activityType": "memories_injected",
 					"content": map[string]any{
-						"calls": []map[string]any{
+						"query":      "when is trash day",
+						"indexReady": true,
+						"chunks": []map[string]any{
 							{
-								"toolCallId": "tc-agui-1",
-								"toolName":   "api_v1_SearchService_SemanticSearch",
-								"query":      "when is trash day",
-								"indexReady": true,
-								"results": []map[string]any{
-									{
-										"rank":       1,
-										"identifier": "trash_schedule",
-										"title":      "Trash Schedule",
-										"score":      0.91,
-										"chunkText":  "Trash pickup is Tuesday.",
-									},
-								},
+								"rank":       1,
+								"identifier": "trash_schedule",
+								"title":      "Trash Schedule",
+								"score":      0.91,
+								"chunkText":  "Trash pickup is Tuesday.",
 							},
 						},
 					},
@@ -1358,8 +1352,8 @@ var _ = Describe("AG-UI ACTIVITY_SNAPSHOT memories_injected isolation", func() {
 		})
 
 		It("should ignore remote memories snapshots so harness-injected memories are never overwritten", func() {
-			Expect(replier.memoriesNotifyCalled).To(BeFalse())
-			Expect(replier.memoriesNotifyReqs).To(BeEmpty())
+			Expect(replier.injectedMemoriesCalled).To(BeFalse())
+			Expect(replier.injectedMemoriesReqs).To(BeEmpty())
 		})
 	})
 })

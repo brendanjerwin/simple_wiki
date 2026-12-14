@@ -104,9 +104,9 @@ type mockChatReplier struct {
 	planNotifyCalled bool
 	planNotifyErr    error
 
-	memoriesNotifyReqs   []*apiv1.SendMemoriesNotificationRequest
-	memoriesNotifyCalled bool
-	memoriesNotifyErr    error
+	injectedMemoriesReqs   []*apiv1.SendInjectedMemoriesNotificationRequest
+	injectedMemoriesCalled bool
+	injectedMemoriesErr    error
 
 	turnStatusCalls    []bool
 	turnStatusOutcomes []string
@@ -161,13 +161,13 @@ func (m *mockChatReplier) SendPlanNotification(_ context.Context, req *apiv1.Sen
 	return &apiv1.SendPlanNotificationResponse{}, nil
 }
 
-func (m *mockChatReplier) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
-	m.memoriesNotifyCalled = true
-	m.memoriesNotifyReqs = append(m.memoriesNotifyReqs, req)
-	if m.memoriesNotifyErr != nil {
-		return nil, m.memoriesNotifyErr
+func (m *mockChatReplier) SendInjectedMemoriesNotification(_ context.Context, req *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error) {
+	m.injectedMemoriesCalled = true
+	m.injectedMemoriesReqs = append(m.injectedMemoriesReqs, req)
+	if m.injectedMemoriesErr != nil {
+		return nil, m.injectedMemoriesErr
 	}
-	return &apiv1.SendMemoriesNotificationResponse{}, nil
+	return &apiv1.SendInjectedMemoriesNotificationResponse{}, nil
 }
 
 func (m *mockChatReplier) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
@@ -6184,9 +6184,9 @@ var _ = Describe("Model-initiated SemanticSearch tool calls through wikiChatClie
 			})
 		})
 
-		It("should NOT call SendMemoriesNotification for model-initiated searches", func() {
-			Expect(replier.memoriesNotifyCalled).To(BeFalse())
-			Expect(replier.memoriesNotifyReqs).To(BeEmpty())
+		It("should NOT call SendInjectedMemoriesNotification for model-initiated searches", func() {
+			Expect(replier.injectedMemoriesCalled).To(BeFalse())
+			Expect(replier.injectedMemoriesReqs).To(BeEmpty())
 		})
 
 		It("should continue forwarding SemanticSearch as an ordinary tool call", func() {
@@ -6286,7 +6286,7 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 				Sender:     apiv1.Sender_USER,
 			})
 			restoredIdx = strings.Index(promptText, "## Your Restored Memory")
-			injectedIdx = strings.Index(promptText, harnessMemoryHeading)
+			injectedIdx = strings.Index(promptText, injectedMemoriesHeading)
 			userIdx = strings.Index(promptText, "User message: [Alice]: Where are the batteries?")
 		})
 
@@ -6310,19 +6310,18 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 		})
 
 		It("should emit a disclosure whose chunks match the injected prompt byte for byte", func() {
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("reply-harness-1"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("Where are the batteries?"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeFalse())
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(HaveLen(2))
+			Expect(replier.injectedMemoriesReqs).To(HaveLen(1))
+			Expect(replier.injectedMemoriesReqs[0].GetMessageId()).To(Equal("reply-harness-1"))
+			Expect(replier.injectedMemoriesReqs[0].GetQuery()).To(Equal("Where are the batteries?"))
+			Expect(replier.injectedMemoriesReqs[0].GetIsError()).To(BeFalse())
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()).To(HaveLen(2))
 
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal(longChunk))
-			Expect(promptText).To(ContainSubstring("### 1. " + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetTitle() + " (`" + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetIdentifier() + "`) — Storage › Batteries"))
-			Expect(promptText).To(ContainSubstring(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[0].GetChunkText()).To(Equal(longChunk))
+			Expect(promptText).To(ContainSubstring("### 1. " + replier.injectedMemoriesReqs[0].GetChunks()[0].GetTitle() + " (`" + replier.injectedMemoriesReqs[0].GetChunks()[0].GetIdentifier() + "`) — Storage › Batteries"))
+			Expect(promptText).To(ContainSubstring(replier.injectedMemoriesReqs[0].GetChunks()[0].GetChunkText()))
 
-			Expect(promptText).To(ContainSubstring("### 2. " + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetTitle() + " (`" + replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetIdentifier() + "`) — Garage › West Shelf"))
-			Expect(promptText).To(ContainSubstring(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetChunkText()))
+			Expect(promptText).To(ContainSubstring("### 2. " + replier.injectedMemoriesReqs[0].GetChunks()[1].GetTitle() + " (`" + replier.injectedMemoriesReqs[0].GetChunks()[1].GetIdentifier() + "`) — Garage › West Shelf"))
+			Expect(promptText).To(ContainSubstring(replier.injectedMemoriesReqs[0].GetChunks()[1].GetChunkText()))
 		})
 	})
 
@@ -6374,14 +6373,14 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 			Expect(promptText).NotTo(ContainSubstring("chunk-five-overflow"))
 		})
 
-		It("should cap the disclosed results identically", func() {
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(HaveLen(5))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("chunk-dup-1"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[1].GetChunkText()).To(Equal("chunk-dup-2"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[2].GetChunkText()).To(Equal("chunk-two-1"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[3].GetChunkText()).To(Equal("chunk-three-1"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[4].GetChunkText()).To(Equal("chunk-four-1"))
+		It("should cap the disclosed chunks identically", func() {
+			Expect(replier.injectedMemoriesReqs).To(HaveLen(1))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()).To(HaveLen(5))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[0].GetChunkText()).To(Equal("chunk-dup-1"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[1].GetChunkText()).To(Equal("chunk-dup-2"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[2].GetChunkText()).To(Equal("chunk-two-1"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[3].GetChunkText()).To(Equal("chunk-three-1"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[4].GetChunkText()).To(Equal("chunk-four-1"))
 		})
 	})
 
@@ -6420,17 +6419,16 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 
 		It("should send the user message without injecting any memory block", func() {
 			Expect(promptText).To(Equal("totally unrelated query"))
-			Expect(promptText).NotTo(ContainSubstring(harnessMemoryHeading))
+			Expect(promptText).NotTo(ContainSubstring(injectedMemoriesHeading))
 		})
 
-		It("should emit a disclosure recording the 0-hit search", func() {
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("totally unrelated query"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeFalse())
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(BeEmpty())
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].IndexReady).NotTo(BeNil())
-			Expect(*replier.memoriesNotifyReqs[0].GetCalls()[0].IndexReady).To(BeTrue())
+		It("should emit a disclosure recording the 0-hit pre-inference search", func() {
+			Expect(replier.injectedMemoriesReqs).To(HaveLen(1))
+			Expect(replier.injectedMemoriesReqs[0].GetQuery()).To(Equal("totally unrelated query"))
+			Expect(replier.injectedMemoriesReqs[0].GetIsError()).To(BeFalse())
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()).To(BeEmpty())
+			Expect(replier.injectedMemoriesReqs[0].IndexReady).NotTo(BeNil())
+			Expect(*replier.injectedMemoriesReqs[0].IndexReady).To(BeTrue())
 		})
 	})
 
@@ -6470,16 +6468,15 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 		It("should proceed with the ACP prompt without injecting a memory block", func() {
 			Expect(promptCalled).To(BeTrue())
 			Expect(promptText).To(Equal("where is the wrench"))
-			Expect(promptText).NotTo(ContainSubstring(harnessMemoryHeading))
+			Expect(promptText).NotTo(ContainSubstring(injectedMemoriesHeading))
 		})
 
-		It("should record the errored retrieval attempt in the disclosure", func() {
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetQuery()).To(Equal("where is the wrench"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetIsError()).To(BeTrue())
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetError()).To(ContainSubstring("semantic search is disabled"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()).To(BeEmpty())
+		It("should record the errored pre-inference search in the disclosure", func() {
+			Expect(replier.injectedMemoriesReqs).To(HaveLen(1))
+			Expect(replier.injectedMemoriesReqs[0].GetQuery()).To(Equal("where is the wrench"))
+			Expect(replier.injectedMemoriesReqs[0].GetIsError()).To(BeTrue())
+			Expect(replier.injectedMemoriesReqs[0].GetError()).To(ContainSubstring("semantic search is disabled"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()).To(BeEmpty())
 		})
 	})
 
@@ -6522,8 +6519,8 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 			Expect(replier.turnStatusOutcomes).To(Equal([]string{"", turnOutcomeCancelled}))
 		})
 
-		It("should not emit a memories notification for the aborted turn", func() {
-			Expect(replier.memoriesNotifyCalled).To(BeFalse())
+		It("should not emit an injected memories notification for the aborted turn", func() {
+			Expect(replier.injectedMemoriesCalled).To(BeFalse())
 		})
 	})
 
@@ -6570,10 +6567,10 @@ var _ = Describe("Harness-injected memories in forwardUserMessage", func() {
 			})
 		})
 
-		It("should flush the pending memories notification once the assistant bubble is created", func() {
-			Expect(replier.memoriesNotifyReqs).To(HaveLen(1))
-			Expect(replier.memoriesNotifyReqs[0].GetMessageId()).To(Equal("late-bubble-1"))
-			Expect(replier.memoriesNotifyReqs[0].GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Recovered memory"))
+		It("should flush the pending injected memories notification once the assistant bubble is created", func() {
+			Expect(replier.injectedMemoriesReqs).To(HaveLen(1))
+			Expect(replier.injectedMemoriesReqs[0].GetMessageId()).To(Equal("late-bubble-1"))
+			Expect(replier.injectedMemoriesReqs[0].GetChunks()[0].GetChunkText()).To(Equal("Recovered memory"))
 		})
 	})
 })
@@ -6585,13 +6582,20 @@ var _ = Describe("Live-shaped wiki-cli harness memory E2E", func() {
 			searchHeaderVal  string
 			searchReq        *apiv1.SemanticSearchRequest
 			agentPromptText  string
-			liveMemoriesEvt  *chatbuffer.MemoriesEvent
+			liveMemoriesEvt  *chatbuffer.InjectedMemoriesEvent
 			replayedMessages []*chatbuffer.Message
 			injectedChunk1   string
 			injectedChunk2   string
 		)
 
 		BeforeEach(func() {
+			eventOrder = nil
+			searchHeaderVal = ""
+			searchReq = nil
+			agentPromptText = ""
+			liveMemoriesEvt = nil
+			replayedMessages = nil
+
 			var orderMu sync.Mutex
 			recordEvent := func(name string) {
 				orderMu.Lock()
@@ -6613,8 +6617,8 @@ var _ = Describe("Live-shaped wiki-cli harness memory E2E", func() {
 			go func() {
 				defer close(liveMemDone)
 				for evt := range liveEvents {
-					if evt.Type == chatbuffer.EventTypeMemories && evt.Memories != nil {
-						cp := *evt.Memories
+					if evt.Type == chatbuffer.EventTypeInjectedMemories && evt.InjectedMemories != nil {
+						cp := *evt.InjectedMemories
 						liveMemoriesEvt = &cp
 						return
 					}
@@ -6766,9 +6770,9 @@ var _ = Describe("Live-shaped wiki-cli harness memory E2E", func() {
 			Expect(searchHeaderVal).To(Equal("true"))
 		})
 
-		It("should inject the retrieved memory block into the agent prompt separated from Restored Memory", func() {
+		It("should inject the memory block into the agent prompt separated from Restored Memory", func() {
 			Expect(agentPromptText).To(ContainSubstring("## Your Restored Memory"))
-			Expect(agentPromptText).To(ContainSubstring(harnessMemoryHeading))
+			Expect(agentPromptText).To(ContainSubstring(injectedMemoriesHeading))
 			Expect(agentPromptText).To(ContainSubstring("Garage Organizer"))
 			Expect(agentPromptText).To(ContainSubstring("`garage_organizer`"))
 			Expect(agentPromptText).To(ContainSubstring("Garage › West Shelf"))
@@ -6777,26 +6781,25 @@ var _ = Describe("Live-shaped wiki-cli harness memory E2E", func() {
 			Expect(agentPromptText).To(ContainSubstring("User message: [Alice]: Where are the spare 9V batteries?"))
 		})
 
-		It("should emit live memories equal to the injected chunks", func() {
+		It("should emit live injected memories equal to the inserted chunks", func() {
 			Expect(liveMemoriesEvt).NotTo(BeNil())
-			Expect(liveMemoriesEvt.Calls).To(HaveLen(1))
-			Expect(liveMemoriesEvt.Calls[0].Query).To(Equal("Where are the spare 9V batteries?"))
-			Expect(liveMemoriesEvt.Calls[0].Results).To(HaveLen(2))
-			Expect(liveMemoriesEvt.Calls[0].Results[0].Identifier).To(Equal("garage_organizer"))
-			Expect(liveMemoriesEvt.Calls[0].Results[0].ChunkText).To(Equal(injectedChunk1))
-			Expect(liveMemoriesEvt.Calls[0].Results[1].Identifier).To(Equal("household_batteries"))
-			Expect(liveMemoriesEvt.Calls[0].Results[1].ChunkText).To(Equal(injectedChunk2))
+			Expect(liveMemoriesEvt.Memories.Query).To(Equal("Where are the spare 9V batteries?"))
+			Expect(liveMemoriesEvt.Memories.Chunks).To(HaveLen(2))
+			Expect(liveMemoriesEvt.Memories.Chunks[0].Identifier).To(Equal("garage_organizer"))
+			Expect(liveMemoriesEvt.Memories.Chunks[0].ChunkText).To(Equal(injectedChunk1))
+			Expect(liveMemoriesEvt.Memories.Chunks[1].Identifier).To(Equal("household_batteries"))
+			Expect(liveMemoriesEvt.Memories.Chunks[1].ChunkText).To(Equal(injectedChunk2))
 		})
 
-		It("should replay the exact harness memories on the assistant message", func() {
+		It("should replay the exact harness-injected memories on the assistant message", func() {
 			Expect(replayedMessages).To(HaveLen(2))
 			Expect(replayedMessages[1].Sender).To(Equal("assistant"))
 			Expect(replayedMessages[1].Content).To(Equal("Spare 9V batteries are in bin B3 on the west garage shelf."))
-			Expect(replayedMessages[1].Memories).To(HaveLen(1))
-			Expect(replayedMessages[1].Memories[0].Query).To(Equal("Where are the spare 9V batteries?"))
-			Expect(replayedMessages[1].Memories[0].Results).To(HaveLen(2))
-			Expect(replayedMessages[1].Memories[0].Results[0].ChunkText).To(Equal(injectedChunk1))
-			Expect(replayedMessages[1].Memories[0].Results[1].ChunkText).To(Equal(injectedChunk2))
+			Expect(replayedMessages[1].InjectedMemories).NotTo(BeNil())
+			Expect(replayedMessages[1].InjectedMemories.Query).To(Equal("Where are the spare 9V batteries?"))
+			Expect(replayedMessages[1].InjectedMemories.Chunks).To(HaveLen(2))
+			Expect(replayedMessages[1].InjectedMemories.Chunks[0].ChunkText).To(Equal(injectedChunk1))
+			Expect(replayedMessages[1].InjectedMemories.Chunks[1].ChunkText).To(Equal(injectedChunk2))
 		})
 
 		It("should keep the model-initiated SemanticSearch as an ordinary tool call", func() {
@@ -6909,43 +6912,37 @@ func (h *liveE2EChatHandler) SendToolCallNotification(_ context.Context, req *ap
 	return &apiv1.SendToolCallNotificationResponse{}, nil
 }
 
-func (h *liveE2EChatHandler) SendMemoriesNotification(_ context.Context, req *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
-	calls := make([]chatbuffer.MemorySearchCall, 0, len(req.GetCalls()))
-	for _, c := range req.GetCalls() {
-		results := make([]chatbuffer.MemorySearchResult, len(c.GetResults()))
-		for j, r := range c.GetResults() {
-			results[j] = chatbuffer.MemorySearchResult{
-				Rank:         int(r.GetRank()),
-				Identifier:   r.GetIdentifier(),
-				Title:        r.GetTitle(),
-				Score:        r.GetScore(),
-				ChunkText:    r.GetChunkText(),
-				HeadingPath:  append([]string(nil), r.GetHeadingPath()...),
-				HeadingSlug:  r.GetHeadingSlug(),
-				ChunkOrdinal: int(r.GetChunkOrdinal()),
-				ChunkCount:   int(r.GetChunkCount()),
-			}
-		}
-		var indexReady *bool
-		if c.IndexReady != nil {
-			v := *c.IndexReady
-			indexReady = &v
-		}
-		calls = append(calls, chatbuffer.MemorySearchCall{
-			ToolCallID: c.GetToolCallId(),
-			ToolName:   c.GetToolName(),
-			Query:      c.GetQuery(),
-			Results:    results,
-			IndexReady: indexReady,
-			IsError:    c.GetIsError(),
-			Error:      c.GetError(),
+func (h *liveE2EChatHandler) SendInjectedMemoriesNotification(_ context.Context, req *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error) {
+	chunks := make([]chatbuffer.InjectedMemoryChunk, 0, len(req.GetChunks()))
+	for _, ch := range req.GetChunks() {
+		chunks = append(chunks, chatbuffer.InjectedMemoryChunk{
+			Rank:         int(ch.GetRank()),
+			Identifier:   ch.GetIdentifier(),
+			Title:        ch.GetTitle(),
+			Score:        ch.GetScore(),
+			ChunkText:    ch.GetChunkText(),
+			HeadingPath:  append([]string(nil), ch.GetHeadingPath()...),
+			HeadingSlug:  ch.GetHeadingSlug(),
+			ChunkOrdinal: int(ch.GetChunkOrdinal()),
+			ChunkCount:   int(ch.GetChunkCount()),
 		})
 	}
-	h.bufMgr.NotifyMemories(req.GetPage(), chatbuffer.MemoriesEvent{
+	var indexReady *bool
+	if req.IndexReady != nil {
+		v := *req.IndexReady
+		indexReady = &v
+	}
+	h.bufMgr.NotifyInjectedMemories(req.GetPage(), chatbuffer.InjectedMemoriesEvent{
 		MessageID: req.GetMessageId(),
-		Calls:     calls,
+		Memories: chatbuffer.InjectedMemories{
+			Query:      req.GetQuery(),
+			Chunks:     chunks,
+			IndexReady: indexReady,
+			IsError:    req.GetIsError(),
+			Error:      req.GetError(),
+		},
 	})
-	return &apiv1.SendMemoriesNotificationResponse{}, nil
+	return &apiv1.SendInjectedMemoriesNotificationResponse{}, nil
 }
 
 func (h *liveE2EChatHandler) SendTurnStatus(_ context.Context, req *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {

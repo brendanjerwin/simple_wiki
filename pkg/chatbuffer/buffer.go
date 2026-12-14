@@ -45,12 +45,12 @@ type Message struct {
 	// name of the agent that produced the message. Empty for user messages.
 	AgentID          string
 	AgentDisplayName string
-	// ToolCalls, Plan, and Memories record tool invocations, execution plans,
-	// and SemanticSearch memory retrievals attached to this message so
-	// late-joining or reconnecting subscribers see them on replay.
-	ToolCalls []ToolCallEvent
-	Plan      []PlanEntry
-	Memories  []MemorySearchCall
+	// ToolCalls, Plan, and InjectedMemories record tool invocations, execution
+	// plans, and the harness-injected pre-inference memory payload attached to
+	// this message so late-joining or reconnecting subscribers see them on replay.
+	ToolCalls        []ToolCallEvent
+	Plan             []PlanEntry
+	InjectedMemories *InjectedMemories
 }
 
 // Reaction represents an emoji reaction on a message.
@@ -94,7 +94,7 @@ type Event struct {
 	TurnStatus        *TurnStatusEvent
 	BackgroundTask    *BackgroundTaskEvent
 	AgentChanged      *AgentChangedEvent
-	Memories          *MemoriesEvent
+	InjectedMemories  *InjectedMemoriesEvent
 }
 
 // AgentChangedEvent represents a change of the page's bound agent. Emitted by
@@ -124,7 +124,7 @@ const (
 	// the ring buffer and replayed on subscribe so late joiners see the
 	// switch in context.
 	EventTypeAgentChanged
-	EventTypeMemories
+	EventTypeInjectedMemories
 )
 
 // EditEvent represents a message edit.
@@ -174,9 +174,9 @@ type PlanEvent struct {
 	Entries   []PlanEntry
 }
 
-// MemorySearchResult is one ranked chunk returned by a SemanticSearch memory
-// retrieval, taken verbatim from the payload injected into the turn prompt.
-type MemorySearchResult struct {
+// InjectedMemoryChunk is one ranked wiki chunk that the pool harness inserted
+// into the turn prompt as memory context before inference.
+type InjectedMemoryChunk struct {
 	Rank         int      `json:"rank"`
 	Identifier   string   `json:"identifier"`
 	Title        string   `json:"title"`
@@ -188,23 +188,22 @@ type MemorySearchResult struct {
 	ChunkCount   int      `json:"chunkCount,omitempty"`
 }
 
-// MemorySearchCall records one harness-driven SemanticSearch invocation and
-// the exact results (or zero-hit / error state) recorded for the turn.
-type MemorySearchCall struct {
-	ToolCallID string               `json:"toolCallId"`
-	ToolName   string               `json:"toolName"`
-	Query      string               `json:"query"`
-	Results    []MemorySearchResult `json:"results"`
-	IndexReady *bool                `json:"indexReady,omitempty"`
-	IsError    bool                 `json:"isError,omitempty"`
-	Error      string               `json:"error,omitempty"`
+// InjectedMemories records the single pre-inference memory payload inserted
+// into an interactive turn by the pool harness (or the zero-hit / error record
+// when the pre-inference search returned no results or failed).
+type InjectedMemories struct {
+	Query      string                `json:"query"`
+	Chunks     []InjectedMemoryChunk `json:"chunks"`
+	IndexReady *bool                 `json:"indexReady,omitempty"`
+	IsError    bool                  `json:"isError,omitempty"`
+	Error      string                `json:"error,omitempty"`
 }
 
-// MemoriesEvent carries the harness-injected SemanticSearch memory retrieval
-// disclosure for one assistant message.
-type MemoriesEvent struct {
+// InjectedMemoriesEvent attaches a turn's harness-injected memory payload to
+// its assistant message for live streaming and replay.
+type InjectedMemoriesEvent struct {
 	MessageID string
-	Calls     []MemorySearchCall
+	Memories  InjectedMemories
 }
 
 // TurnStatusEvent reports whether an agent turn is actively in progress on a page.
@@ -585,38 +584,34 @@ func (msg *Message) clone() *Message {
 		msgCopy.Plan = make([]PlanEntry, len(msg.Plan))
 		copy(msgCopy.Plan, msg.Plan)
 	}
-	if len(msg.Memories) > 0 {
-		msgCopy.Memories = cloneMemorySearchCalls(msg.Memories)
+	if msg.InjectedMemories != nil {
+		msgCopy.InjectedMemories = cloneInjectedMemories(msg.InjectedMemories)
 	}
 	return &msgCopy
 }
 
-// cloneMemorySearchCalls returns a deep copy of calls, including each call's
-// Results slice, each result's HeadingPath slice, and any IndexReady pointer.
-func cloneMemorySearchCalls(calls []MemorySearchCall) []MemorySearchCall {
-	if len(calls) == 0 {
+// cloneInjectedMemories returns a deep copy of src, including its Chunks slice,
+// each chunk's HeadingPath slice, and any IndexReady pointer.
+func cloneInjectedMemories(src *InjectedMemories) *InjectedMemories {
+	if src == nil {
 		return nil
 	}
-	cloned := make([]MemorySearchCall, len(calls))
-	for i, c := range calls {
-		callCopy := c
-		if c.IndexReady != nil {
-			v := *c.IndexReady
-			callCopy.IndexReady = &v
-		}
-		if c.Results != nil {
-			callCopy.Results = make([]MemorySearchResult, len(c.Results))
-			for j, r := range c.Results {
-				resCopy := r
-				if len(r.HeadingPath) > 0 {
-					resCopy.HeadingPath = append([]string(nil), r.HeadingPath...)
-				}
-				callCopy.Results[j] = resCopy
-			}
-		}
-		cloned[i] = callCopy
+	cloned := *src
+	if src.IndexReady != nil {
+		v := *src.IndexReady
+		cloned.IndexReady = &v
 	}
-	return cloned
+	if src.Chunks != nil {
+		cloned.Chunks = make([]InjectedMemoryChunk, len(src.Chunks))
+		for i, ch := range src.Chunks {
+			chCopy := ch
+			if len(ch.HeadingPath) > 0 {
+				chCopy.HeadingPath = append([]string(nil), ch.HeadingPath...)
+			}
+			cloned.Chunks[i] = chCopy
+		}
+	}
+	return &cloned
 }
 
 // upsertMessageToolCall merges tc into msg.ToolCalls (preserving non-empty fields
@@ -797,29 +792,30 @@ func (m *Manager) NotifyPlan(page string, plan PlanEvent) {
 	})
 }
 
-// NotifyMemories records the cumulative SemanticSearch memory calls on their
-// parent message (for replay on reconnect/late-join) and broadcasts the update
-// to page subscribers.
-func (m *Manager) NotifyMemories(page string, memories MemoriesEvent) {
+// NotifyInjectedMemories records the turn's harness-injected memory payload on
+// its parent message (for replay on reconnect/late-join) and broadcasts the
+// update to page subscribers.
+func (m *Manager) NotifyInjectedMemories(page string, event InjectedMemoriesEvent) {
 	buf := m.getOrCreateBuffer(page)
 	buf.mu.Lock()
 	buf.lastAccess = time.Now()
 
-	memEvent := MemoriesEvent{
-		MessageID: memories.MessageID,
-		Calls:     cloneMemorySearchCalls(memories.Calls),
+	clonedMemories := cloneInjectedMemories(&event.Memories)
+	memEvent := InjectedMemoriesEvent{
+		MessageID: event.MessageID,
+		Memories:  *clonedMemories,
 	}
 	if memEvent.MessageID != "" {
 		for _, msg := range buf.messages {
 			if msg.ID == memEvent.MessageID {
-				msg.Memories = cloneMemorySearchCalls(memEvent.Calls)
+				msg.InjectedMemories = cloneInjectedMemories(&memEvent.Memories)
 				break
 			}
 		}
 	}
 	buf.unlockAndNotify(Event{
-		Type:     EventTypeMemories,
-		Memories: &memEvent,
+		Type:             EventTypeInjectedMemories,
+		InjectedMemories: &memEvent,
 	})
 }
 

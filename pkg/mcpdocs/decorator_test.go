@@ -338,7 +338,7 @@ func (*noopChatServer) SendPlanNotification(_ context.Context, _ *apiv1.SendPlan
 	return nil, errChatNoop
 }
 
-func (*noopChatServer) SendMemoriesNotification(_ context.Context, _ *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error) {
+func (*noopChatServer) SendInjectedMemoriesNotification(_ context.Context, _ *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error) {
 	return nil, errChatNoop
 }
 

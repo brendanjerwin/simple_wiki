@@ -344,43 +344,41 @@ test.describe('Chat Panel', () => {
         },
       });
 
-      const harnessCall = {
-        toolCallId: 'harness-memory-turn-1',
-        toolName: 'harness_semantic_search',
-        query: 'where are spare batteries stored',
-        indexReady: true,
-        results: [
-          {
-            rank: 1,
-            identifier: 'household_batteries',
-            title: 'Household Batteries',
-            score: 14.874,
-            chunkText: longChunk,
-            headingPath: ['Storage', 'Batteries'],
-            headingSlug: 'batteries',
-            chunkOrdinal: 0,
-            chunkCount: 2,
-          },
-          {
-            rank: 2,
-            identifier: 'garage_organizer',
-            title: 'Garage Organizer',
-            score: 11.612,
-            chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
-            headingPath: ['Garage', 'West Shelf'],
-            headingSlug: 'west-shelf',
-            chunkOrdinal: 1,
-            chunkCount: 3,
-          },
-        ],
-      };
-
-      const mem1Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
-        data: { page: testPage, messageId: msg1Id, calls: [harnessCall] },
+      const mem1Resp = await page.request.post('/api.v1.ChatService/SendInjectedMemoriesNotification', {
+        data: {
+          page: testPage,
+          messageId: msg1Id,
+          query: 'where are spare batteries stored',
+          indexReady: true,
+          chunks: [
+            {
+              rank: 1,
+              identifier: 'household_batteries',
+              title: 'Household Batteries',
+              score: 14.874,
+              chunkText: longChunk,
+              headingPath: ['Storage', 'Batteries'],
+              headingSlug: 'batteries',
+              chunkOrdinal: 0,
+              chunkCount: 2,
+            },
+            {
+              rank: 2,
+              identifier: 'garage_organizer',
+              title: 'Garage Organizer',
+              score: 11.612,
+              chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
+              headingPath: ['Garage', 'West Shelf'],
+              headingSlug: 'west-shelf',
+              chunkOrdinal: 1,
+              chunkCount: 3,
+            },
+          ],
+        },
       });
       expect(mem1Resp.ok()).toBe(true);
 
-      // Turn 2: harness retrieval ran with 0 hits — must show "Memories (0 results)"
+      // Turn 2: pre-inference search ran with 0 results — must show "Memories (0 results)"
       // so users can distinguish a zero-hit search from no injection.
       const reply2Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
         data: {
@@ -392,24 +390,18 @@ test.describe('Chat Panel', () => {
       const reply2Body = (await reply2Resp.json()) as { messageId: string };
       const msg2Id = reply2Body.messageId;
 
-      const mem2Resp = await page.request.post('/api.v1.ChatService/SendMemoriesNotification', {
+      const mem2Resp = await page.request.post('/api.v1.ChatService/SendInjectedMemoriesNotification', {
         data: {
           page: testPage,
           messageId: msg2Id,
-          calls: [
-            {
-              toolCallId: 'harness-memory-turn-2',
-              toolName: 'harness_semantic_search',
-              query: 'obscure topic with no hits',
-              indexReady: true,
-              results: [],
-            },
-          ],
+          query: 'obscure topic with no hits',
+          indexReady: true,
+          chunks: [],
         },
       });
       expect(mem2Resp.ok()).toBe(true);
 
-      // Turn 3: assistant turn with no Memories event — must render nothing.
+      // Turn 3: assistant turn with no InjectedMemories event — must render nothing.
       const reply3Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
         data: {
           page: testPage,
@@ -431,7 +423,7 @@ test.describe('Chat Panel', () => {
       const disclosure1 = bubble1.locator('.memories-disclosure');
       await expect(disclosure1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await expect(disclosure1).not.toHaveAttribute('open', '');
-      await expect(disclosure1.locator('.memories-label')).toContainText('Memories (2 results)');
+      await expect(disclosure1.locator('.memories-label')).toContainText('Memories (2 injected)');
 
       // Model-initiated SemanticSearch stays visible as an ordinary tool pill alongside ReadPage.
       await expect(bubble1.locator('.tool-call-pill')).toHaveCount(2);
@@ -451,7 +443,7 @@ test.describe('Chat Panel', () => {
       // Expand Turn 1 disclosure and verify query, provenance metadata, and verbatim chunk text.
       await disclosure1.locator('.memories-summary').click();
       await expect(disclosure1).toHaveAttribute('open', '');
-      await expect(disclosure1.locator('.memory-call')).toHaveCount(1);
+      await expect(disclosure1.locator('.memories-payload')).toHaveCount(1);
       await expect(disclosure1.locator('.memory-query').nth(0)).toHaveText('where are spare batteries stored');
       await expect(disclosure1.locator('.memory-title').nth(0)).toHaveText('Household Batteries');
       await expect(disclosure1.locator('.memory-title').nth(0)).toHaveAttribute('href', '/household_batteries#batteries');
@@ -466,7 +458,7 @@ test.describe('Chat Panel', () => {
       const replayedDisclosure1 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"] .memories-disclosure`);
       await expect(replayedDisclosure1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await expect(replayedDisclosure1).not.toHaveAttribute('open', '');
-      await expect(replayedDisclosure1.locator('.memories-label')).toContainText('Memories (2 results)');
+      await expect(replayedDisclosure1.locator('.memories-label')).toContainText('Memories (2 injected)');
 
       const replayedDisclosure2 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg2Id}"] .memories-disclosure`);
       await expect(replayedDisclosure2).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });

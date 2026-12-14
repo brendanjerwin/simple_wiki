@@ -72,9 +72,10 @@ var _ = Describe("bufferEventToProto", func() {
 		})
 	})
 
-	When("the event is a memories update", func() {
+	When("the event is an injected memories update", func() {
 		var (
 			ev         *apiv1.ChatEvent
+			errEv      *apiv1.ChatEvent
 			nilEv      *apiv1.ChatEvent
 			indexReady bool
 		)
@@ -82,63 +83,68 @@ var _ = Describe("bufferEventToProto", func() {
 		BeforeEach(func() {
 			indexReady = false
 			ev = bufferEventToProto(chatbuffer.Event{
-				Type: chatbuffer.EventTypeMemories,
-				Memories: &chatbuffer.MemoriesEvent{
+				Type: chatbuffer.EventTypeInjectedMemories,
+				InjectedMemories: &chatbuffer.InjectedMemoriesEvent{
 					MessageID: "msg-mem",
-					Calls: []chatbuffer.MemorySearchCall{
-						{
-							ToolCallID: "tc-1",
-							ToolName:   "api_v1_SearchService_SemanticSearch",
-							Query:      "trash day",
-							IndexReady: &indexReady,
-							Results: []chatbuffer.MemorySearchResult{
-								{
-									Rank:         1,
-									Identifier:   "trash_schedule",
-									Title:        "Trash Schedule",
-									Score:        0.92,
-									ChunkText:    "Curbside pickup is Tuesday.",
-									HeadingPath:  []string{"Schedule"},
-									HeadingSlug:  "schedule",
-									ChunkOrdinal: 1,
-									ChunkCount:   3,
-								},
+					Memories: chatbuffer.InjectedMemories{
+						Query:      "trash day",
+						IndexReady: &indexReady,
+						Chunks: []chatbuffer.InjectedMemoryChunk{
+							{
+								Rank:         1,
+								Identifier:   "trash_schedule",
+								Title:        "Trash Schedule",
+								Score:        0.92,
+								ChunkText:    "Curbside pickup is Tuesday.",
+								HeadingPath:  []string{"Schedule"},
+								HeadingSlug:  "schedule",
+								ChunkOrdinal: 1,
+								ChunkCount:   3,
 							},
-						},
-						{
-							ToolCallID: "tc-2",
-							ToolName:   "api_v1_SearchService_SemanticSearch",
-							Query:      "failed query",
-							IsError:    true,
-							Error:      "FAILED_PRECONDITION: disabled",
 						},
 					},
 				},
 			})
+			errEv = bufferEventToProto(chatbuffer.Event{
+				Type: chatbuffer.EventTypeInjectedMemories,
+				InjectedMemories: &chatbuffer.InjectedMemoriesEvent{
+					MessageID: "msg-err",
+					Memories: chatbuffer.InjectedMemories{
+						Query:   "failed query",
+						IsError: true,
+						Error:   "FAILED_PRECONDITION: disabled",
+					},
+				},
+			})
 			nilEv = bufferEventToProto(chatbuffer.Event{
-				Type:     chatbuffer.EventTypeMemories,
-				Memories: nil,
+				Type:             chatbuffer.EventTypeInjectedMemories,
+				InjectedMemories: nil,
 			})
 		})
 
-		It("maps every call and result field including optional index_ready", func() {
+		It("maps every chunk and metadata field including optional index_ready", func() {
 			Expect(ev).NotTo(BeNil())
-			Expect(ev.GetMemories()).NotTo(BeNil())
-			Expect(ev.GetMemories().GetMessageId()).To(Equal("msg-mem"))
-			Expect(ev.GetMemories().GetCalls()).To(HaveLen(2))
-			Expect(ev.GetMemories().GetCalls()[0].GetIndexReady()).To(BeFalse())
-			Expect(ev.GetMemories().GetCalls()[0].IndexReady).NotTo(BeNil())
-			Expect(ev.GetMemories().GetCalls()[0].GetResults()).To(HaveLen(1))
-			Expect(ev.GetMemories().GetCalls()[0].GetResults()[0].GetRank()).To(Equal(int32(1)))
-			Expect(ev.GetMemories().GetCalls()[0].GetResults()[0].GetChunkText()).To(Equal("Curbside pickup is Tuesday."))
-			Expect(ev.GetMemories().GetCalls()[0].GetResults()[0].GetChunkOrdinal()).To(Equal(int32(1)))
-			Expect(ev.GetMemories().GetCalls()[0].GetResults()[0].GetChunkCount()).To(Equal(int32(3)))
-			Expect(ev.GetMemories().GetCalls()[1].IndexReady).To(BeNil())
-			Expect(ev.GetMemories().GetCalls()[1].GetIsError()).To(BeTrue())
-			Expect(ev.GetMemories().GetCalls()[1].GetError()).To(Equal("FAILED_PRECONDITION: disabled"))
+			Expect(ev.GetInjectedMemories()).NotTo(BeNil())
+			Expect(ev.GetInjectedMemories().GetMessageId()).To(Equal("msg-mem"))
+			Expect(ev.GetInjectedMemories().GetQuery()).To(Equal("trash day"))
+			Expect(ev.GetInjectedMemories().GetIndexReady()).To(BeFalse())
+			Expect(ev.GetInjectedMemories().IndexReady).NotTo(BeNil())
+			Expect(ev.GetInjectedMemories().GetChunks()).To(HaveLen(1))
+			Expect(ev.GetInjectedMemories().GetChunks()[0].GetRank()).To(Equal(int32(1)))
+			Expect(ev.GetInjectedMemories().GetChunks()[0].GetChunkText()).To(Equal("Curbside pickup is Tuesday."))
+			Expect(ev.GetInjectedMemories().GetChunks()[0].GetChunkOrdinal()).To(Equal(int32(1)))
+			Expect(ev.GetInjectedMemories().GetChunks()[0].GetChunkCount()).To(Equal(int32(3)))
 		})
 
-		It("returns nil when memories payload is nil", func() {
+		It("maps error payloads with nil optional index_ready", func() {
+			Expect(errEv).NotTo(BeNil())
+			Expect(errEv.GetInjectedMemories()).NotTo(BeNil())
+			Expect(errEv.GetInjectedMemories().IndexReady).To(BeNil())
+			Expect(errEv.GetInjectedMemories().GetIsError()).To(BeTrue())
+			Expect(errEv.GetInjectedMemories().GetError()).To(Equal("FAILED_PRECONDITION: disabled"))
+		})
+
+		It("returns nil when injected memories payload is nil", func() {
 			Expect(nilEv).To(BeNil())
 		})
 	})

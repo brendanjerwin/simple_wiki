@@ -1006,7 +1006,7 @@ type chatReplier interface {
 	EditChatMessage(context.Context, *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error)
 	SendToolCallNotification(context.Context, *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error)
 	SendPlanNotification(context.Context, *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error)
-	SendMemoriesNotification(context.Context, *apiv1.SendMemoriesNotificationRequest) (*apiv1.SendMemoriesNotificationResponse, error)
+	SendInjectedMemoriesNotification(context.Context, *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error)
 	SendTurnStatus(context.Context, *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error)
 	RequestPermissionFromUser(context.Context, *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error)
 }
@@ -1076,10 +1076,10 @@ type wikiChatClient struct {
 	// keeping the call detail is what shows "what the agent is using".
 	toolDetails map[string]string
 
-	// pendingMemories holds a turn's harness-injected memories payload when
-	// ensureMessageBubble failed transiently before Prompt, so streamOrCreateReply
-	// can flush it as soon as the assistant bubble is created.
-	pendingMemories []chatbuffer.MemorySearchCall
+	// pendingInjectedMemories holds a turn's harness-injected memories payload
+	// when ensureMessageBubble failed transiently before Prompt, so
+	// streamOrCreateReply can flush it as soon as the assistant bubble is created.
+	pendingInjectedMemories *chatbuffer.InjectedMemories
 }
 
 func newWikiChatClient(page, wikiURL string) *wikiChatClient {
@@ -1541,11 +1541,11 @@ func (c *wikiChatClient) streamOrCreateReply(msgID, replyTo, text string) {
 		} else if resp != nil {
 			c.mu.Lock()
 			c.currentMsg = resp.MessageId
-			pending := c.pendingMemories
-			c.pendingMemories = nil
+			pending := c.pendingInjectedMemories
+			c.pendingInjectedMemories = nil
 			c.mu.Unlock()
-			if len(pending) > 0 && resp.MessageId != "" {
-				c.sendMemoriesNotification(context.Background(), resp.MessageId, pending)
+			if pending != nil && resp.MessageId != "" {
+				c.sendInjectedMemoriesNotification(context.Background(), resp.MessageId, *pending)
 			}
 		}
 	} else {
@@ -1591,36 +1591,30 @@ func (c *wikiChatClient) beginTurn(replyToID string) {
 	c.replyToID = replyToID
 	c.currentMsg = ""
 	c.toolDetails = make(map[string]string)
-	c.pendingMemories = nil
+	c.pendingInjectedMemories = nil
 	c.mu.Unlock()
 }
 
-// retrieveTurnMemories runs harness-driven semantic memory retrieval for the
-// current interactive chat turn. Returns (injection, true) whenever retrieval
-// was attempted (including zero-hit and errored attempts so the disclosure
-// distinguishes them from turns with no retrieval), or (_, false) when
-// searchClient is unwired or query is blank.
-func (c *wikiChatClient) retrieveTurnMemories(ctx context.Context, query string) (harnessMemoryInjection, bool) {
+// searchTurnMemories runs the harness's pre-inference semantic search for the
+// current interactive chat turn and packages the top chunks for injection.
+// Returns (injection, true) whenever the search was attempted (including
+// zero-hit and errored attempts so the disclosure distinguishes them from turns
+// without injection), or (_, false) when searchClient is unwired or query is blank.
+func (c *wikiChatClient) searchTurnMemories(ctx context.Context, query string) (harnessMemoryInjection, bool) {
 	if c.searchClient == nil || strings.TrimSpace(query) == "" {
 		return harnessMemoryInjection{}, false
 	}
 
-	c.mu.Lock()
-	replyTo := c.replyToID
-	c.mu.Unlock()
-
-	callID := harnessMemoryCallIDPrefix + firstNonEmpty(replyTo, "turn")
-	injection := retrieveHarnessMemories(
+	injection := searchPreInferenceMemories(
 		ctx,
 		c.searchClient,
-		callID,
 		query,
-		defaultHarnessMemoryLimit,
-		defaultHarnessMemoryMaxChunksPerPage,
+		defaultPreInferenceSearchLimit,
+		defaultPreInferenceSearchMaxChunksPerPage,
 		nil,
 	)
 	if injection.IsError && ctx.Err() == nil {
-		slog.Warn("harness memory retrieval failed; proceeding without injected memories",
+		slog.Warn("pre-inference memory search failed; proceeding without injected memories",
 			logKeyPage, c.page, logKeyError, injection.Error)
 	}
 	return injection, true
@@ -1629,36 +1623,45 @@ func (c *wikiChatClient) retrieveTurnMemories(ctx context.Context, query string)
 // emitInjectedMemories delivers the harness-injected memories disclosure for
 // the current turn, creating the assistant message bubble first so the
 // disclosure attaches to the turn's reply and survives chatbuffer replay.
-func (c *wikiChatClient) emitInjectedMemories(ctx context.Context, call chatbuffer.MemorySearchCall) {
-	calls := []chatbuffer.MemorySearchCall{call}
+func (c *wikiChatClient) emitInjectedMemories(ctx context.Context, memories chatbuffer.InjectedMemories) {
 	msgID := c.ensureMessageBubble()
 	if msgID == "" {
+		copied := memories
 		c.mu.Lock()
-		c.pendingMemories = calls
+		c.pendingInjectedMemories = &copied
 		c.mu.Unlock()
 		return
 	}
-	c.sendMemoriesNotification(ctx, msgID, calls)
+	c.sendInjectedMemoriesNotification(ctx, msgID, memories)
 }
 
-// sendMemoriesNotification delivers the turn's memories snapshot to the wiki
-// server with explicit per-attempt timeout, overall deadline, and jittered
-// exponential-backoff retries.
-func (c *wikiChatClient) sendMemoriesNotification(ctx context.Context, msgID string, calls []chatbuffer.MemorySearchCall) {
-	if c.chatClient == nil || msgID == "" || len(calls) == 0 {
+// sendInjectedMemoriesNotification delivers the turn's harness-injected memories
+// payload to the wiki server with explicit per-attempt timeout, overall deadline,
+// and jittered exponential-backoff retries.
+func (c *wikiChatClient) sendInjectedMemoriesNotification(ctx context.Context, msgID string, memories chatbuffer.InjectedMemories) {
+	if c.chatClient == nil || msgID == "" {
 		return
 	}
-	req := &apiv1.SendMemoriesNotificationRequest{
-		Page:      c.page,
-		MessageId: msgID,
-		Calls:     memorySearchCallsToProto(calls),
+	var indexReady *bool
+	if memories.IndexReady != nil {
+		v := *memories.IndexReady
+		indexReady = &v
 	}
-	err := memoriesNotifyRetryBudget.run(ctx, func(attemptCtx context.Context) error {
-		_, callErr := c.chatClient.SendMemoriesNotification(attemptCtx, req)
+	req := &apiv1.SendInjectedMemoriesNotificationRequest{
+		Page:       c.page,
+		MessageId:  msgID,
+		Query:      memories.Query,
+		Chunks:     injectedMemoryChunksToProto(memories.Chunks),
+		IndexReady: indexReady,
+		IsError:    memories.IsError,
+		Error:      memories.Error,
+	}
+	err := injectedMemoriesNotifyRetryBudget.run(ctx, func(attemptCtx context.Context) error {
+		_, callErr := c.chatClient.SendInjectedMemoriesNotification(attemptCtx, req)
 		return callErr
 	})
 	if err != nil {
-		slog.Error("failed to send memories notification", logKeyPage, c.page, "message_id", msgID, "call_count", len(calls), logKeyError, err)
+		slog.Error("failed to send injected memories notification", logKeyPage, c.page, "message_id", msgID, "chunk_count", len(memories.Chunks), logKeyError, err)
 	}
 }
 
@@ -1703,6 +1706,7 @@ func (c *wikiChatClient) bestToolDetail(id string, locations []acp.ToolCallLocat
 func (c *wikiChatClient) endTurn() {
 	c.mu.Lock()
 	c.currentMsg = ""
+	c.pendingInjectedMemories = nil
 	c.mu.Unlock()
 }
 
@@ -2213,13 +2217,13 @@ func subscribeCancellations(ctx context.Context, wikiClient pageMessageSource, p
 // Returns (injection, outcomeOnAbort, aborted). When aborted is true the caller
 // must exit early without invoking the agent.
 func prepareTurnMemories(ctx, promptCtx context.Context, page string, chatClient *wikiChatClient, query string) (*harnessMemoryInjection, string, bool) {
-	inj, attempted := chatClient.retrieveTurnMemories(promptCtx, query)
+	inj, attempted := chatClient.searchTurnMemories(promptCtx, query)
 	if !attempted {
 		return nil, "", false
 	}
 	if promptCtx.Err() != nil {
 		if ctx.Err() == nil {
-			slog.Info("memory retrieval cancelled", logKeyPage, page, logKeyAction, turnOutcomeCancelled)
+			slog.Info("pre-inference memory search cancelled", logKeyPage, page, logKeyAction, turnOutcomeCancelled)
 			return nil, turnOutcomeCancelled, true
 		}
 		return nil, turnOutcomeError, true
@@ -2265,11 +2269,11 @@ func forwardUserMessage(ctx context.Context, entry *instanceEntry, chatClient *w
 
 	promptBlocks := buildPromptBlocks(promptCtx, chatClient, msg.SenderName, msg.Content, memoryBlock)
 
-	if memInjection != nil {
+	if memInjection != nil && promptCtx.Err() == nil {
 		// Emit the exact injected (or empty/errored) payload using the outer
 		// bridge ctx so a later Stop click does not drop the disclosure for
 		// memories already injected into this turn.
-		chatClient.emitInjectedMemories(ctx, memInjection.toMemorySearchCall())
+		chatClient.emitInjectedMemories(ctx, memInjection.toInjectedMemories())
 	}
 
 	if err := entry.setState(StatePrompting); err != nil {

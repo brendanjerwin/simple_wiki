@@ -17,30 +17,28 @@ import (
 
 const (
 	// Harness pre-inference SemanticSearch limits and latency budget.
-	// Interactive chat waits on retrieval before inference, so total added
+	// Interactive chat waits on the search before inference, so total added
 	// latency is strictly bounded to 5s overall (3s per attempt, at most 2
 	// attempts = 1 initial + 1 retry on transient errors, equal-jitter backoff
 	// in [75ms, 150ms]).
-	defaultHarnessMemoryLimit            = 5
-	defaultHarnessMemoryMaxChunksPerPage = 2
-	defaultHarnessMemoryAttemptTimeout   = 3 * time.Second
-	defaultHarnessMemoryOverallDeadline  = 5 * time.Second
-	defaultHarnessMemoryBaseBackoff      = 150 * time.Millisecond
-	defaultHarnessMemoryMaxBackoff       = 300 * time.Millisecond
-	defaultHarnessMemoryMaxAttempts      = 2
+	defaultPreInferenceSearchLimit            = 5
+	defaultPreInferenceSearchMaxChunksPerPage = 2
+	defaultPreInferenceSearchAttemptTimeout   = 3 * time.Second
+	defaultPreInferenceSearchOverallDeadline  = 5 * time.Second
+	defaultPreInferenceSearchBaseBackoff      = 150 * time.Millisecond
+	defaultPreInferenceSearchMaxBackoff       = 300 * time.Millisecond
+	defaultPreInferenceSearchMaxAttempts      = 2
 
-	harnessMemoryToolName       = "harness_semantic_search"
-	harnessMemoryCallIDPrefix   = "harness-memory-"
-	harnessMemoryHeading        = "## Retrieved Wiki Memories (Automatically Injected)"
-	harnessMemoryHeadingIntro   = "The harness automatically searched the wiki for context relevant to this user message and injected the top matching chunks below:"
-	harnessMemoryHeadingPathSep = " › "
+	injectedMemoriesHeading        = "## Injected Wiki Memories"
+	injectedMemoriesHeadingIntro   = "Before this turn, the harness searched the wiki for context relevant to the user's message and inserted the following chunks as memories:"
+	injectedMemoriesHeadingPathSep = " › "
 
-	defaultMemoriesNotifyAttemptTimeout  = 5 * time.Second
-	defaultMemoriesNotifyOverallDeadline = 15 * time.Second
-	defaultMemoriesNotifyBaseBackoff     = 200 * time.Millisecond
-	defaultMemoriesNotifyMaxBackoff      = 2 * time.Second
-	defaultMemoriesNotifyMaxAttempts     = 4
-	maxMemoryErrorRunes                  = 2000
+	defaultInjectedMemoriesNotifyAttemptTimeout  = 5 * time.Second
+	defaultInjectedMemoriesNotifyOverallDeadline = 15 * time.Second
+	defaultInjectedMemoriesNotifyBaseBackoff     = 200 * time.Millisecond
+	defaultInjectedMemoriesNotifyMaxBackoff      = 2 * time.Second
+	defaultInjectedMemoriesNotifyMaxAttempts     = 4
+	maxMemoryErrorRunes                          = 2000
 )
 
 // semanticSearcher queries the wiki's SearchService.SemanticSearch RPC.
@@ -50,13 +48,14 @@ type semanticSearcher interface {
 }
 
 // harnessMemoryInjection is the single source of truth for one interactive turn's
-// pre-inference semantic memory retrieval. Both the markdown block injected into
-// the agent prompt and the chatbuffer.MemorySearchCall disclosed to the chat UI
-// and stored for replay are derived directly from this struct.
+// harness-injected memories. The pre-inference semantic search produces candidate
+// results; those selected results become memories upon insertion, and both the
+// markdown block inserted into the agent prompt and the chatbuffer.InjectedMemories
+// payload disclosed to the chat UI and stored for replay derive directly from this
+// struct.
 type harnessMemoryInjection struct {
-	CallID     string
 	Query      string
-	Results    []chatbuffer.MemorySearchResult
+	Chunks     []chatbuffer.InjectedMemoryChunk
 	IndexReady *bool
 	IsError    bool
 	Error      string
@@ -66,18 +65,18 @@ type harnessMemoryInjection struct {
 // turn's canonical harnessMemoryInjection, enforcing maxResults total chunks
 // and maxPerPage chunks per unique page identifier in rank order.
 func buildHarnessMemoryInjection(
-	callID, query string,
+	query string,
 	resp *apiv1.SemanticSearchResponse,
 	maxResults, maxPerPage int,
 ) harnessMemoryInjection {
 	if maxResults <= 0 {
-		maxResults = defaultHarnessMemoryLimit
+		maxResults = defaultPreInferenceSearchLimit
 	}
 	if maxPerPage <= 0 {
-		maxPerPage = defaultHarnessMemoryMaxChunksPerPage
+		maxPerPage = defaultPreInferenceSearchMaxChunksPerPage
 	}
 
-	selected := make([]chatbuffer.MemorySearchResult, 0, min(len(resp.GetResults()), maxResults))
+	selected := make([]chatbuffer.InjectedMemoryChunk, 0, min(len(resp.GetResults()), maxResults))
 	perPageCount := make(map[string]int)
 
 	for _, r := range resp.GetResults() {
@@ -94,7 +93,7 @@ func buildHarnessMemoryInjection(
 		if id != "" {
 			perPageCount[id]++
 		}
-		selected = append(selected, chatbuffer.MemorySearchResult{
+		selected = append(selected, chatbuffer.InjectedMemoryChunk{
 			Rank:         len(selected) + 1,
 			Identifier:   id,
 			Title:        firstNonEmpty(r.GetTitle(), id),
@@ -114,105 +113,103 @@ func buildHarnessMemoryInjection(
 	}
 
 	return harnessMemoryInjection{
-		CallID:     callID,
 		Query:      query,
-		Results:    selected,
+		Chunks:     selected,
 		IndexReady: indexReady,
 		IsError:    false,
 		Error:      "",
 	}
 }
 
-// formatPromptBlock renders the exact retrieved chunks as a clearly delimited
-// compact markdown block for injection into the agent's prompt. Returns ""
-// when retrieval errored or returned zero results so nothing is injected.
+// formatPromptBlock renders the exact inserted memory chunks as a clearly
+// delimited compact markdown block for injection into the agent's prompt.
+// Returns "" when the pre-inference search errored or returned zero results so
+// nothing is injected.
 func (m harnessMemoryInjection) formatPromptBlock() string {
-	if m.IsError || len(m.Results) == 0 {
+	if m.IsError || len(m.Chunks) == 0 {
 		return ""
 	}
 
 	var sb strings.Builder
-	sb.WriteString(harnessMemoryHeading)
+	sb.WriteString(injectedMemoriesHeading)
 	sb.WriteString("\n\n")
-	sb.WriteString(harnessMemoryHeadingIntro)
+	sb.WriteString(injectedMemoriesHeadingIntro)
 
-	for _, r := range m.Results {
+	for _, ch := range m.Chunks {
 		sb.WriteString("\n\n")
-		title := firstNonEmpty(r.Title, r.Identifier)
-		sb.WriteString(fmt.Sprintf("### %d. %s", r.Rank, title))
-		if r.Identifier != "" {
-			sb.WriteString(fmt.Sprintf(" (`%s`)", r.Identifier))
+		title := firstNonEmpty(ch.Title, ch.Identifier)
+		sb.WriteString(fmt.Sprintf("### %d. %s", ch.Rank, title))
+		if ch.Identifier != "" {
+			sb.WriteString(fmt.Sprintf(" (`%s`)", ch.Identifier))
 		}
-		if len(r.HeadingPath) > 0 {
+		if len(ch.HeadingPath) > 0 {
 			sb.WriteString(" — ")
-			sb.WriteString(strings.Join(r.HeadingPath, harnessMemoryHeadingPathSep))
+			sb.WriteString(strings.Join(ch.HeadingPath, injectedMemoriesHeadingPathSep))
 		}
 		sb.WriteString("\n\n")
-		sb.WriteString(r.ChunkText)
+		sb.WriteString(ch.ChunkText)
 	}
 
 	return sb.String()
 }
 
-// toMemorySearchCall produces the chatbuffer.MemorySearchCall payload emitted
+// toInjectedMemories produces the chatbuffer.InjectedMemories payload emitted
 // to the chat stream and stored for replay from the exact same data used by
 // formatPromptBlock.
-func (m harnessMemoryInjection) toMemorySearchCall() chatbuffer.MemorySearchCall {
-	results := make([]chatbuffer.MemorySearchResult, len(m.Results))
-	for i, r := range m.Results {
-		rCopy := r
-		if len(r.HeadingPath) > 0 {
-			rCopy.HeadingPath = append([]string(nil), r.HeadingPath...)
+func (m harnessMemoryInjection) toInjectedMemories() chatbuffer.InjectedMemories {
+	chunks := make([]chatbuffer.InjectedMemoryChunk, len(m.Chunks))
+	for i, ch := range m.Chunks {
+		chCopy := ch
+		if len(ch.HeadingPath) > 0 {
+			chCopy.HeadingPath = append([]string(nil), ch.HeadingPath...)
 		}
-		results[i] = rCopy
+		chunks[i] = chCopy
 	}
 	var indexReady *bool
 	if m.IndexReady != nil {
 		v := *m.IndexReady
 		indexReady = &v
 	}
-	return chatbuffer.MemorySearchCall{
-		ToolCallID: m.CallID,
-		ToolName:   harnessMemoryToolName,
+	return chatbuffer.InjectedMemories{
 		Query:      m.Query,
-		Results:    results,
+		Chunks:     chunks,
 		IndexReady: indexReady,
 		IsError:    m.IsError,
 		Error:      m.Error,
 	}
 }
 
-// retrieveHarnessMemories executes SearchService.SemanticSearch with an
-// explicit per-attempt timeout, overall deadline, and jittered backoff retries
-// for transient failures. No score threshold (MinScore) is set because MaxSim
-// scores are ranking-only. Errors never abort the turn — they return an
+// searchPreInferenceMemories runs SearchService.SemanticSearch with an explicit
+// per-attempt timeout, overall deadline, and jittered backoff retries for
+// transient failures, turning the top matching chunks into the turn's
+// harnessMemoryInjection payload. No score threshold (MinScore) is set because
+// MaxSim scores are ranking-only. Errors never abort the turn — they return an
 // errored harnessMemoryInjection so the prompt proceeds without a memory block
 // while disclosing the failed attempt. Passing a nil runRetry uses the
 // production harness latency budget (3s attempt / 5s overall / max 2 attempts).
-func retrieveHarnessMemories(
+func searchPreInferenceMemories(
 	parentCtx context.Context,
 	searcher semanticSearcher,
-	callID, query string,
+	query string,
 	limit, maxChunksPerPage int,
 	runRetry func(context.Context, func(context.Context) error) error,
 ) harnessMemoryInjection {
 	if searcher == nil {
 		return harnessMemoryInjection{
-			CallID:  callID,
 			Query:   query,
-			Results: []chatbuffer.MemorySearchResult{},
+			Chunks:  []chatbuffer.InjectedMemoryChunk{},
 			IsError: true,
 			Error:   "semantic search client not configured",
 		}
 	}
 	if limit <= 0 {
-		limit = defaultHarnessMemoryLimit
+		limit = defaultPreInferenceSearchLimit
 	}
 	if maxChunksPerPage <= 0 {
-		maxChunksPerPage = defaultHarnessMemoryMaxChunksPerPage
+		maxChunksPerPage = defaultPreInferenceSearchMaxChunksPerPage
 	}
 	if runRetry == nil {
-		runRetry = harnessMemoryRetryBudget.run
+		runRetry = preInferenceSearchRetryBudget.run
 	}
 
 	req := &apiv1.SemanticSearchRequest{
@@ -234,15 +231,14 @@ func retrieveHarnessMemories(
 	})
 	if err != nil {
 		return harnessMemoryInjection{
-			CallID:  callID,
 			Query:   query,
-			Results: []chatbuffer.MemorySearchResult{},
+			Chunks:  []chatbuffer.InjectedMemoryChunk{},
 			IsError: true,
 			Error:   truncateRunes(err.Error(), maxMemoryErrorRunes),
 		}
 	}
 
-	return buildHarnessMemoryInjection(callID, query, resp, limit, maxChunksPerPage)
+	return buildHarnessMemoryInjection(query, resp, limit, maxChunksPerPage)
 }
 
 func firstNonEmpty(primary, fallback string) string {
@@ -266,46 +262,29 @@ func truncateRunes(s string, maxRunes int) string {
 	return s
 }
 
-// memorySearchCallsToProto converts chatbuffer MemorySearchCall values to proto.
-func memorySearchCallsToProto(calls []chatbuffer.MemorySearchCall) []*apiv1.MemorySearchCall {
-	out := make([]*apiv1.MemorySearchCall, len(calls))
-	for i, c := range calls {
-		results := make([]*apiv1.MemorySearchResult, len(c.Results))
-		for j, r := range c.Results {
-			results[j] = &apiv1.MemorySearchResult{
-				Rank:         int32(r.Rank),
-				Identifier:   r.Identifier,
-				Title:        r.Title,
-				Score:        r.Score,
-				ChunkText:    r.ChunkText,
-				HeadingPath:  append([]string(nil), r.HeadingPath...),
-				HeadingSlug:  r.HeadingSlug,
-				ChunkOrdinal: int32(r.ChunkOrdinal),
-				ChunkCount:   int32(r.ChunkCount),
-			}
-		}
-		var indexReady *bool
-		if c.IndexReady != nil {
-			v := *c.IndexReady
-			indexReady = &v
-		}
-		out[i] = &apiv1.MemorySearchCall{
-			ToolCallId: c.ToolCallID,
-			ToolName:   c.ToolName,
-			Query:      c.Query,
-			Results:    results,
-			IndexReady: indexReady,
-			IsError:    c.IsError,
-			Error:      c.Error,
+// injectedMemoryChunksToProto converts chatbuffer InjectedMemoryChunk values to proto.
+func injectedMemoryChunksToProto(chunks []chatbuffer.InjectedMemoryChunk) []*apiv1.InjectedMemoryChunk {
+	out := make([]*apiv1.InjectedMemoryChunk, len(chunks))
+	for i, ch := range chunks {
+		out[i] = &apiv1.InjectedMemoryChunk{
+			Rank:         int32(ch.Rank),
+			Identifier:   ch.Identifier,
+			Title:        ch.Title,
+			Score:        ch.Score,
+			ChunkText:    ch.ChunkText,
+			HeadingPath:  append([]string(nil), ch.HeadingPath...),
+			HeadingSlug:  ch.HeadingSlug,
+			ChunkOrdinal: int32(ch.ChunkOrdinal),
+			ChunkCount:   int32(ch.ChunkCount),
 		}
 	}
 	return out
 }
 
-// isRetryableMemoriesError reports whether err is a transient transport or
-// server error worth retrying for SemanticSearch retrieval or
-// SendMemoriesNotification delivery.
-func isRetryableMemoriesError(err error) bool {
+// isRetryableRPCError reports whether err is a transient transport or server
+// error worth retrying for pre-inference SemanticSearch or
+// SendInjectedMemoriesNotification delivery.
+func isRetryableRPCError(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -362,7 +341,7 @@ func retryTerminalError(parentCtx, overallCtx context.Context, err error) (bool,
 		}
 		return true, overallCtx.Err()
 	}
-	if !isRetryableMemoriesError(err) {
+	if !isRetryableRPCError(err) {
 		return true, err
 	}
 	return false, nil
@@ -379,20 +358,20 @@ type retryBudget struct {
 }
 
 var (
-	harnessMemoryRetryBudget = retryBudget{
-		attemptTimeout:  defaultHarnessMemoryAttemptTimeout,
-		overallDeadline: defaultHarnessMemoryOverallDeadline,
-		baseBackoff:     defaultHarnessMemoryBaseBackoff,
-		maxBackoff:      defaultHarnessMemoryMaxBackoff,
-		maxAttempts:     defaultHarnessMemoryMaxAttempts,
+	preInferenceSearchRetryBudget = retryBudget{
+		attemptTimeout:  defaultPreInferenceSearchAttemptTimeout,
+		overallDeadline: defaultPreInferenceSearchOverallDeadline,
+		baseBackoff:     defaultPreInferenceSearchBaseBackoff,
+		maxBackoff:      defaultPreInferenceSearchMaxBackoff,
+		maxAttempts:     defaultPreInferenceSearchMaxAttempts,
 	}
 
-	memoriesNotifyRetryBudget = retryBudget{
-		attemptTimeout:  defaultMemoriesNotifyAttemptTimeout,
-		overallDeadline: defaultMemoriesNotifyOverallDeadline,
-		baseBackoff:     defaultMemoriesNotifyBaseBackoff,
-		maxBackoff:      defaultMemoriesNotifyMaxBackoff,
-		maxAttempts:     defaultMemoriesNotifyMaxAttempts,
+	injectedMemoriesNotifyRetryBudget = retryBudget{
+		attemptTimeout:  defaultInjectedMemoriesNotifyAttemptTimeout,
+		overallDeadline: defaultInjectedMemoriesNotifyOverallDeadline,
+		baseBackoff:     defaultInjectedMemoriesNotifyBaseBackoff,
+		maxBackoff:      defaultInjectedMemoriesNotifyMaxBackoff,
+		maxAttempts:     defaultInjectedMemoriesNotifyMaxAttempts,
 	}
 )
 

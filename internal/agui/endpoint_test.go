@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -211,21 +212,17 @@ var _ = Describe("AgentRunEndpoint", func() {
 							{Content: "Read page", Status: "completed", Priority: "high"},
 						},
 					})
-					mgr.NotifyMemories("home", chatbuffer.MemoriesEvent{
+					mgr.NotifyInjectedMemories("home", chatbuffer.InjectedMemoriesEvent{
 						MessageID: msgID,
-						Calls: []chatbuffer.MemorySearchCall{
-							{
-								ToolCallID: "tc-mem",
-								ToolName:   "api_v1_SearchService_SemanticSearch",
-								Query:      "summary context",
-								Results: []chatbuffer.MemorySearchResult{
-									{
-										Rank:       1,
-										Identifier: "home",
-										Title:      "Home",
-										Score:      0.95,
-										ChunkText:  "Welcome home.",
-									},
+						Memories: chatbuffer.InjectedMemories{
+							Query: "summary context",
+							Chunks: []chatbuffer.InjectedMemoryChunk{
+								{
+									Rank:       1,
+									Identifier: "home",
+									Title:      "Home",
+									Score:      0.95,
+									ChunkText:  "Welcome home.",
 								},
 							},
 						},
@@ -325,14 +322,19 @@ var _ = Describe("AgentRunEndpoint", func() {
 				Expect(found).To(BeTrue())
 			})
 
-			It("should emit ACTIVITY_SNAPSHOT with activityType memories_injected", func() {
-				var found bool
+			It("should emit ACTIVITY_SNAPSHOT with activityType memories_injected carrying the injected payload", func() {
+				var content string
 				for _, e := range events {
 					if e.Type == agui.EventTypeActivitySnapshot && e.StringField("activityType") == "memories_injected" {
-						found = true
+						content = string(e.Fields["content"])
 					}
 				}
-				Expect(found).To(BeTrue())
+				Expect(content).To(ContainSubstring(`"query":"summary context"`))
+				Expect(content).To(ContainSubstring(`"chunks":[`))
+				Expect(content).To(ContainSubstring(`"Welcome home."`))
+				Expect(content).NotTo(ContainSubstring(`"toolCallId"`))
+				Expect(content).NotTo(ContainSubstring(`"toolName"`))
+				Expect(content).NotTo(ContainSubstring(`"calls"`))
 			})
 		})
 
@@ -601,11 +603,14 @@ var _ = Describe("AgentRunEndpoint", func() {
 				}
 
 				results = make([]string, len(cases))
+				var wg sync.WaitGroup
 				doneCh := make(chan struct{})
 				for i, tc := range cases {
 					idx := i
 					permID := tc.id
+					wg.Add(1)
 					go func() {
+						defer wg.Done()
 						results[idx] = mgr.RequestPermission(context.Background(), "resume-page", permID, "Title", "Desc", nil)
 					}()
 				}
@@ -635,10 +640,11 @@ var _ = Describe("AgentRunEndpoint", func() {
 				req := httptest.NewRequest(http.MethodPost, "/api/agui/run", bytes.NewReader(payload))
 				endpoint.ServeHTTP(rec, req)
 				<-doneCh
+				wg.Wait()
 			})
 
 			It("should map each resume response to the expected option ID", func() {
-				Eventually(func() []string { return results }, time.Second).Should(Equal([]string{
+				Expect(results).To(Equal([]string{
 					"approve",
 					"",
 					"",
