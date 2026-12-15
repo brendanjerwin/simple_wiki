@@ -191,7 +191,7 @@ export class AgentSelector extends LitElement {
  declare page: string;
 
  /**
-  * Effective agent id reported by the panel's GetChatStatus poll. When this
+  * Effective agent id reported by the panel's thread status poll. When this
   * diverges from the desired binding (and is set), the header shows a
   * "switching…" hint. Empty when unknown.
   */

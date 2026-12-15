@@ -1,9 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { html } from 'lit';
 import { action } from 'storybook/actions';
-import { Sender } from '../gen/api/v1/chat_pb.js';
 import './chat-message-bubble.js';
-import type { ReactionGroup } from './chat-message-bubble.js';
 import type { ToolCallState, PlanEntryState, InjectedMemoriesState } from './page-chat-panel.js';
 
 const meta: Meta = {
@@ -14,7 +12,7 @@ const meta: Meta = {
     backgrounds: { default: 'dark' },
     docs: {
       description: {
-        component: 'A single chat message bubble supporting user/assistant styling, reactions, threading, edit state, live tool-use progress, and plan display.',
+        component: 'A single chat message bubble supporting user/assistant styling, native AG-UI reasoning, threading, edit state, live tool-use progress, harness-injected memories, and plan display.',
       },
     },
   },
@@ -25,7 +23,6 @@ type Story = StoryObj;
 
 const assistantHtml = '<p>Of course! I can see this page has a <strong>checklist</strong> and some <em>frontmatter</em>. What would you like to change?</p>';
 const editedHtml = "<p>I've updated the description. Let me know if you'd like further changes.</p>";
-const reactionsHtml = '<p>Done! The page has been updated with the new inventory items.</p>';
 const replyHtml = '<p>Regarding your earlier question about the frontmatter...</p>';
 const longHtml = "<p>Here's a comprehensive analysis of your page structure:</p><ul><li>The frontmatter contains 12 fields including inventory tracking</li><li>There are 3 checklists with a total of 47 items</li><li>The blog section has 5 published articles</li><li>Several template macros are in use: LinkTo, Checklist, and Blog</li></ul><p>I'd recommend organizing the checklists by priority and archiving completed items to keep the page manageable.</p>";
 
@@ -33,7 +30,7 @@ export const UserMessage: Story = {
   render: () => html`
     <chat-message-bubble
       message-id="msg-1"
-      .sender=${Sender.USER}
+      .sender=${'user'}
       sender-name="Brendan"
       content="Hey Assistant, can you help me with this page?"
     ></chat-message-bubble>
@@ -44,7 +41,7 @@ export const AssistantMessage: Story = {
   render: () => html`
     <chat-message-bubble
       message-id="msg-2"
-      .sender=${Sender.ASSISTANT}
+      .sender=${'assistant'}
       .renderedHtml=${assistantHtml}
     ></chat-message-bubble>
   `,
@@ -54,36 +51,18 @@ export const EditedMessage: Story = {
   render: () => html`
     <chat-message-bubble
       message-id="msg-3"
-      .sender=${Sender.ASSISTANT}
+      .sender=${'assistant'}
       .renderedHtml=${editedHtml}
       ?edited=${true}
     ></chat-message-bubble>
   `,
 };
 
-export const WithReactions: Story = {
-  render: () => {
-    const reactions: ReactionGroup[] = [
-      { emoji: '👍', reactors: ['assistant'], count: 1 },
-      { emoji: '🎉', reactors: ['assistant', 'user1'], count: 2 },
-      { emoji: '❤️', reactors: ['assistant'], count: 1 },
-    ];
-    return html`
-      <chat-message-bubble
-        message-id="msg-4"
-        .sender=${Sender.ASSISTANT}
-        .renderedHtml=${reactionsHtml}
-        .reactions=${reactions}
-      ></chat-message-bubble>
-    `;
-  },
-};
-
 export const WithReplyLink: Story = {
   render: () => html`
     <chat-message-bubble
       message-id="msg-6"
-      .sender=${Sender.ASSISTANT}
+      .sender=${'assistant'}
       .renderedHtml=${replyHtml}
       reply-to-id="msg-1"
       @scroll-to-message=${action('scroll-to-message')}
@@ -103,7 +82,7 @@ export const LongContent: Story = {
     <div style="max-width: 350px;">
       <chat-message-bubble
         message-id="msg-7"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${longHtml}
       ></chat-message-bubble>
     </div>
@@ -125,7 +104,7 @@ export const LiveToolCall: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-live-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -155,7 +134,7 @@ export const PendingToolCall: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-pending-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -193,7 +172,7 @@ export const CompletedToolCall: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-done-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${'<p>Done! Found 3 matching items in the inventory.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -223,7 +202,7 @@ export const FailedToolCall: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-fail-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${'<p>I encountered an error while trying to run the command.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -269,7 +248,7 @@ export const MixedToolCalls: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-mixed-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -296,7 +275,7 @@ export const WithPlan: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-plan"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .plan=${plan}
       ></chat-message-bubble>
@@ -339,7 +318,7 @@ export const LiveToolCallWithPlan: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-combo"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .toolCalls=${toolCalls}
         .plan=${plan}
@@ -370,7 +349,7 @@ export const LongRunningToolCall: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-long-tc"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         content=""
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -400,7 +379,7 @@ export const LongRunningToolCallCompleted: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-long-done"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${'<p>The cluster is healthy. All 6 nodes are ready, 135 pods running, no critical issues detected.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -430,7 +409,7 @@ export const LongRunningToolCallFailed: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-long-fail"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${'<p>I was unable to remediate gpu-box-2 — the SSH connection timed out. The node may be powered off or network-isolated.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -475,7 +454,7 @@ export const ExpandableToolCalls: Story = {
     return html`
       <chat-message-bubble
         message-id="msg-expandable-tools"
-        .sender=${Sender.ASSISTANT}
+        .sender=${'assistant'}
         .renderedHtml=${'<p>I read the grocery list and attempted to update a system page. Click either tool pill below to inspect its JSON arguments, result, or error.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
@@ -494,14 +473,15 @@ export const WithCollapsibleReasoning: Story = {
   render: () => html`
     <chat-message-bubble
       message-id="msg-reasoning"
-      .sender=${Sender.ASSISTANT}
-      .renderedHtml=${'<details><summary>Thinking...</summary><p>Comparing checklist items against recent receipts to avoid duplicates.</p></details><p>I added 3 missing items to your shopping list.</p>'}
+      .sender=${'assistant'}
+      .reasoning=${'Comparing checklist items against recent receipts to avoid duplicates.'}
+      .renderedHtml=${'<p>I added 3 missing items to your shopping list.</p>'}
     ></chat-message-bubble>
   `,
   parameters: {
     docs: {
       description: {
-        story: 'Assistant messages with reasoning extract it into a dedicated collapsible Reasoning channel above the main response.',
+        story: 'Assistant messages bind native AG-UI REASONING_* text into a collapsible Reasoning channel above the main response.',
       },
     },
   },
@@ -563,8 +543,9 @@ export const WithMemoriesInjected: Story = {
       <div style="max-width: 350px;">
         <chat-message-bubble
           message-id="msg-memories-single"
-          .sender=${Sender.ASSISTANT}
-          .renderedHtml=${'<details><summary>Thinking...</summary><p>The injected wiki memories returned two storage locations.</p></details><p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
+          .sender=${'assistant'}
+          .reasoning=${'The injected wiki memories returned two storage locations.'}
+          .renderedHtml=${'<p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 batteries are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
           .injectedMemories=${injectedMemories}
           .toolCalls=${toolCalls}
         ></chat-message-bubble>
@@ -593,7 +574,7 @@ export const WithEmptyPreInferenceSearch: Story = {
       <div style="max-width: 350px;">
         <chat-message-bubble
           message-id="msg-memories-empty"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           .renderedHtml=${'<p>I did not find any existing notes on that topic yet, so here is a fresh answer.</p>'}
           .injectedMemories=${injectedMemories}
         ></chat-message-bubble>
@@ -622,7 +603,7 @@ export const WithIndexBackfilling: Story = {
       <div style="max-width: 350px;">
         <chat-message-bubble
           message-id="msg-memories-backfill"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           .renderedHtml=${'<p>I did not find a separate holiday delay note yet while the semantic index is still backfilling.</p>'}
           .injectedMemories=${injectedMemories}
         ></chat-message-bubble>
@@ -650,7 +631,7 @@ export const WithPreInferenceSearchError: Story = {
       <div style="max-width: 350px;">
         <chat-message-bubble
           message-id="msg-memories-error"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           .renderedHtml=${'<p>Here is my reply without injected wiki memories.</p>'}
           .injectedMemories=${injectedMemories}
         ></chat-message-bubble>

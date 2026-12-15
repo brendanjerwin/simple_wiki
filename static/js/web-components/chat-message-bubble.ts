@@ -2,13 +2,8 @@ import { LitElement, html, css, nothing } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { colorCSS, typographyCSS } from './shared-styles.js';
-import { Sender } from '../gen/api/v1/chat_pb.js';
-import type { ToolCallState, PlanEntryState, BackgroundTaskState, InjectedMemoriesState, InjectedMemoryChunkState } from './page-chat-panel.js';
-export interface ReactionGroup {
- emoji: string;
- reactors: string[];
- count: number;
-}
+import type { ChatMessageRole } from '../services/agui-chat-client.js';
+import type { ToolCallState, PlanEntryState, InjectedMemoriesState, InjectedMemoryChunkState } from './page-chat-panel.js';
 
 export interface ScrollToMessageEventDetail {
  messageId: string;
@@ -113,30 +108,6 @@ export class ChatMessageBubble extends LitElement {
       .reply-link:hover {
         color: var(--color-text-primary);
         text-decoration: underline;
-      }
-
-      .reactions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-        margin-top: 4px;
-      }
-
-      .reaction-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        padding: 2px 6px;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid var(--color-border-subtle);
-        font-size: 0.8rem;
-        cursor: default;
-      }
-
-      .reaction-count {
-        font-size: 0.7rem;
-        color: var(--color-text-muted);
       }
 
       .tool-calls {
@@ -649,8 +620,8 @@ export class ChatMessageBubble extends LitElement {
  @property({ type: String, attribute: 'message-id' })
  declare messageId: string;
 
- @property({ type: Number })
- declare sender: Sender;
+ @property({ type: String })
+ declare sender: ChatMessageRole;
 
  @property({ type: String, attribute: 'sender-name' })
  declare senderName: string;
@@ -682,13 +653,8 @@ export class ChatMessageBubble extends LitElement {
  declare replyToId: string;
 
  @property({ attribute: false })
- declare reactions: ReactionGroup[];
-
- @property({ attribute: false })
  declare toolCalls: ToolCallState[];
 
- @property({ attribute: false })
- declare backgroundTask: BackgroundTaskState | null;
  @property({ attribute: false })
  declare plan: PlanEntryState[];
 
@@ -706,7 +672,7 @@ export class ChatMessageBubble extends LitElement {
  constructor() {
   super();
   this.messageId = '';
-  this.sender = Sender.SENDER_UNSPECIFIED;
+  this.sender = 'assistant';
   this.senderName = '';
   this.agentDisplayName = '';
   this.systemEvent = false;
@@ -715,21 +681,19 @@ export class ChatMessageBubble extends LitElement {
   this.reasoning = '';
   this.edited = false;
   this.replyToId = '';
-  this.reactions = [];
   this.toolCalls = [];
   this.plan = [];
   this.injectedMemories = null;
   this._nowMs = Date.now();
   this._expandedToolCallIds = new Set();
-  this.backgroundTask = null;
  }
+
+ private _isLiveToolCallStatus(status: string): boolean {
+  return status === 'pending' || status === 'in_progress' || status === 'running';
+ }
+
  private _hasLiveToolCall(): boolean {
-  if (this.toolCalls.some((tc) => tc.status === 'pending' || tc.status === 'in_progress')) return true;
-  if (this.backgroundTask) {
-   const s = this.backgroundTask.status;
-   if (s === 'promoted' || s === 'working') return true;
-  }
-  return false;
+  return this.toolCalls.some((tc) => this._isLiveToolCallStatus(tc.status));
  }
 
  override connectedCallback() {
@@ -770,7 +734,7 @@ export class ChatMessageBubble extends LitElement {
  }
 
  override render() {
-  const isUser = this.sender === Sender.USER;
+  const isUser = this.sender === 'user';
   let bubbleClass: string;
   if (this.systemEvent) {
     bubbleClass = 'system-event';
@@ -778,10 +742,9 @@ export class ChatMessageBubble extends LitElement {
     bubbleClass = isUser ? 'user' : 'assistant';
   }
 
-  const { reasoningHtml, bodyHtml, extracted } = this._splitReasoningFromRenderedHtml();
   const visibleContent = this.content.replaceAll('\u200B', '').trim();
-  const hasReasoning = Boolean(reasoningHtml || this.reasoning);
-  const showBodyContent = Boolean(bodyHtml) || (!extracted && visibleContent !== '');
+  const hasReasoning = Boolean(this.reasoning);
+  const showBodyContent = Boolean(this.renderedHtml) || visibleContent !== '';
   const isStreamingReasoningOnly = hasReasoning && !showBodyContent;
 
   return html`
@@ -800,37 +763,22 @@ export class ChatMessageBubble extends LitElement {
         ${this.senderName
     ? html`<div class="sender-name">${this.senderName}</div>`
     : nothing}
-        ${this._renderReasoningChannel(reasoningHtml, isStreamingReasoningOnly)}
+        ${this._renderReasoningChannel(isStreamingReasoningOnly)}
         ${this._renderMemoriesDisclosure()}
         ${showBodyContent
     ? html`<div class="content">
-            ${bodyHtml
-       ? unsafeHTML(bodyHtml)
+            ${this.renderedHtml
+       ? unsafeHTML(this.renderedHtml)
        : html`${visibleContent}`}
           </div>`
     : nothing}
         ${this._renderAgentLabel()}
         ${this._renderToolCalls()}
-        ${this._renderBackgroundTask()}
         ${this._renderPlan()}
         ${this.edited
     ? html`<div class="edited-indicator">(edited)</div>`
     : nothing}
       </div>
-      ${this.reactions.length > 0
-    ? html`<div class="reactions">
-            ${this.reactions.map(
-     (r) => html`
-                <span class="reaction-chip">
-                  <span>${r.emoji}</span>
-                  ${r.count > 1
-       ? html`<span class="reaction-count">${r.count}</span>`
-       : nothing}
-                </span>
-              `,
-    )}
-          </div>`
-    : nothing}
     `;
  }
 
@@ -844,7 +792,8 @@ export class ChatMessageBubble extends LitElement {
  private _toolCallStatusIcon(status: string): string {
   switch (status) {
    case 'pending': return '•';   // bullet — neutral dot
-   case 'in_progress': return '⏳'; // hourglass
+   case 'in_progress':
+   case 'running': return '⏳'; // hourglass
    case 'completed': return '✅';  // check mark
    case 'failed': return '❌';     // cross mark
    default: return '•';           // bullet
@@ -881,26 +830,16 @@ export class ChatMessageBubble extends LitElement {
  private _renderToolCalls() {
   if (this.toolCalls.length === 0) return nothing;
 
-  // Suppress tool calls that have been promoted to background tasks so showing
-  // both is avoided. Model-initiated SemanticSearch calls remain ordinary tool
-  // calls — they are distinct from the harness-injected Memories disclosure.
-  const suppressedIds = new Set<string>();
-  if (this.backgroundTask) {
-   suppressedIds.add(this.backgroundTask.toolCallId);
-  }
-  const visible = this.toolCalls.filter((tc) => !suppressedIds.has(tc.toolCallId));
-  if (visible.length === 0) return nothing;
-
   return html`
       <div class="tool-calls">
-        ${visible.map((tc) => this._renderToolCall(tc))}
+        ${this.toolCalls.map((tc) => this._renderToolCall(tc))}
       </div>
     `;
  }
 
  private _isLongRunning(tc: ToolCallState): boolean {
   const elapsedMs = this._nowMs - tc.startedAtMs;
-  return Number.isFinite(elapsedMs) && elapsedMs >= this._longRunningThresholdMs;
+  return tc.startedAtMs > 0 && Number.isFinite(elapsedMs) && elapsedMs >= this._longRunningThresholdMs;
  }
 
   private _renderToolCall(tc: ToolCallState) {
@@ -908,7 +847,7 @@ export class ChatMessageBubble extends LitElement {
     return this._renderExpandedToolCallInspector(tc);
    }
 
-   const isLive = tc.status === 'pending' || tc.status === 'in_progress';
+   const isLive = this._isLiveToolCallStatus(tc.status);
    if (isLive) {
     return this._renderLiveToolCall(tc);
    }
@@ -1096,40 +1035,13 @@ export class ChatMessageBubble extends LitElement {
    `;
   }
 
-  private _splitReasoningFromRenderedHtml(): { reasoningHtml: string; bodyHtml: string; extracted: boolean } {
-   const sourceHtml = this.renderedHtml || (this.content.includes('<details') ? this.content : '');
-   if (!sourceHtml || !sourceHtml.includes('<details')) {
-    return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
-   }
-   try {
-    const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
-    const firstEl = doc.body.firstElementChild;
-    if (!firstEl || firstEl.tagName.toLowerCase() !== 'details') {
-     return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
-    }
-    const summary = firstEl.querySelector('summary');
-    const summaryText = summary?.textContent?.trim().toLowerCase() ?? '';
-    if (!summaryText.startsWith('thinking') && !summaryText.startsWith('reasoning')) {
-     return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
-    }
-    summary?.remove();
-    const reasoningHtml = firstEl.innerHTML.trim();
-    firstEl.remove();
-    return { reasoningHtml, bodyHtml: doc.body.innerHTML.trim(), extracted: true };
-   } catch {
-    return { reasoningHtml: '', bodyHtml: this.renderedHtml, extracted: false };
-   }
-  }
-
-  private _renderReasoningChannel(extractedHtml: string, openByDefault = false) {
-   if (!extractedHtml && !this.reasoning) return nothing;
+  private _renderReasoningChannel(openByDefault = false) {
+   if (!this.reasoning) return nothing;
    const label = openByDefault ? '💭 Thinking…' : '💭 Reasoning';
    return html`
       <details class="reasoning-channel" ?open=${openByDefault}>
         <summary class="reasoning-summary">${label}</summary>
-        <div class="reasoning-body">
-          ${extractedHtml ? unsafeHTML(extractedHtml) : html`${this.reasoning}`}
-        </div>
+        <div class="reasoning-body">${this.reasoning}</div>
       </details>
     `;
   }
@@ -1265,54 +1177,7 @@ export class ChatMessageBubble extends LitElement {
   }
 
 
- private _renderBackgroundTask() {
-  if (!this.backgroundTask) return nothing;
-
-  const bt = this.backgroundTask;
-  const isLive = bt.status === 'promoted' || bt.status === 'working';
-  const elapsedMs = this._nowMs - bt.startedAtMs;
-  const showElapsed = Number.isFinite(elapsedMs) && elapsedMs >= 0;
-  const kindGlyph = '🔧';
-
-  if (isLive) {
-   return html`
-        <div class="tool-call-live long-running">
-          <div class="tool-call-live-header">
-            <span class="status-icon">⏳</span>
-            <span class="kind-glyph">${kindGlyph}</span>
-            <span class="tool-call-live-title">${bt.title}</span>
-            ${showElapsed
-     ? html`<span class="tool-call-elapsed">${this._formatElapsedMs(elapsedMs)}</span>`
-     : nothing}
-          </div>
-          ${bt.detail
-     ? html`<div class="tool-call-detail">${bt.detail}</div>`
-     : nothing}
-        </div>
-      `;
-  }
-
-  // Completed or failed background task — show expanded result card
-  const resultClass = bt.status === 'failed' ? 'tool-call-result failed' : 'tool-call-result';
-  const statusIcon = bt.status === 'failed' ? '❌' : '✅';
-  const durationMs = showElapsed ? elapsedMs : 0;
-  return html`
-        <div class="${resultClass}">
-          <div class="tool-call-result-header">
-            <span class="status-icon">${statusIcon}</span>
-            <span class="kind-glyph">${kindGlyph}</span>
-            <span class="tool-call-result-title">${bt.title}</span>
-            ${showElapsed
-    ? html`<span class="tool-call-result-elapsed">${this._formatElapsedMs(durationMs)}</span>`
-    : nothing}
-          </div>
-          ${bt.detail
-    ? html`<div class="tool-call-result-detail">${bt.detail}</div>`
-    : nothing}
-        </div>
-      `;
- }
- private _planEntryIcon(status: string): string {
+  private _planEntryIcon(status: string): string {
   switch (status) {
    case 'completed': return '☑';
    case 'in_progress': return '🔄';

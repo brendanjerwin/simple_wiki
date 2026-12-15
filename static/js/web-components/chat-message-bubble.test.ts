@@ -1,8 +1,7 @@
 import { expect, fixture, html } from '@open-wc/testing';
 import { useFakeTimers, type SinonFakeTimers } from 'sinon';
-import { Sender } from '../gen/api/v1/chat_pb.js';
 import './chat-message-bubble.js';
-import type { ChatMessageBubble, ReactionGroup, ScrollToMessageEventDetail } from './chat-message-bubble.js';
+import type { ChatMessageBubble, ScrollToMessageEventDetail } from './chat-message-bubble.js';
 import type { ToolCallState, PlanEntryState, InjectedMemoriesState } from './page-chat-panel.js';
 
 describe('ChatMessageBubble', () => {
@@ -13,7 +12,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-1"
-          .sender=${Sender.USER}
+          .sender=${'user'}
           content="Hello there"
         ></chat-message-bubble>
       `);
@@ -37,7 +36,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-2"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           .renderedHtml=${'<p>Hello <strong>world</strong></p>'}
         ></chat-message-bubble>
       `);
@@ -62,7 +61,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-3"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           content="Updated text"
           ?edited=${true}
         ></chat-message-bubble>
@@ -83,7 +82,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-4"
-          .sender=${Sender.USER}
+          .sender=${'user'}
           content="Original text"
         ></chat-message-bubble>
       `);
@@ -92,55 +91,6 @@ describe('ChatMessageBubble', () => {
     it('should not show the edited indicator', () => {
       const edited = el.shadowRoot!.querySelector('.edited-indicator');
       expect(edited).to.not.exist;
-    });
-  });
-
-  describe('when the message has reactions', () => {
-    let el: ChatMessageBubble;
-    const reactions: ReactionGroup[] = [
-      { emoji: '👍', reactors: ['assistant'], count: 1 },
-      { emoji: '❤️', reactors: ['assistant', 'user1'], count: 2 },
-    ];
-
-    beforeEach(async () => {
-      el = await fixture(html`
-        <chat-message-bubble
-          message-id="msg-5"
-          .sender=${Sender.ASSISTANT}
-          content="Great idea"
-          .reactions=${reactions}
-        ></chat-message-bubble>
-      `);
-    });
-
-    it('should render reaction chips', () => {
-      const chips = el.shadowRoot!.querySelectorAll('.reaction-chip');
-      expect(chips).to.have.lengthOf(2);
-    });
-
-    it('should show count badge for reactions with count > 1', () => {
-      const counts = el.shadowRoot!.querySelectorAll('.reaction-count');
-      expect(counts).to.have.lengthOf(1);
-      expect(counts[0]!.textContent).to.equal('2');
-    });
-  });
-
-  describe('when the message has no reactions', () => {
-    let el: ChatMessageBubble;
-
-    beforeEach(async () => {
-      el = await fixture(html`
-        <chat-message-bubble
-          message-id="msg-6"
-          .sender=${Sender.USER}
-          content="Test"
-        ></chat-message-bubble>
-      `);
-    });
-
-    it('should not render the reactions container', () => {
-      const reactions = el.shadowRoot!.querySelector('.reactions');
-      expect(reactions).to.not.exist;
     });
   });
 
@@ -153,7 +103,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-7"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           content="This is a reply"
           reply-to-id="msg-1"
         ></chat-message-bubble>
@@ -191,7 +141,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-8"
-          .sender=${Sender.USER}
+          .sender=${'user'}
           content="Not a reply"
         ></chat-message-bubble>
       `);
@@ -210,7 +160,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-9"
-          .sender=${Sender.USER}
+          .sender=${'user'}
           sender-name="Alice"
           content="Named message"
         ></chat-message-bubble>
@@ -231,7 +181,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-agent-1"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           .senderName=${'TestPersona'}
           agent-display-name="Helper Agent"
           content="Here is your answer"
@@ -253,7 +203,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="msg-agent-2"
-          .sender=${Sender.ASSISTANT}
+          .sender=${'assistant'}
           content="Legacy answer"
         ></chat-message-bubble>
       `);
@@ -272,7 +222,7 @@ describe('ChatMessageBubble', () => {
       el = await fixture(html`
         <chat-message-bubble
           message-id="agent-change-1"
-          .sender=${Sender.SENDER_UNSPECIFIED}
+          .sender=${'system'}
           .systemEvent=${true}
           content="Brendan switched the agent to Helper Agent"
         ></chat-message-bubble>
@@ -305,7 +255,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-empty"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="No tools"
             .toolCalls=${[]}
           ></chat-message-bubble>
@@ -334,7 +284,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-live"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Using tools"
             .toolCalls=${[inProgressToolCall]}
           ></chat-message-bubble>
@@ -390,7 +340,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-pending"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Using tools"
             .toolCalls=${[pendingToolCall]}
           ></chat-message-bubble>
@@ -423,7 +373,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-done"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Done"
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
@@ -486,7 +436,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-fail"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Failed"
             .toolCalls=${[failedToolCall]}
           ></chat-message-bubble>
@@ -521,7 +471,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-multi"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Used tools"
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
@@ -551,7 +501,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-unknown"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Unknown status"
             .toolCalls=${[{ toolCallId: 'tc-x', title: 'Mystery', status: 'unknown_status', kind: '', detail: '', completedAtMs: null, startedAtMs: Date.now() }]}
           ></chat-message-bubble>
@@ -588,7 +538,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-long-live"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Working on it"
             .toolCalls=${[longRunningToolCall]}
           ></chat-message-bubble>
@@ -638,7 +588,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-long-done"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Done"
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
@@ -694,7 +644,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-long-fail"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Failed"
             .toolCalls=${[failedToolCall]}
           ></chat-message-bubble>
@@ -732,7 +682,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-short-done"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Done"
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
@@ -771,7 +721,7 @@ describe('ChatMessageBubble', () => {
           el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-sibling"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Working"
             .toolCalls=${[shortCompleted, liveInProgress]}
           ></chat-message-bubble>
@@ -840,7 +790,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-timer"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Tool running"
             .toolCalls=${[liveToolCall]}
           ></chat-message-bubble>
@@ -888,7 +838,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-no-start"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Tool running"
             .toolCalls=${[toolCallWithoutStart]}
           ></chat-message-bubble>
@@ -920,7 +870,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-timer-done"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Tool done"
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
@@ -944,7 +894,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-plan-empty"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="No plan"
             .plan=${[]}
           ></chat-message-bubble>
@@ -964,7 +914,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-plan-undefined"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="No plan field"
             .plan=${undefined as unknown as PlanEntryState[]}
           ></chat-message-bubble>
@@ -993,7 +943,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-plan"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Working..."
             .plan=${plan}
           ></chat-message-bubble>
@@ -1059,7 +1009,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-inspect"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Read it."
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
@@ -1146,7 +1096,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-err"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Failed."
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
@@ -1169,22 +1119,24 @@ describe('ChatMessageBubble', () => {
   });
 
   describe('collapsible reasoning channel', () => {
-    describe('when renderedHtml starts with a Thinking details block', () => {
+    describe('when native AG-UI reasoning is present alongside renderedHtml', () => {
       let el: ChatMessageBubble;
 
       beforeEach(async () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-reason"
-            .sender=${Sender.ASSISTANT}
-            .renderedHtml=${'<details><summary>Thinking...</summary><p>Let me check the page.</p></details><p>Here is the answer.</p>'}
+            .sender=${'assistant'}
+            .reasoning=${'Let me check the page.'}
+            .renderedHtml=${'<p>Here is the answer.</p>'}
           ></chat-message-bubble>
         `);
       });
 
-      it('should render the dedicated reasoning channel', () => {
-        const channel = el.shadowRoot!.querySelector('.reasoning-channel');
+      it('should render the dedicated reasoning channel collapsed by default', () => {
+        const channel = el.shadowRoot!.querySelector<HTMLDetailsElement>('.reasoning-channel');
         expect(channel).to.exist;
+        expect(channel!.open).to.be.false;
       });
 
       it('should place the reasoning text inside the reasoning body', () => {
@@ -1206,7 +1158,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-reason-prop"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content="Final answer"
             reasoning="Step-by-step analysis"
           ></chat-message-bubble>
@@ -1226,9 +1178,8 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-reason-only"
-            .sender=${Sender.ASSISTANT}
-            .content=${'<details><summary>Thinking...</summary>\n\nChecking pantry frontmatter\n\n</details>\n\n'}
-            .renderedHtml=${'<details><summary>Thinking...</summary><p>Checking pantry frontmatter</p></details>'}
+            .sender=${'assistant'}
+            .reasoning=${'Checking pantry frontmatter'}
           ></chat-message-bubble>
         `);
       });
@@ -1240,7 +1191,7 @@ describe('ChatMessageBubble', () => {
         expect(channel!.querySelector('.reasoning-summary')?.textContent?.trim()).to.equal('💭 Thinking…');
       });
 
-      it('should not leak raw <details> markup into .content', () => {
+      it('should not render an empty .content node', () => {
         expect(el.shadowRoot!.querySelector('.content')).to.be.null;
       });
     });
@@ -1252,7 +1203,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tool-only"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             content=${'\u200B'}
             .toolCalls=${[{
               toolCallId: 'tc-1',
@@ -1282,7 +1233,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-no-mem"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             .renderedHtml=${'<p>Regular answer without search.</p>'}
             .injectedMemories=${null}
           ></chat-message-bubble>
@@ -1355,7 +1306,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-mem-single"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             .renderedHtml=${'<p>Batteries are in the kitchen junk drawer.</p>'}
             .injectedMemories=${injectedMemories}
             .toolCalls=${toolCalls}
@@ -1424,7 +1375,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-mem-backfill"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             .renderedHtml=${'<p>Answer while index backfills.</p>'}
             .injectedMemories=${injectedMemories}
           ></chat-message-bubble>
@@ -1453,7 +1404,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-mem-err"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             .renderedHtml=${'<p>I fell back to keyword search.</p>'}
             .injectedMemories=${injectedMemories}
           ></chat-message-bubble>
@@ -1481,7 +1432,7 @@ describe('ChatMessageBubble', () => {
         el = await fixture(html`
           <chat-message-bubble
             message-id="msg-mem-zero"
-            .sender=${Sender.ASSISTANT}
+            .sender=${'assistant'}
             .renderedHtml=${'<p>Here is my answer.</p>'}
             .injectedMemories=${injectedMemories}
           ></chat-message-bubble>

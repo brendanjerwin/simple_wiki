@@ -7,13 +7,12 @@ const SCROLL_SETTLE_TIMEOUT_MS = 2000;
 
 type MessageSpec = {
   id: string;
-  sender: number;
+  sender: 'user' | 'assistant';
   content: string;
   renderedHtml: string;
   senderName: string;
   replyToId: string;
   edited: boolean;
-  sequence: number;
   toolCalls: Array<{ toolCallId: string; title: string; status: string }>;
 };
 
@@ -80,9 +79,12 @@ async function injectMessagesWithMap(page: Page, messages: MessageSpec[]): Promi
 
       const processedMsgs = msgs.map((m) => ({
         ...m,
+        reasoning: '',
+        agentDisplayName: '',
+        systemEvent: false,
+        plan: [],
+        injectedMemories: null,
         timestamp: new Date(),
-        reactions: [],
-        sequence: BigInt(m.sequence),
       }));
 
       // Set the public messages array to trigger Lit re-render
@@ -147,13 +149,12 @@ async function simulateUserScrollUp(page: Page): Promise<void> {
 function makeManyMessages(count = 20): MessageSpec[] {
   return Array.from({ length: count }, (_, i) => ({
     id: `scroll-msg-${i}`,
-    sender: i % 2 === 0 ? 0 : 1, // alternate USER (0) / ASSISTANT (1)
+    sender: i % 2 === 0 ? 'user' : 'assistant',
     content: `Message ${i + 1}: This message has enough text to take up vertical space so the container becomes scrollable when many messages are loaded.`,
     renderedHtml: `<p>Message ${i + 1}: This message has enough text to take up vertical space so the container becomes scrollable when many messages are loaded.</p>`,
     senderName: i % 2 === 0 ? 'User' : 'Bot',
     replyToId: '',
     edited: false,
-    sequence: i + 1,
     toolCalls: [] as Array<{ toolCallId: string; title: string; status: string }>,
   }));
 }
