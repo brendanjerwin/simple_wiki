@@ -291,4 +291,203 @@ var _ = Describe("AG-UI SSE Codec", func() {
 			}).NotTo(Panic())
 		})
 	})
+
+	Describe("WriteComment", func() {
+		When("writing a keepalive comment", func() {
+			var (
+				recorder *httptest.ResponseRecorder
+				err      error
+			)
+
+			BeforeEach(func() {
+				recorder = httptest.NewRecorder()
+				writer, createErr := agui.NewSSEWriter(recorder)
+				Expect(createErr).NotTo(HaveOccurred())
+				err = writer.WriteComment("keepalive")
+			})
+
+			It("should succeed", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should emit an SSE comment frame and flush", func() {
+				Expect(recorder.Body.String()).To(Equal(": keepalive\n\n"))
+				Expect(recorder.Flushed).To(BeTrue())
+			})
+		})
+	})
+
+	Describe("ParseSSEDataLine without space after data:", func() {
+		When("the line uses bare data: prefix", func() {
+			var (
+				evt agui.RawEvent
+				ok  bool
+				err error
+			)
+
+			BeforeEach(func() {
+				evt, ok, err = agui.ParseSSEDataLine(`data:{"type":"TOOL_CALL_START","toolCallId":"tc-9","timestamp":1700000000123}`)
+			})
+
+			It("should parse successfully", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+			})
+
+			It("should extract type and int64 timestamp", func() {
+				Expect(evt.Type).To(Equal(agui.EventTypeToolCallStart))
+				Expect(evt.Int64Field("timestamp")).To(Equal(int64(1700000000123)))
+				Expect(evt.Int64Field("missing")).To(Equal(int64(0)))
+			})
+		})
+	})
+
+	Describe("Multimodal Message JSON codec", func() {
+		When("marshaling and unmarshaling a plain text message", func() {
+			var (
+				encoded []byte
+				decoded agui.Message
+				err     error
+			)
+
+			BeforeEach(func() {
+				orig := agui.Message{
+					ID:      "m-1",
+					Role:    agui.RoleUser,
+					Content: "hello",
+					Name:    "Alice",
+				}
+				encoded, err = json.Marshal(orig)
+				Expect(err).NotTo(HaveOccurred())
+				err = json.Unmarshal(encoded, &decoded)
+			})
+
+			It("should succeed", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should encode content as a JSON string", func() {
+				Expect(string(encoded)).To(ContainSubstring(`"content":"hello"`))
+			})
+
+			It("should preserve all fields and leave ContentParts empty", func() {
+				Expect(decoded.ID).To(Equal("m-1"))
+				Expect(decoded.Role).To(Equal(agui.RoleUser))
+				Expect(decoded.Content).To(Equal("hello"))
+				Expect(decoded.Name).To(Equal("Alice"))
+				Expect(decoded.ContentParts).To(BeEmpty())
+				Expect(decoded.BinaryParts()).To(BeEmpty())
+			})
+		})
+
+		When("marshaling and unmarshaling a multimodal message with text and binary image parts", func() {
+			var (
+				encoded []byte
+				decoded agui.Message
+				err     error
+			)
+
+			BeforeEach(func() {
+				orig := agui.Message{
+					ID:   "m-2",
+					Role: agui.RoleUser,
+					Name: "Bob",
+					ContentParts: []agui.ContentPart{
+						{Type: agui.ContentPartTypeText, Text: "Look at this screenshot"},
+						{Type: agui.ContentPartTypeBinary, MimeType: "image/png", Data: "iVBORw0KGgo=", Filename: "shot.png"},
+					},
+				}
+				encoded, err = json.Marshal(orig)
+				Expect(err).NotTo(HaveOccurred())
+				err = json.Unmarshal(encoded, &decoded)
+			})
+
+			It("should succeed", func() {
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("should populate Content from concatenated text parts", func() {
+				Expect(decoded.Content).To(Equal("Look at this screenshot"))
+			})
+
+			It("should preserve all content parts and expose BinaryParts", func() {
+				Expect(decoded.ContentParts).To(HaveLen(2))
+				bins := decoded.BinaryParts()
+				Expect(bins).To(HaveLen(1))
+				Expect(bins[0].MimeType).To(Equal("image/png"))
+				Expect(bins[0].Data).To(Equal("iVBORw0KGgo="))
+			})
+		})
+	})
+
+	Describe("Reasoning, MessagesSnapshot, and Custom event serialization", func() {
+		When("encoding REASONING_MESSAGE_START, MESSAGES_SNAPSHOT, and CUSTOM events", func() {
+			var (
+				reasoningJSON string
+				snapshotJSON  string
+				customJSON    string
+			)
+
+			BeforeEach(func() {
+				rBytes, err := json.Marshal(agui.ReasoningMessageStartEvent{
+					Type:      agui.EventTypeReasoningMessageStart,
+					MessageID: "r-1",
+					Role:      agui.RoleReasoning,
+					Timestamp: 1700000000000,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				reasoningJSON = string(rBytes)
+
+				sBytes, err := json.Marshal(agui.MessagesSnapshotEvent{
+					Type: agui.EventTypeMessagesSnapshot,
+					Messages: []agui.SnapshotMessage{
+						{
+							ID:        "a-1",
+							Role:      agui.RoleAssistant,
+							Content:   "Done",
+							Reasoning: "Thought carefully",
+							ToolCalls: []agui.SnapshotToolCall{
+								{
+									ID:   "tc-1",
+									Type: "function",
+									Function: agui.SnapshotToolCallFunction{
+										Name:      "ReadPage",
+										Arguments: `{"page":"home"}`,
+									},
+									Status:      "completed",
+									StartedAtMs: 1700000000000,
+								},
+							},
+						},
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				snapshotJSON = string(sBytes)
+
+				cBytes, err := json.Marshal(agui.CustomEvent{
+					Type:  agui.EventTypeCustom,
+					Name:  "chat_cleared",
+					Value: map[string]any{"page": "home"},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				customJSON = string(cBytes)
+			})
+
+			It("should serialize reasoning start with role reasoning", func() {
+				Expect(reasoningJSON).To(ContainSubstring(`"type":"REASONING_MESSAGE_START"`))
+				Expect(reasoningJSON).To(ContainSubstring(`"role":"reasoning"`))
+			})
+
+			It("should serialize MESSAGES_SNAPSHOT with reasoning and toolCalls", func() {
+				Expect(snapshotJSON).To(ContainSubstring(`"type":"MESSAGES_SNAPSHOT"`))
+				Expect(snapshotJSON).To(ContainSubstring(`"reasoning":"Thought carefully"`))
+				Expect(snapshotJSON).To(ContainSubstring(`"name":"ReadPage"`))
+			})
+
+			It("should serialize CUSTOM event with name and value", func() {
+				Expect(customJSON).To(ContainSubstring(`"type":"CUSTOM"`))
+				Expect(customJSON).To(ContainSubstring(`"name":"chat_cleared"`))
+			})
+		})
+	})
 })

@@ -1,6 +1,9 @@
 package agui
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Canonical AG-UI 1.0 event type wire strings.
 const (
@@ -44,6 +47,13 @@ const (
 	RoleAssistant = "assistant"
 	RoleSystem    = "system"
 	RoleTool      = "tool"
+	RoleReasoning = "reasoning"
+)
+
+// Multimodal ContentPart type constants matching AG-UI 1.0 input content blocks.
+const (
+	ContentPartTypeText   = "text"
+	ContentPartTypeBinary = "binary"
 )
 
 // RunAgentInput is the standard AG-UI request payload posted to an agent run endpoint.
@@ -58,12 +68,152 @@ type RunAgentInput struct {
 	Resume         []ResumeEntry  `json:"resume,omitempty"`
 }
 
-// Message is a single conversation message in RunAgentInput or MESSAGES_SNAPSHOT.
+// ContentPart is a single multimodal part inside an AG-UI Message's content array.
+// Supports text blocks ("text") and binary/image attachments ("binary").
+type ContentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Filename string `json:"filename,omitempty"`
+}
+
+// Message is a single conversation message in RunAgentInput.
+// Content holds plain text; when ContentParts is non-empty, MarshalJSON encodes
+// "content" as a multimodal JSON array and UnmarshalJSON populates both
+// ContentParts and the concatenated plain-text Content.
 type Message struct {
-	ID      string `json:"id"`
-	Role    string `json:"role"`
-	Content string `json:"content"`
-	Name    string `json:"name,omitempty"`
+	ID           string        `json:"id"`
+	Role         string        `json:"role"`
+	Content      string        `json:"content"`
+	ContentParts []ContentPart `json:"-"`
+	Name         string        `json:"name,omitempty"`
+}
+
+// MarshalJSON encodes Message with "content" as a string for plain text or as a
+// JSON array when ContentParts is non-empty.
+func (m Message) MarshalJSON() ([]byte, error) {
+	if len(m.ContentParts) > 0 {
+		return json.Marshal(struct {
+			ID      string        `json:"id"`
+			Role    string        `json:"role"`
+			Content []ContentPart `json:"content"`
+			Name    string        `json:"name,omitempty"`
+		}{
+			ID:      m.ID,
+			Role:    m.Role,
+			Content: m.ContentParts,
+			Name:    m.Name,
+		})
+	}
+	return json.Marshal(struct {
+		ID      string `json:"id"`
+		Role    string `json:"role"`
+		Content string `json:"content"`
+		Name    string `json:"name,omitempty"`
+	}{
+		ID:      m.ID,
+		Role:    m.Role,
+		Content: m.Content,
+		Name:    m.Name,
+	})
+}
+
+// UnmarshalJSON decodes Message accepting either a string or multimodal array
+// for "content".
+func (m *Message) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID      string          `json:"id"`
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+		Name    string          `json:"name,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	m.ID = raw.ID
+	m.Role = raw.Role
+	m.Name = raw.Name
+	m.Content = ""
+	m.ContentParts = nil
+
+	trimmed := strings.TrimSpace(string(raw.Content))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var parts []ContentPart
+		if err := json.Unmarshal(raw.Content, &parts); err != nil {
+			return err
+		}
+		m.ContentParts = parts
+		var textBuf strings.Builder
+		for _, p := range parts {
+			if p.Type == ContentPartTypeText || (p.Type == "" && p.Text != "") {
+				textBuf.WriteString(p.Text)
+			}
+		}
+		m.Content = textBuf.String()
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(raw.Content, &text); err != nil {
+		return err
+	}
+	m.Content = text
+	return nil
+}
+
+// BinaryParts returns all binary/image parts attached to the message.
+func (m Message) BinaryParts() []ContentPart {
+	if len(m.ContentParts) == 0 {
+		return nil
+	}
+	var out []ContentPart
+	for _, p := range m.ContentParts {
+		if p.Type == ContentPartTypeBinary {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SnapshotToolCallFunction describes a tool invocation inside a MESSAGES_SNAPSHOT.
+type SnapshotToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+// SnapshotToolCall represents a tool call attached to an assistant message in a
+// MESSAGES_SNAPSHOT event, carrying standard AG-UI fields plus replay metadata.
+type SnapshotToolCall struct {
+	ID            string                   `json:"id"`
+	Type          string                   `json:"type"`
+	Function      SnapshotToolCallFunction `json:"function"`
+	Status        string                   `json:"status,omitempty"`
+	Kind          string                   `json:"kind,omitempty"`
+	Detail        string                   `json:"detail,omitempty"`
+	Result        string                   `json:"result,omitempty"`
+	ErrorMessage  string                   `json:"errorMessage,omitempty"`
+	StartedAtMs   int64                    `json:"startedAtMs,omitempty"`
+	CompletedAtMs int64                    `json:"completedAtMs,omitempty"`
+}
+
+// SnapshotMessage is a replayable conversation message carried in MESSAGES_SNAPSHOT.
+type SnapshotMessage struct {
+	ID               string             `json:"id"`
+	Role             string             `json:"role"`
+	Content          string             `json:"content"`
+	Name             string             `json:"name,omitempty"`
+	Reasoning        string             `json:"reasoning,omitempty"`
+	ToolCalls        []SnapshotToolCall `json:"toolCalls,omitempty"`
+	AgentID          string             `json:"agentId,omitempty"`
+	AgentDisplayName string             `json:"agentDisplayName,omitempty"`
+	ReplyToID        string             `json:"replyToId,omitempty"`
+	Edited           bool               `json:"edited,omitempty"`
+	Timestamp        int64              `json:"timestamp,omitempty"`
+	SystemEvent      bool               `json:"systemEvent,omitempty"`
 }
 
 // ContextItem is a description/value pair provided as run context to the agent.
@@ -191,6 +341,44 @@ type ToolCallResultEvent struct {
 	Timestamp  int64  `json:"timestamp,omitempty"`
 }
 
+// ReasoningStartEvent opens a reasoning phase for an assistant message.
+type ReasoningStartEvent struct {
+	Type      string `json:"type"`
+	MessageID string `json:"messageId"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
+// ReasoningMessageStartEvent opens a streamed reasoning message block.
+// Role MUST be RoleReasoning ("reasoning") for AG-UI/CopilotKit/Dojo compliance.
+type ReasoningMessageStartEvent struct {
+	Type      string `json:"type"`
+	MessageID string `json:"messageId"`
+	Role      string `json:"role"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
+// ReasoningMessageContentEvent appends an incremental reasoning delta.
+type ReasoningMessageContentEvent struct {
+	Type      string `json:"type"`
+	MessageID string `json:"messageId"`
+	Delta     string `json:"delta"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
+// ReasoningMessageEndEvent closes an open streamed reasoning message block.
+type ReasoningMessageEndEvent struct {
+	Type      string `json:"type"`
+	MessageID string `json:"messageId"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
+// ReasoningEndEvent closes a reasoning phase for an assistant message.
+type ReasoningEndEvent struct {
+	Type      string `json:"type"`
+	MessageID string `json:"messageId"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
 // StateSnapshotEvent publishes a complete snapshot of synchronized agent state.
 type StateSnapshotEvent struct {
 	Type      string `json:"type"`
@@ -198,7 +386,21 @@ type StateSnapshotEvent struct {
 	Timestamp int64  `json:"timestamp,omitempty"`
 }
 
-// ActivitySnapshotEvent publishes a live activity state (e.g. plan or background task).
+// StateDeltaEvent publishes an incremental JSON Patch (RFC 6902) state delta.
+type StateDeltaEvent struct {
+	Type      string `json:"type"`
+	Delta     []any  `json:"delta"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+}
+
+// MessagesSnapshotEvent publishes a full replayable snapshot of thread messages.
+type MessagesSnapshotEvent struct {
+	Type      string            `json:"type"`
+	Messages  []SnapshotMessage `json:"messages"`
+	Timestamp int64             `json:"timestamp,omitempty"`
+}
+
+// ActivitySnapshotEvent publishes a live activity state (e.g. plan or memories_injected).
 type ActivitySnapshotEvent struct {
 	Type         string `json:"type"`
 	MessageID    string `json:"messageId"`
@@ -206,6 +408,15 @@ type ActivitySnapshotEvent struct {
 	Content      any    `json:"content"`
 	Replace      bool   `json:"replace,omitempty"`
 	Timestamp    int64  `json:"timestamp,omitempty"`
+}
+
+// CustomEvent carries an application-specific AG-UI extension event
+// (e.g., chat_cleared or agent_changed).
+type CustomEvent struct {
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Value     any    `json:"value,omitempty"`
+	Timestamp int64  `json:"timestamp,omitempty"`
 }
 
 // RawEvent holds the decoded event type and raw JSON fields of a parsed AG-UI SSE event.
@@ -248,4 +459,22 @@ func (e RawEvent) BoolField(key string) bool {
 		return false
 	}
 	return b
+}
+
+// Int64Field extracts an integer value from a RawEvent by key.
+// Returns 0 when the key is missing or not a JSON number.
+func (e RawEvent) Int64Field(key string) int64 {
+	raw, ok := e.Fields[key]
+	if !ok {
+		return 0
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err != nil {
+		var f float64
+		if fErr := json.Unmarshal(raw, &f); fErr != nil {
+			return 0
+		}
+		return int64(f)
+	}
+	return n
 }
