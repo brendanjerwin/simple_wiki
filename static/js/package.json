@@ -38,7 +38,7 @@
     "@web/test-runner-chrome": "^1.0.2",
     "chai": "^6.3.0",
     "esbuild": "^0.28.2",
-    "eslint": "^8.0.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-lit": "^2.4.0",
     "eslint-plugin-local": "file:./eslint-rules",
     "eslint-plugin-storybook": "9.0.18",
