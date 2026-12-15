@@ -12,9 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	acp "github.com/coder/acp-go-sdk"
+	internalagui "github.com/brendanjerwin/simple_wiki/internal/agui"
+	"github.com/brendanjerwin/simple_wiki/pkg/agui"
+	cli "gopkg.in/urfave/cli.v1"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -61,7 +64,7 @@ func newA2ATestServer(bearerToken, proxySecret string, taskTimeout time.Duration
 		ProxySecret: proxySecret,
 		TaskTimeout: taskTimeout,
 		MaxTasks:    maxTasks,
-	}, &poolDaemon{})
+	})
 	Expect(err).NotTo(HaveOccurred())
 	srv.taskRunner = runner
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -455,7 +458,7 @@ var _ = Describe("a2aServer runTaskInSession error stop reason", func() {
 		ts.Close()
 	})
 
-	Describe("when the agent Prompt returns stop reason 'error' with no text", func() {
+	Describe("when the AG-UI backend emits RUN_ERROR", func() {
 		var (
 			taskID string
 			state  string
@@ -464,19 +467,17 @@ var _ = Describe("a2aServer runTaskInSession error stop reason", func() {
 
 		BeforeEach(func() {
 			const tok = "tok-error-stop"
-			srv, localTS := newA2ATestServer(tok, "", 9*time.Minute, 128, nil)
-			ts = localTS
+			aguiBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				agui.WriteSSEHeaders(w)
+				sse, _ := agui.NewSSEWriter(w)
+				_ = sse.WriteEvent(agui.RunErrorEvent{Type: agui.EventTypeRunError, Message: `agent turn ended with stop reason "error"`})
+			}))
+			DeferCleanup(aguiBackend.Close)
 
-			srv.daemon.a2aEphemeralSpawner = func(_ context.Context, _ acp.Client, _, _ string) (*ephemeralAgent, error) {
-				fc := newFakeScheduledConn()
-				fc.promptResp = acp.PromptResponse{StopReason: "error"}
-				close(fc.doneCh)
-				return &ephemeralAgent{
-					conn:      fc,
-					sessionID: "error-stop-sess",
-					cleanup:   func() {},
-				}, nil
-			}
+			srv, localTS := newA2ATestServer(tok, "", 9*time.Minute, 128, nil)
+			srv.cfg.AGUIEndpoint = aguiBackend.URL + "/run"
+			srv.aguiRunner = internalagui.NewOutboundClient(aguiBackend.Client())
+			ts = localTS
 
 			_, resp := dispatchA2A(ts, bearerHeaders(tok), a2aSendBody("call me back"))
 			taskID = a2aStr(a2aMap(resp, "result")["id"])
@@ -658,199 +659,204 @@ var _ = Describe("a2aServer task store eviction", func() {
 
 var _ = Describe("newA2AServer validation", func() {
 	It("errors when port>0 and no credentials are set (fail-closed)", func() {
-		_, err := newA2AServer(a2aServerConfig{Port: 8091}, &poolDaemon{})
+		_, err := newA2AServer(a2aServerConfig{Port: 8091})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("refusing to start without credentials"))
 	})
 
 	It("errors when exactly one TLS path is set", func() {
-		_, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t", TLSCertPath: "/tmp/c"}, &poolDaemon{})
+		_, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t", TLSCertPath: "/tmp/c"})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("must be set together"))
 	})
 
 	It("accepts a valid bearer-only config", func() {
-		_, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t"}, &poolDaemon{})
+		_, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t"})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("accepts a valid proxy-secret-only config", func() {
-		_, err := newA2AServer(a2aServerConfig{Port: 8091, ProxySecret: "s"}, &poolDaemon{})
+		_, err := newA2AServer(a2aServerConfig{Port: 8091, ProxySecret: "s"})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("honors a configured trusted-proxy header override", func() {
-		srv, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t", ProxyHeader: "X-Custom-Secret"}, &poolDaemon{})
+		srv, err := newA2AServer(a2aServerConfig{Port: 8091, BearerToken: "t", ProxyHeader: "X-Custom-Secret"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(srv.cfg.ProxyHeader).To(Equal("X-Custom-Secret"))
 	})
 })
 
-var _ = Describe("a2aServer session continuation (spec §3.4.3)", func() {
-	var (
-		srv      *a2aServer
-		spawns   int
-		cleanups []string
-	)
+var _ = Describe("a2aServer AG-UI delegation & continuation (spec §3.4.3)", func() {
+	It("routes tasks to AG-UI POST /run with headless prop, preamble on turn 1, and bare continuation on turn 2", func() {
+		var mu sync.Mutex
+		var received []agui.RunAgentInput
+		var receivedAuth string
 
-	BeforeEach(func() {
-		srv, _ = newA2ATestServer("tok", "proxy", 9*time.Minute, 128, nil)
-		spawns = 0
-		cleanups = nil
-		srv.daemon.a2aEphemeralSpawner = func(_ context.Context, _ acp.Client, _, _ string) (*ephemeralAgent, error) {
-			spawns++
-			n := spawns
-			return &ephemeralAgent{
-				sessionID: acp.SessionId(fmt.Sprintf("sess-%d", n)),
-				cleanup:   func() { cleanups = append(cleanups, fmt.Sprintf("sess-%d", n)) },
-			}, nil
-		}
-	})
+		aguiBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in agui.RunAgentInput
+			Expect(json.NewDecoder(r.Body).Decode(&in)).To(Succeed())
+			mu.Lock()
+			receivedAuth = r.Header.Get("Authorization")
+			received = append(received, in)
+			turn := len(received)
+			mu.Unlock()
 
-	It("reuses the session for a follow-up dispatch on the same contextId", func() {
-		t1 := &a2aTask{ID: "a2a-aaa", ContextID: "ctx-1", UserText: "first", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		turn1, err := srv.acquireSession(context.Background(), t1)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(turn1.firstTurn).To(BeTrue())
-		Expect(turn1.agent).NotTo(BeNil())
-		Expect(spawns).To(Equal(1))
-		Expect(srv.sessions).To(HaveKey("ctx-1"))
-		client1 := srv.sessions["ctx-1"].client
+			agui.WriteSSEHeaders(w)
+			sse, _ := agui.NewSSEWriter(w)
+			_ = sse.WriteEvent(agui.RunStartedEvent{Type: agui.EventTypeRunStarted, ThreadID: in.ThreadID, RunID: in.RunID})
+			_ = sse.WriteEvent(agui.TextMessageStartEvent{Type: agui.EventTypeTextMessageStart, MessageID: "m1", Role: agui.RoleAssistant})
+			_ = sse.WriteEvent(agui.TextMessageContentEvent{Type: agui.EventTypeTextMessageContent, MessageID: "m1", Delta: fmt.Sprintf("reply-%d", turn)})
+			_ = sse.WriteEvent(agui.TextMessageEndEvent{Type: agui.EventTypeTextMessageEnd, MessageID: "m1"})
+			_ = sse.WriteEvent(agui.RunFinishedEvent{Type: agui.EventTypeRunFinished, ThreadID: in.ThreadID, RunID: in.RunID, Status: agui.RunStatusSuccess})
+		}))
+		DeferCleanup(aguiBackend.Close)
 
-		t2 := &a2aTask{ID: "a2a-bbb", ContextID: "ctx-1", UserText: "second", Caller: t1.Caller, State: a2aStateWorking}
-		turn2, err := srv.acquireSession(context.Background(), t2)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(turn2.firstTurn).To(BeFalse(), "second dispatch must reuse the session")
-		Expect(turn2.agent).To(BeIdenticalTo(turn1.agent), "same ACP connection reused")
-		Expect(srv.sessions["ctx-1"].client).To(BeIdenticalTo(client1))
-		Expect(spawns).To(Equal(1), "no second spawn for the same contextId")
-		Expect(srv.sessions["ctx-1"].turnCount).To(Equal(2))
-	})
-
-	It("clears the reserved slot when spawn fails", func() {
-		srv.daemon.a2aEphemeralSpawner = func(context.Context, acp.Client, string, string) (*ephemeralAgent, error) {
-			return nil, errors.New("spawn failed in test")
-		}
-		t := &a2aTask{ID: "a2a-ccc", ContextID: "ctx-2", UserText: "x", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		_, err := srv.acquireSession(context.Background(), t)
-		Expect(err).To(HaveOccurred())
-		srv.mu.Lock()
-		_, present := srv.sessions["ctx-2"]
-		srv.mu.Unlock()
-		Expect(present).To(BeFalse(), "failed spawn must not leave a reserved slot")
-	})
-
-	It("drops a session so the next turn respawns fresh", func() {
-		t := &a2aTask{ID: "a2a-ddd", ContextID: "ctx-3", UserText: "first", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		_, err := srv.acquireSession(context.Background(), t)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(srv.sessions).To(HaveKey("ctx-3"))
-		Expect(spawns).To(Equal(1))
-
-		srv.dropSession("ctx-3")
-		Expect(srv.sessions).NotTo(HaveKey("ctx-3"))
-		Expect(cleanups).To(ContainElement("sess-1"), "dropped session's agent must be cleaned up")
-
-		// Next dispatch on the same contextId spawns a NEW session.
-		turn, err := srv.acquireSession(context.Background(), t)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(turn.firstTurn).To(BeTrue())
-		Expect(spawns).To(Equal(2))
-	})
-
-	It("beginTurn resets the turn text collector", func() {
-		t := &a2aTask{ID: "a2a-eee", ContextID: "ctx-4", UserText: "x", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		_, err := srv.acquireSession(context.Background(), t)
-		Expect(err).NotTo(HaveOccurred())
-		client := srv.sessions["ctx-4"].client
-		Expect(client).NotTo(BeNil())
-
-		client.mu.Lock()
-		client.text.WriteString("turn-one-output")
-		client.mu.Unlock()
-		Expect(client.finalText()).To(Equal("turn-one-output"))
-
-		getTurn := srv.sessions["ctx-4"].beginTurn()
-		// beginTurn already reset the builder under its own lock; assert
-		// emptiness WITHOUT holding the lock (finalText re-locks).
-		Expect(client.finalText()).To(Equal(""), "collector must be empty at turn start")
-		client.mu.Lock()
-		client.text.WriteString("turn-two")
-		client.mu.Unlock()
-		Expect(getTurn()).To(Equal("turn-two"))
-	})
-
-	It("reaper evicts idle sessions and cleans up their agents", func() {
-		t := &a2aTask{ID: "a2a-fff", ContextID: "ctx-5", UserText: "x", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		_, err := srv.acquireSession(context.Background(), t)
-		Expect(err).NotTo(HaveOccurred())
-
-		// Force idle: backdate lastUsed beyond the TTL.
-		srv.mu.Lock()
-		srv.sessions["ctx-5"].lastUsed = time.Now().Add(-a2aSessionIdleTTL - time.Minute)
-		srv.mu.Unlock()
-
-		srv.reapSessionsOnce()
-		srv.mu.Lock()
-		_, present := srv.sessions["ctx-5"]
-		srv.mu.Unlock()
-		Expect(present).To(BeFalse())
-		Expect(cleanups).To(ContainElement("sess-1"), "reaped session's agent must be cleaned up")
-	})
-
-	It("reaper never evicts a spawn-in-progress session", func() {
-		srv.mu.Lock()
-		srv.sessions["ctx-6"] = spawningSession // sentinel
-		srv.mu.Unlock()
-
-		srv.reapSessionsOnce()
-		srv.mu.Lock()
-		_, present := srv.sessions["ctx-6"]
-		srv.mu.Unlock()
-		Expect(present).To(BeTrue(), "sentinel must survive the reaper")
-	})
-})
-
-var _ = Describe("a2aServer reaper busy-session safety", func() {
-	It("never tears down a busy (mid-Prompt) session's agent", func() {
 		srv, _ := newA2ATestServer("tok", "proxy", 9*time.Minute, 128, nil)
-		cleaned := make(chan string, 8)
-		srv.daemon.a2aEphemeralSpawner = func(_ context.Context, _ acp.Client, _, _ string) (*ephemeralAgent, error) {
-			return &ephemeralAgent{
-				sessionID: acp.SessionId("sess-busy"),
-				cleanup:   func() { cleaned <- "sess-busy" },
-			}, nil
-		}
+		srv.cfg.AGUIEndpoint = aguiBackend.URL + "/run"
+		srv.cfg.AGUIToken = "agui-secret"
+		srv.aguiRunner = internalagui.NewOutboundClient(aguiBackend.Client())
 
-		t := &a2aTask{ID: "a2a-ggg", ContextID: "ctx-busy", UserText: "x", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-		_, err := srv.acquireSession(context.Background(), t)
+		t1 := &a2aTask{ID: "a2a-aaa", ContextID: "ctx-1", UserText: "first prompt", Caller: a2aCaller{ClientName: a2aCallerPIAgent}, State: a2aStateWorking}
+		out1, err := srv.runTaskViaAGUI(context.Background(), t1, t1.Caller)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(out1).To(Equal("reply-1"))
+		Expect(t1.ProgressText).To(Equal("reply-1"))
 
-		// Force eviction candidacy and make the session busy (mid-Prompt).
-		srv.mu.Lock()
-		sess := srv.sessions["ctx-busy"]
-		sess.lastUsed = time.Now().Add(-a2aSessionIdleTTL - time.Minute)
-		srv.mu.Unlock()
-		sess.promptMu.Lock()
+		t2 := &a2aTask{ID: "a2a-bbb", ContextID: "ctx-1", UserText: "follow-up", Caller: t1.Caller, State: a2aStateWorking}
+		out2, err := srv.runTaskViaAGUI(context.Background(), t2, t2.Caller)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out2).To(Equal("reply-2"))
 
-		srv.reapSessionsOnce()
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(receivedAuth).To(Equal("Bearer agui-secret"))
+		Expect(received).To(HaveLen(2))
+		Expect(received[0].ThreadID).To(Equal("a2a-ctx-1"))
+		Expect(received[0].ForwardedProps).To(HaveKeyWithValue("headless", true))
+		Expect(received[0].Messages[0].Content).To(ContainSubstring("## Task"))
+		Expect(received[0].Messages[0].Content).To(ContainSubstring("first prompt"))
+		Expect(received[1].ThreadID).To(Equal("a2a-ctx-1"))
+		Expect(received[1].Messages[0].Content).To(Equal("follow-up"))
+	})
 
-		// The session must still be registered and NOT cleaned up.
-		srv.mu.Lock()
-		_, present := srv.sessions["ctx-busy"]
-		srv.mu.Unlock()
-		Expect(present).To(BeTrue(), "busy session must stay in the map")
-		Consistently(func() bool { return len(cleaned) == 0 }, 100*time.Millisecond, 10*time.Millisecond).
-			Should(BeTrue(), "busy session's agent must not be torn down")
+	It("fails cleanly when AG-UI endpoint is unconfigured or emits an interrupt", func() {
+		srv, _ := newA2ATestServer("tok", "", 9*time.Minute, 128, nil)
+		t := &a2aTask{ID: "a2a-noep", ContextID: "ctx-x", UserText: "q", State: a2aStateWorking}
+		_, err := srv.runTaskViaAGUI(context.Background(), t, a2aCaller{})
+		Expect(err).To(MatchError(ContainSubstring("AG-UI endpoint is not configured")))
 
-		// Release the prompt; the NEXT reaper tick evicts it.
-		sess.promptMu.Unlock()
-		srv.reapSessionsOnce()
-		srv.mu.Lock()
-		_, present = srv.sessions["ctx-busy"]
-		srv.mu.Unlock()
-		Expect(present).To(BeFalse())
-		Eventually(func() int { return len(cleaned) }, 1*time.Second, 10*time.Millisecond).Should(Equal(1))
+		interruptSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in agui.RunAgentInput
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			agui.WriteSSEHeaders(w)
+			sse, _ := agui.NewSSEWriter(w)
+			_ = sse.WriteEvent(agui.RunFinishedEvent{
+				Type:       agui.EventTypeRunFinished,
+				ThreadID:   in.ThreadID,
+				RunID:      in.RunID,
+				Status:     agui.RunStatusInterrupt,
+				Interrupts: []agui.Interrupt{{ID: "i1", Reason: "approval"}},
+			})
+		}))
+		DeferCleanup(interruptSrv.Close)
+
+		srv.cfg.AGUIEndpoint = interruptSrv.URL + "/run"
+		srv.aguiRunner = internalagui.NewOutboundClient(interruptSrv.Client())
+		_, err = srv.runTaskViaAGUI(context.Background(), t, a2aCaller{})
+		Expect(err).To(MatchError(ContainSubstring("interactive approval")))
+	})
+
+	It("validates standalone wiki-cli a2a CLI flags", func() {
+		GinkgoT().Setenv("WIKI_CLI_A2A_AGUI_ENDPOINT", "")
+		GinkgoT().Setenv("WIKI_CLI_A2A_AGUI_TOKEN_ENV", "")
+		GinkgoT().Setenv("WIKI_CLI_A2A_BEARER_TOKEN", "")
+		GinkgoT().Setenv("WIKI_CLI_A2A_TRUSTED_PROXY_SECRET", "")
+
+		app := cli.NewApp()
+		app.Commands = []cli.Command{buildA2ACommand()}
+
+		err := app.Run([]string{"wiki-cli", "a2a"})
+		Expect(err).To(MatchError(ContainSubstring("--agui-endpoint is required")))
+
+		err = app.Run([]string{"wiki-cli", "a2a", "--agui-endpoint", "http://127.0.0.1:9090/run"})
+		Expect(err).To(MatchError(ContainSubstring("--a2a-port must be > 0")))
+
+		err = app.Run([]string{"wiki-cli", "a2a", "--agui-endpoint", "http://127.0.0.1:9090/run", "--a2a-port", "18091"})
+		Expect(err).To(MatchError(ContainSubstring("refusing to start without credentials")))
+
+		GinkgoT().Setenv("WIKI_CLI_A2A_BEARER_TOKEN", "test-a2a-token")
+		err = app.Run([]string{"wiki-cli", "a2a", "--agui-endpoint", "http://127.0.0.1:9090/run", "--a2a-port", "18091", "--a2a-tls-cert", "/tmp/only-cert"})
+		Expect(err).To(MatchError(ContainSubstring("must be set together")))
+	})
+
+	When("the AG-UI endpoint returns a transient 503 before succeeding", func() {
+		var (
+			hits    atomic.Int32
+			outText string
+			runErr  error
+		)
+
+		BeforeEach(func() {
+			hits.Store(0)
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) == 1 {
+					http.Error(w, "adapter warming up", http.StatusServiceUnavailable)
+					return
+				}
+				var in agui.RunAgentInput
+				_ = json.NewDecoder(r.Body).Decode(&in)
+				agui.WriteSSEHeaders(w)
+				sse, _ := agui.NewSSEWriter(w)
+				_ = sse.WriteEvent(agui.RunStartedEvent{Type: agui.EventTypeRunStarted, ThreadID: in.ThreadID, RunID: in.RunID})
+				_ = sse.WriteEvent(agui.TextMessageStartEvent{Type: agui.EventTypeTextMessageStart, MessageID: "m1", Role: agui.RoleAssistant})
+				_ = sse.WriteEvent(agui.TextMessageContentEvent{Type: agui.EventTypeTextMessageContent, MessageID: "m1", Delta: "recovered"})
+				_ = sse.WriteEvent(agui.TextMessageEndEvent{Type: agui.EventTypeTextMessageEnd, MessageID: "m1"})
+				_ = sse.WriteEvent(agui.RunFinishedEvent{Type: agui.EventTypeRunFinished, ThreadID: in.ThreadID, RunID: in.RunID, Status: agui.RunStatusSuccess})
+			}))
+			DeferCleanup(backend.Close)
+
+			srv, _ := newA2ATestServer("tok", "", 9*time.Minute, 128, nil)
+			srv.cfg.AGUIEndpoint = backend.URL + "/run"
+			srv.aguiRunner = internalagui.NewOutboundClient(backend.Client()).WithConnectSchedule(internalagui.RetrySchedule{
+				AttemptTimeout:  time.Second,
+				OverallDeadline: 5 * time.Second,
+				BaseBackoff:     5 * time.Millisecond,
+				MaxBackoff:      10 * time.Millisecond,
+				MaxAttempts:     3,
+			})
+			task := &a2aTask{ID: "a2a-retry", ContextID: "ctx-retry", UserText: "ping", Caller: a2aCaller{ClientName: a2aCallerPIAgent}, State: a2aStateWorking}
+			outText, runErr = srv.runTaskViaAGUI(context.Background(), task, task.Caller)
+		})
+
+		It("should retry and succeed", func() {
+			Expect(runErr).NotTo(HaveOccurred())
+			Expect(hits.Load()).To(Equal(int32(2)))
+			Expect(outText).To(Equal("recovered"))
+		})
+	})
+
+	When("executeA2ATask encounters ErrConnectTimeout before the task deadline elapses", func() {
+		var (
+			finalState string
+			finalText  string
+		)
+
+		BeforeEach(func() {
+			srv, _ := newA2ATestServer("tok", "", 30*time.Minute, 128, func(_ context.Context, _ *a2aTask, _ a2aCaller) (string, error) {
+				return "", fmt.Errorf("%w: %w", internalagui.ErrConnectTimeout, context.DeadlineExceeded)
+			})
+			task := &a2aTask{ID: "a2a-ctimeout", ContextID: "ctx-ct", UserText: "ping", Caller: a2aCaller{ClientName: a2aCallerPIAgent}, State: a2aStateWorking}
+			srv.executeA2ATask(context.Background(), task, 30*time.Minute)
+			finalState = task.State
+			finalText = task.FinalText
+		})
+
+		It("should mark the task failed with the connect timeout error instead of task deadline exceeded", func() {
+			Expect(finalState).To(Equal(a2aStateFailed))
+			Expect(finalText).To(ContainSubstring("connect timeout"))
+			Expect(finalText).NotTo(ContainSubstring("task deadline exceeded"))
+		})
 	})
 })
 
@@ -871,9 +877,7 @@ var _ = Describe("a2aServer task persistence", func() {
 			PublicURL:   "https://mcp.example.net/agent",
 			BearerToken: "tok",
 			StatePath:   stateFile,
-		}, &poolDaemon{a2aEphemeralSpawner: func(context.Context, acp.Client, string, string) (*ephemeralAgent, error) {
-			return nil, errors.New("no spawn in this test")
-		}})
+		})
 		Expect(err).NotTo(HaveOccurred())
 		return srv
 	}
@@ -1147,104 +1151,28 @@ var _ = Describe("a2aServer per-task timeout via metadata", func() {
 })
 
 var _ = Describe("a2aServer progress mirroring", func() {
-	// No httptest server: this block exercises the collector/sink plumbing
-	// directly inside the server object.
-
-	const tok = "tok-123"
-
-	It("mirrors SessionUpdate chunks into ProgressText by hand", func() {
-		srv, _ := newA2ATestServer(tok, "", 9*time.Minute, 128, nil)
-		t := &a2aTask{ID: "a2a-prog", ContextID: "ctx-p", UserText: "q", Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking}
-
-		sink := make(chan string, 4)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			for {
-				select {
-				case text, ok := <-sink:
-					if !ok {
-						return
-					}
-					srv.mu.Lock()
-					t.ProgressText = text
-					srv.mu.Unlock()
-				case <-done:
-					return
-				}
-			}
-		}()
-		client := &a2aTaskClient{task: t, progressSink: sink}
-		chunk := func(s string) acp.SessionNotification {
-			return acp.SessionNotification{Update: acp.SessionUpdate{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
-				Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: s, Type: "text"}},
-			}}}
-		}
-		Expect(client.SessionUpdate(context.Background(), chunk("first "))).To(Succeed())
-		Expect(client.SessionUpdate(context.Background(), chunk("second"))).To(Succeed())
-		close(sink)
-		Eventually(done, time.Second).Should(BeClosed())
-		srv.mu.Lock()
-		// For short turns (under a2aProgressMaxRunes), the sink carries the
-		// full turn text — not only the last chunk.
-		Expect(t.ProgressText).To(Equal("first second"))
-		srv.mu.Unlock()
-		Expect(client.finalText()).To(Equal("first second"))
-	})
-
 	It("truncates mirrored progress to a tail window", func() {
 		long := strings.Repeat("ab", a2aProgressMaxRunes) + "TAIL"
 		tr := truncateProgress(long)
 		Expect(tr).To(HaveSuffix("TAIL"))
-		Expect(len([]rune(tr))).To(Equal(a2aProgressMaxRunes)) // tail window only
+		Expect(len([]rune(tr))).To(Equal(a2aProgressMaxRunes))
 		Expect(truncateProgress("short")).To(Equal("short"))
 	})
 
-	When("chunks exceed a2aProgressMaxRunes in total", func() {
-		var client *a2aTaskClient
-		var allSinkValues []string
-		var numChunks int
+	It("bounds a2aProgressTail rolling output to a2aProgressMaxRunes with leading ellipsis", func() {
+		var tail a2aProgressTail
+		Expect(tail.append("first ")).To(Equal("first "))
+		Expect(tail.append("second")).To(Equal("first second"))
 
-		BeforeEach(func() {
-			const chunkRunes = 50
-			numChunks = (a2aProgressMaxRunes / chunkRunes) + 5 // clearly exceeds the limit
-			sink := make(chan string, numChunks)               // buffered to capture every value
-			client = &a2aTaskClient{task: &a2aTask{}, progressSink: sink}
-			chunkText := strings.Repeat("x", chunkRunes)
-
-			chunkNotif := func(s string) acp.SessionNotification {
-				return acp.SessionNotification{Update: acp.SessionUpdate{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
-					Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: s, Type: "text"}},
-				}}}
-			}
-			for i := 0; i < numChunks; i++ {
-				Expect(client.SessionUpdate(context.Background(), chunkNotif(chunkText))).To(Succeed())
-			}
-			close(sink)
-
-			allSinkValues = nil
-			for v := range sink {
-				allSinkValues = append(allSinkValues, v)
-			}
-		})
-
-		It("should have received a sink value for every chunk", func() {
-			Expect(allSinkValues).To(HaveLen(numChunks))
-		})
-
-		It("limits every sink payload to a2aProgressMaxRunes runes", func() {
-			for _, v := range allSinkValues {
-				Expect(len([]rune(v))).To(BeNumerically("<=", a2aProgressMaxRunes))
-			}
-		})
-
-		It("prefixes the last tail value with an ellipsis indicating clipping", func() {
-			Expect(allSinkValues[len(allSinkValues)-1]).To(HavePrefix("…"))
-		})
-
-		It("preserves the full accumulated text in finalText", func() {
-			Expect(client.finalText()).To(HaveLen(numChunks * 50))
-		})
+		const chunkRunes = 50
+		numChunks := (a2aProgressMaxRunes / chunkRunes) + 5
+		chunkText := strings.Repeat("x", chunkRunes)
+		var last string
+		for i := 0; i < numChunks; i++ {
+			last = tail.append(chunkText)
+			Expect(len([]rune(last))).To(BeNumerically("<=", a2aProgressMaxRunes))
+		}
+		Expect(last).To(HavePrefix("…"))
 	})
 })
 
@@ -1352,56 +1280,6 @@ var _ = Describe("taskTimeoutFromMetadata edge cases", func() {
 	})
 })
 
-var _ = Describe("installProgressSink", func() {
-	const tok = "tok-123"
-
-	When("a progress sink is installed on a client", func() {
-		var srv *a2aServer
-		var task *a2aTask
-		var client *a2aTaskClient
-		var teardown func()
-
-		BeforeEach(func() {
-			srv, _ = newA2ATestServer(tok, "", 9*time.Minute, 128, nil)
-			task = &a2aTask{
-				ID: "a2a-sink-test", ContextID: "ctx-sink", UserText: "q",
-				Caller: a2aCaller{ClientName: a2aCallerTailnet}, State: a2aStateWorking,
-			}
-			client = &a2aTaskClient{task: task}
-			teardown = srv.installProgressSink(client, task)
-		})
-
-		It("sets progressSink on the client", func() {
-			client.mu.Lock()
-			defer client.mu.Unlock()
-			Expect(client.progressSink).NotTo(BeNil())
-		})
-
-		When("a chunk arrives and teardown is called", func() {
-			BeforeEach(func() {
-				Expect(client.SessionUpdate(context.Background(), acp.SessionNotification{
-					Update: acp.SessionUpdate{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
-						Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: "live text", Type: "text"}},
-					}},
-				})).To(Succeed())
-				teardown()
-			})
-
-			It("clears progressSink on the client after teardown", func() {
-				client.mu.Lock()
-				defer client.mu.Unlock()
-				Expect(client.progressSink).To(BeNil())
-			})
-
-			It("mirrors the chunk into task.ProgressText", func() {
-				srv.mu.Lock()
-				defer srv.mu.Unlock()
-				Expect(task.ProgressText).To(Equal("live text"))
-			})
-		})
-	})
-})
-
 var _ = Describe("a2aServer snapshot progress branch", func() {
 	When("a working task has ProgressText set", func() {
 		var snap *a2aTaskJSON
@@ -1436,7 +1314,7 @@ var _ = Describe("newA2AServer config validation", func() {
 				BearerToken:    "tok",
 				TaskTimeout:    10 * time.Minute,
 				MaxTaskTimeout: 5 * time.Minute,
-			}, &poolDaemon{})
+			})
 		})
 
 		It("returns an error mentioning the constraint", func() {

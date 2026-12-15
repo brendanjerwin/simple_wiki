@@ -2,7 +2,8 @@
 package bootstrap
 
 import (
-	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
+	"context"
+
 	"github.com/brendanjerwin/simple_wiki/pkg/jobs"
 	"github.com/brendanjerwin/simple_wiki/server"
 	"github.com/jcelliott/lumber"
@@ -142,7 +143,7 @@ var _ = Describe("drainScheduledTurns", func() {
 		})
 	})
 
-	When("site has a nil ScheduledTurnDispatcher", func() {
+	When("site has a nil ScheduledTurnTracker", func() {
 		var cleanup func()
 
 		BeforeEach(func() {
@@ -155,14 +156,14 @@ var _ = Describe("drainScheduledTurns", func() {
 		})
 	})
 
-	When("the dispatcher has no pending turns", func() {
+	When("the tracker has no active turns", func() {
 		var cleanup func()
 
 		BeforeEach(func() {
 			logger := lumber.NewConsoleLogger(lumber.WARN)
 			site := &server.Site{
-				ScheduledTurnDispatcher: server.NewScheduledTurnDispatcher(),
-				Logger:                  logger,
+				ScheduledTurnTracker: server.NewScheduledTurnTracker(),
+				Logger:               logger,
 			}
 			cleanup = drainScheduledTurns(site)
 		})
@@ -172,42 +173,31 @@ var _ = Describe("drainScheduledTurns", func() {
 		})
 	})
 
-	When("the dispatcher has pending turns", func() {
-		var drainedOutcome *server.ScheduledTurnOutcome
+	When("the tracker has an active turn", func() {
+		var (
+			tracker    *server.ScheduledTurnTracker
+			turnCtx    context.Context
+			unregister func()
+		)
 
 		BeforeEach(func() {
 			logger := lumber.NewConsoleLogger(lumber.WARN)
-			dispatcher := server.NewScheduledTurnDispatcher()
-
-			_, unsubscribe := dispatcher.Subscribe()
-			DeferCleanup(unsubscribe)
-
-			completion, err := dispatcher.Dispatch(&apiv1.ScheduledTurnRequest{
-				RequestId: "test-drain-request",
-				Page:      "test-page",
-				Prompt:    "do something",
-			})
-			Expect(err).NotTo(HaveOccurred())
+			tracker = server.NewScheduledTurnTracker()
+			turnCtx, unregister = tracker.Register("test-drain-request")
+			DeferCleanup(unregister)
 
 			site := &server.Site{
-				ScheduledTurnDispatcher: dispatcher,
-				Logger:                  logger,
+				ScheduledTurnTracker: tracker,
+				Logger:               logger,
 			}
 			drainScheduledTurns(site)()
-
-			drainedOutcome = <-completion
 		})
 
-		It("should signal INTERRUPTED terminal status to the completion channel", func() {
-			Expect(drainedOutcome.TerminalStatus).To(Equal(apiv1.ScheduleStatus_SCHEDULE_STATUS_INTERRUPTED))
-		})
-
-		It("should include 'interrupted:' prefix in the error message", func() {
-			Expect(drainedOutcome.ErrorMessage).To(HavePrefix("interrupted:"))
-		})
-
-		It("should include the shutdown reason in the error message", func() {
-			Expect(drainedOutcome.ErrorMessage).To(ContainSubstring("process shutdown"))
+		It("should cancel the active turn context and record the shutdown reason", func() {
+			Expect(turnCtx.Err()).To(MatchError(context.Canceled))
+			reason, shuttingDown := tracker.ShutdownReason()
+			Expect(shuttingDown).To(BeTrue())
+			Expect(reason).To(ContainSubstring("process shutdown"))
 		})
 	})
 })

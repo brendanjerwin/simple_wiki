@@ -169,6 +169,11 @@ func (e *RunError) Error() string {
 	return fmt.Sprintf("agui run error: %s", e.Message)
 }
 
+// ErrConnectTimeout is returned when opening an outbound AG-UI SSE stream
+// exceeds its per-attempt or overall connect timeout budget while the caller's
+// run context has not expired.
+var ErrConnectTimeout = errors.New("agui client: connect timeout")
+
 // HTTPStatusError represents a non-2xx HTTP response from an AG-UI endpoint.
 type HTTPStatusError struct {
 	StatusCode int
@@ -247,6 +252,13 @@ func NewOutboundClient(httpClient *http.Client) *OutboundClient {
 	}
 }
 
+// WithConnectSchedule overrides the retry schedule used when opening an
+// outbound AG-UI SSE run stream.
+func (c *OutboundClient) WithConnectSchedule(schedule RetrySchedule) *OutboundClient {
+	c.connectSchedule = schedule
+	return c
+}
+
 // Run POSTs input to endpoint, retries transient pre-stream connection/5xx
 // errors according to the connect retry schedule, and streams every parsed
 // AG-UI SSE event to onEvent until RUN_FINISHED, RUN_ERROR, or stream EOF.
@@ -317,7 +329,7 @@ func (c *OutboundClient) openSSEStream(
 		if doErr != nil {
 			reqCancel()
 			if !stopped && attemptCtx.Err() != nil {
-				return fmt.Errorf("agui client: connect timeout: %w", attemptCtx.Err())
+				return fmt.Errorf("%w: %w", ErrConnectTimeout, attemptCtx.Err())
 			}
 			return fmt.Errorf("agui client: post %s: %w", endpoint, doErr)
 		}
@@ -341,6 +353,9 @@ func (c *OutboundClient) openSSEStream(
 		return nil
 	})
 	if err != nil {
+		if runCtx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrConnectTimeout) {
+			return nil, fmt.Errorf("%w: %w", ErrConnectTimeout, err)
+		}
 		return nil, err
 	}
 	return opened, nil

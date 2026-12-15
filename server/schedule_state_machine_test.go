@@ -21,6 +21,7 @@ var _ = Describe("ScheduleStateMachine", func() {
 			timeout     = apiv1.ScheduleStatus_SCHEDULE_STATUS_TIMEOUT
 			warn        = apiv1.ScheduleStatus_SCHEDULE_STATUS_WARN
 			maxTurns    = apiv1.ScheduleStatus_SCHEDULE_STATUS_MAX_TURNS
+			interrupted = apiv1.ScheduleStatus_SCHEDULE_STATUS_INTERRUPTED
 		)
 
 		legalCases := []struct {
@@ -34,12 +35,14 @@ var _ = Describe("ScheduleStateMachine", func() {
 			{"RUNNING -> TIMEOUT (server hard timeout)", running, timeout},
 			{"RUNNING -> WARN (missing audit summary)", running, warn},
 			{"RUNNING -> MAX_TURNS (turn budget exhausted)", running, maxTurns},
+			{"RUNNING -> INTERRUPTED (process shutdown)", running, interrupted},
 			{"OK -> RUNNING (next fire)", ok, running},
 			{"ERROR -> RUNNING (next fire)", errored, running},
 			{"TIMEOUT -> RUNNING (next fire)", timeout, running},
 			{"TIMEOUT -> MAX_TURNS (late pool completion overrides provisional timeout)", timeout, maxTurns},
 			{"WARN -> RUNNING (next fire)", warn, running},
 			{"MAX_TURNS -> RUNNING (next fire)", maxTurns, running},
+			{"INTERRUPTED -> RUNNING (next fire)", interrupted, running},
 		}
 
 		for _, tc := range legalCases {
@@ -58,7 +61,7 @@ var _ = Describe("ScheduleStateMachine", func() {
 		}
 
 		// Build the full set of states for the illegal sweep.
-		allStates := []apiv1.ScheduleStatus{unspecified, running, ok, errored, timeout, warn, maxTurns}
+		allStates := []apiv1.ScheduleStatus{unspecified, running, ok, errored, timeout, warn, maxTurns, interrupted}
 
 		legal := map[[2]apiv1.ScheduleStatus]bool{}
 		for _, c := range legalCases {

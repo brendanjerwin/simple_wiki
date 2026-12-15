@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -24,20 +26,22 @@ import (
 )
 
 const (
-	defaultAdapterListenAddr        = ":9090"
-	defaultAdapterMaxSessions       = 5
-	defaultAdapterIdleTimeout       = 30 * time.Minute
-	defaultAdapterPermissionTimeout = 5 * time.Minute
-	defaultAdapterKeepaliveInterval = 15 * time.Second
-	defaultAdapterReadHeaderTimeout = 10 * time.Second
-	defaultAdapterHTTPIdleTimeout   = 120 * time.Second
-	defaultAdapterShutdownTimeout   = 15 * time.Second
-	maxAdapterRunInputBytes         = 40 * 1024 * 1024 // allows up to 5 x 5 MiB base64 images + context
-	adapterStreamBufferSize         = 256
-	adapterActivityTypePlan         = "PLAN"
-	adapterErrCodeAgentError        = "AGENT_ERROR"
-	logKeyThreadID                  = "thread_id"
-	errAdapterNotSupported          = "not supported"
+	defaultAdapterListenAddr            = ":9090"
+	defaultAdapterMaxSessions           = 5
+	defaultAdapterIdleTimeout           = 30 * time.Minute
+	defaultAdapterPermissionTimeout     = 5 * time.Minute
+	defaultAdapterKeepaliveInterval     = 15 * time.Second
+	defaultAdapterReadHeaderTimeout     = 10 * time.Second
+	defaultAdapterHTTPIdleTimeout       = 120 * time.Second
+	defaultAdapterShutdownTimeout       = 15 * time.Second
+	defaultAdapterInitTimeout           = 30 * time.Second
+	defaultAdapterEphemeralDrainTimeout = 2 * time.Second
+	maxAdapterRunInputBytes             = 40 * 1024 * 1024 // allows up to 5 x 5 MiB base64 images + context
+	adapterStreamBufferSize             = 256
+	adapterActivityTypePlan             = "PLAN"
+	adapterErrCodeAgentError            = "AGENT_ERROR"
+	logKeyThreadID                      = "thread_id"
+	errAdapterNotSupported              = "not supported"
 )
 
 // acpSessionStarter spawns and initializes one persistent ACP session for a thread.
@@ -88,8 +92,11 @@ func (s *processACPSessionStarter) Start(
 		}
 	}()
 
+	initCtx, initCancel := context.WithTimeout(sessionCtx, defaultAdapterInitTimeout)
+	defer initCancel()
+
 	conn := acp.NewClientSideConnection(client, stdinPipe, stdoutPipe)
-	if _, err := conn.Initialize(sessionCtx, acp.InitializeRequest{
+	if _, err := conn.Initialize(initCtx, acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		ClientCapabilities: acp.ClientCapabilities{
 			Fs: acp.FileSystemCapabilities{
@@ -103,7 +110,7 @@ func (s *processACPSessionStarter) Start(
 		return nil, "", nil, fmt.Errorf("acp-adapter: ACP initialize for thread %q: %w", threadID, err)
 	}
 
-	sessResp, err := createAdapterACPSession(sessionCtx, conn, s.wikiURL, threadID)
+	sessResp, err := createAdapterACPSession(initCtx, conn, s.wikiURL, threadID)
 	if err != nil {
 		cancel()
 		return nil, "", nil, err
@@ -187,6 +194,8 @@ type adapterRunStream struct {
 	items        chan adapterStreamItem
 	closed       bool
 	promptCancel context.CancelFunc
+	headless     bool
+	allowedTools []string
 }
 
 func newAdapterRunStream(threadID, runID string, promptCancel context.CancelFunc) *adapterRunStream {
@@ -651,6 +660,10 @@ func (c *adapterACPClient) RequestPermission(ctx context.Context, p acp.RequestP
 		return cancelledACPPermission(), nil
 	}
 
+	if st.headless {
+		return evaluateHeadlessPermission(p, st.allowedTools), nil
+	}
+
 	interruptID := uuid.New().String()
 	pending := &pendingACPInterrupt{
 		id:           interruptID,
@@ -842,6 +855,18 @@ func (a *acpAguiAdapter) Close() {
 	}
 }
 
+func (a *acpAguiAdapter) evictSession(threadID string) {
+	a.mu.Lock()
+	sess, ok := a.sessions[threadID]
+	if ok {
+		delete(a.sessions, threadID)
+	}
+	a.mu.Unlock()
+	if ok && sess != nil {
+		sess.shutdown()
+	}
+}
+
 func (a *acpAguiAdapter) reapIdleSessions(now time.Time) {
 	var toEvict []*adapterSession
 	a.mu.Lock()
@@ -981,6 +1006,9 @@ func (a *acpAguiAdapter) handlePromptRun(w http.ResponseWriter, r *http.Request,
 		}
 	}()
 	stream := newAdapterRunStream(input.ThreadID, runID, promptCancel)
+	headless, ephemeral, allowedTools := parseRunForwardedProps(input.ForwardedProps)
+	stream.headless = headless
+	stream.allowedTools = allowedTools
 
 	sess.mu.Lock()
 	if sess.promptInFlight {
@@ -997,7 +1025,9 @@ func (a *acpAguiAdapter) handlePromptRun(w http.ResponseWriter, r *http.Request,
 	sess.client.attachStream(stream)
 	blocks := buildAdapterPromptBlocks(input)
 
+	promptDone := make(chan struct{})
 	go func() {
+		defer close(promptDone)
 		_, promptErr := sess.conn.Prompt(promptCtx, acp.PromptRequest{
 			SessionId: sess.sessID,
 			Prompt:    blocks,
@@ -1012,6 +1042,92 @@ func (a *acpAguiAdapter) handlePromptRun(w http.ResponseWriter, r *http.Request,
 	}()
 
 	a.streamRunToSSE(r.Context(), w, sess, stream, promptCancel)
+	if ephemeral {
+		a.finishEphemeralSession(r.Context(), input.ThreadID, promptDone)
+	}
+}
+
+func (a *acpAguiAdapter) finishEphemeralSession(reqCtx context.Context, threadID string, promptDone <-chan struct{}) {
+	if reqCtx.Err() != nil {
+		a.evictSession(threadID)
+		return
+	}
+	drainTimer := time.NewTimer(defaultAdapterEphemeralDrainTimeout)
+	defer drainTimer.Stop()
+	select {
+	case <-promptDone:
+	case <-drainTimer.C:
+		slog.Warn("acp-adapter: ephemeral prompt did not exit before drain deadline; forcing eviction", logKeyThreadID, threadID)
+	}
+	a.evictSession(threadID)
+}
+
+func parseRunForwardedProps(props map[string]any) (headless, ephemeral bool, allowedTools []string) {
+	if len(props) == 0 {
+		return false, false, nil
+	}
+	headless, _ = props["headless"].(bool)
+	ephemeral, _ = props["ephemeral"].(bool)
+	switch raw := props["allowedTools"].(type) {
+	case []string:
+		allowedTools = append([]string(nil), raw...)
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok && s != "" {
+				allowedTools = append(allowedTools, s)
+			}
+		}
+	}
+	return headless, ephemeral, allowedTools
+}
+
+func evaluateHeadlessPermission(req acp.RequestPermissionRequest, allowedTools []string) acp.RequestPermissionResponse {
+	if len(allowedTools) == 0 || len(req.Options) == 0 {
+		return cancelledACPPermission()
+	}
+	target, ok := req.ToolCall.Title.Value()
+	if !ok || target == "" {
+		return cancelledACPPermission()
+	}
+	for _, pattern := range allowedTools {
+		if wildcardMatch(pattern, target) {
+			return selectAllowOption(req.Options)
+		}
+	}
+	return cancelledACPPermission()
+}
+
+func wildcardMatch(pattern, target string) bool {
+	const wildcard = "*"
+	if !strings.Contains(pattern, wildcard) {
+		return pattern == target
+	}
+	parts := strings.Split(pattern, wildcard)
+	pos := 0
+	if !strings.HasPrefix(pattern, wildcard) {
+		if !strings.HasPrefix(target, parts[0]) {
+			return false
+		}
+		pos = len(parts[0])
+	}
+	lastIdx := len(parts) - 1
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		if i == 0 && !strings.HasPrefix(pattern, wildcard) {
+			continue
+		}
+		if i == lastIdx && !strings.HasSuffix(pattern, wildcard) {
+			return strings.HasSuffix(target, part)
+		}
+		next := strings.Index(target[pos:], part)
+		if next < 0 {
+			return false
+		}
+		pos += next + len(part)
+	}
+	return true
 }
 
 func (a *acpAguiAdapter) handleResumeRun(w http.ResponseWriter, r *http.Request, input agui.RunAgentInput, runID string) {
@@ -1415,7 +1531,7 @@ backed by persistent local ACP subprocesses (one per threadId).
 
 This is the sole edge component that speaks ACP; simple_wiki and any AG-UI
 client (including Dojo) talk to it over standard AG-UI 1.0 HTTP+SSE.`,
-		Flags: []cli.Flag{
+		Flags: append([]cli.Flag{
 			cli.StringFlag{
 				Name:   "listen",
 				Usage:  "HTTP listen address (e.g. :9090 or 100.104.115.52:9090)",
@@ -1464,7 +1580,7 @@ client (including Dojo) talk to it over standard AG-UI 1.0 HTTP+SSE.`,
 				Name:  "systemd",
 				Usage: "run spawned ACP subprocesses inside per-thread systemd-run --user scopes",
 			},
-		},
+		}, buildA2AFlags()...),
 		Action: runACPAdapterCommand,
 	}
 }
@@ -1514,10 +1630,56 @@ func runACPAdapterCommand(c *cli.Context) error {
 	adapter.StartReaper(time.Minute)
 	defer adapter.Close()
 
-	return serveAdapterHTTP(strings.TrimSpace(c.String("listen")), agentPath, tlsCert, tlsKey, adapter.Handler())
+	var a2aSrv *a2aServer
+	var loopbackStop func()
+	if c.Int(flagA2APort) > 0 {
+		loopbackURL, stopLoopback, loopErr := startLoopbackAdapterServer(adapter.Handler())
+		if loopErr != nil {
+			return fmt.Errorf("acp-adapter: start internal A2A loopback: %w", loopErr)
+		}
+		loopbackStop = stopLoopback
+		defer loopbackStop()
+
+		cfg := a2aConfigFromCLI(c, loopbackURL+"/run", bearerToken)
+		a2aSrv, err = newA2AServer(cfg)
+		if err != nil {
+			return fmt.Errorf("invalid a2a config: %w", err)
+		}
+	}
+
+	return serveAdapterHTTP(strings.TrimSpace(c.String("listen")), agentPath, tlsCert, tlsKey, adapter.Handler(), a2aSrv)
 }
 
-func serveAdapterHTTP(listenAddr, agentPath, tlsCert, tlsKey string, handler http.Handler) error {
+func startLoopbackAdapterServer(handler http.Handler) (baseURL string, stop func(), err error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: defaultAdapterReadHeaderTimeout,
+		IdleTimeout:       defaultAdapterHTTPIdleTimeout,
+	}
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			slog.Warn("acp-adapter: loopback server exited with error", logKeyError, serveErr)
+		}
+	}()
+	loopbackURL := (&url.URL{Scheme: "http", Host: ln.Addr().String()}).String()
+	return loopbackURL, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}, nil
+}
+
+func serveAdapterHTTP(listenAddr, agentPath, tlsCert, tlsKey string, handler http.Handler, a2aSrv *a2aServer) error {
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           handler,
@@ -1525,11 +1687,7 @@ func serveAdapterHTTP(listenAddr, agentPath, tlsCert, tlsKey string, handler htt
 		IdleTimeout:       defaultAdapterHTTPIdleTimeout,
 	}
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		slog.Info("acp-adapter: listening", "addr", listenAddr, "agent_path", agentPath, "tls", tlsCert != "")
 		var serveErr error
@@ -1545,16 +1703,39 @@ func serveAdapterHTTP(listenAddr, agentPath, tlsCert, tlsKey string, handler htt
 		errCh <- nil
 	}()
 
+	var a2aDone chan struct{}
+	if a2aSrv != nil {
+		a2aDone = make(chan struct{})
+		go func() {
+			defer close(a2aDone)
+			if a2aErr := a2aSrv.serve(ctx); a2aErr != nil && ctx.Err() == nil {
+				slog.Error("a2a server failed", logKeyError, a2aErr, logKeyAction, "a2a_serve_failed")
+				errCh <- a2aErr
+				cancel()
+			}
+		}()
+	}
+
+	waitA2A := func() {
+		if a2aDone != nil {
+			<-a2aDone
+		}
+	}
+
 	select {
-	case sig := <-sigCh:
-		slog.Info("acp-adapter: shutting down on signal", "signal", sig.String())
+	case <-ctx.Done():
+		slog.Info("acp-adapter: shutting down")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), defaultAdapterShutdownTimeout)
 		defer shutdownCancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
+			waitA2A()
 			return fmt.Errorf("acp-adapter: shutdown: %w", err)
 		}
+		waitA2A()
 		return <-errCh
 	case serveErr := <-errCh:
+		cancel()
+		waitA2A()
 		return serveErr
 	}
 }

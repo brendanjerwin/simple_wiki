@@ -150,41 +150,6 @@ var _ = Describe("truncate", func() {
 	})
 })
 
-var _ = Describe("permission response builders", func() {
-	It("should construct a Cancelled outcome", func() {
-		resp := permissionCancelledResponse()
-		Expect(resp.Outcome.Cancelled).NotTo(BeNil())
-		Expect(resp.Outcome.Selected).To(BeNil())
-	})
-
-	It("should construct a Selected outcome with the option ID", func() {
-		resp := permissionSelectedResponse("opt-42")
-		Expect(resp.Outcome.Selected).NotTo(BeNil())
-		Expect(resp.Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("opt-42")))
-		Expect(resp.Outcome.Cancelled).To(BeNil())
-	})
-})
-
-var _ = Describe("isAgentErrorStop", func() {
-	Describe("known success stop reasons", func() {
-		It("should return false for standard non-error stop reasons", func() {
-			Expect(isAgentErrorStop(acp.StopReasonEndTurn)).To(BeFalse())
-			Expect(isAgentErrorStop(acp.StopReasonMaxTokens)).To(BeFalse())
-			Expect(isAgentErrorStop(acp.StopReasonMaxTurnRequests)).To(BeFalse())
-			Expect(isAgentErrorStop(acp.StopReasonRefusal)).To(BeFalse())
-			Expect(isAgentErrorStop(acp.StopReasonCancelled)).To(BeFalse())
-			Expect(isAgentErrorStop("")).To(BeFalse())
-		})
-	})
-
-	Describe("error stop reasons", func() {
-		It("should return true for error and unknown stop reasons", func() {
-			Expect(isAgentErrorStop("error")).To(BeTrue())
-			Expect(isAgentErrorStop("unknown_future_reason")).To(BeTrue())
-		})
-	})
-})
-
 var _ = Describe("toolCallDetail", func() {
 	It("should return empty string when all inputs are empty", func() {
 		Expect(toolCallDetail(nil, nil, nil, nil)).To(BeEmpty())

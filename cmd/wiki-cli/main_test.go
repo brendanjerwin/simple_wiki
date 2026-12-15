@@ -34,15 +34,10 @@ var _ = Describe("shouldSkipVersionCheck", func() {
 		})
 	})
 
-	When("the first arg is 'pool'", func() {
-		var result bool
-
-		BeforeEach(func() {
-			result = shouldSkipVersionCheck("pool")
-		})
-
-		It("should return false", func() {
-			Expect(result).To(BeFalse())
+	When("the first arg is 'a2a' or 'acp-adapter'", func() {
+		It("should return true", func() {
+			Expect(shouldSkipVersionCheck("a2a")).To(BeTrue())
+			Expect(shouldSkipVersionCheck("acp-adapter")).To(BeTrue())
 		})
 	})
 
