@@ -326,5 +326,27 @@ var _ = Describe("OutboundClient", func() {
 				Expect(hits.Load()).To(Equal(int32(2)))
 			})
 		})
+
+		When("endpoint URL is invalid or returns 404", func() {
+			It("should reject invalid URLs and non-retryable HTTP errors cleanly", func() {
+				client := internalagui.NewOutboundClient(nil)
+				Expect(client.CheckHealth(context.Background(), "not-a-url", "")).To(MatchError(ContainSubstring("invalid endpoint URL")))
+
+				_, emptyErr := client.Run(context.Background(), "", "", agui.RunAgentInput{ThreadID: "home"}, nil)
+				Expect(emptyErr).To(MatchError(ContainSubstring("endpoint is required")))
+
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					http.Error(w, "missing", http.StatusNotFound)
+				}))
+				DeferCleanup(srv.Close)
+
+				healthClient := internalagui.NewOutboundClient(srv.Client())
+				healthErr := healthClient.CheckHealth(context.Background(), srv.URL+"/run", "")
+				var statusErr *internalagui.HTTPStatusError
+				Expect(errors.As(healthErr, &statusErr)).To(BeTrue())
+				Expect(statusErr.StatusCode).To(Equal(http.StatusNotFound))
+				Expect(statusErr.Error()).To(ContainSubstring("404"))
+			})
+		})
 	})
 })

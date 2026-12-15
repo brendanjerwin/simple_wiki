@@ -651,5 +651,105 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			}
 			Expect(tailText).To(Equal("world!"))
 		})
+
+		It("should enforce HTTP methods, handle 404/400/503, relay STATE/STEP/CUSTOM/RUN_ERROR, and report probe errors", func() {
+			_, nilHubErr := internalagui.NewRoomEndpoints(nil, nil)
+			Expect(nilHubErr).To(MatchError(ContainSubstring("room hub cannot be nil")))
+
+			// No agents configured and no fallback -> 503.
+			emptyHub := internalagui.NewRoomHub(server.NewAgentRegistry(), nil, nil, nil)
+			emptyEndpoints, err := internalagui.NewRoomEndpoints(emptyHub, nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			rec503 := httptest.NewRecorder()
+			emptyEndpoints.ServeHTTP(rec503, httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(`{"threadId":"p1","messages":[{"role":"user","content":"hi"}]}`)))
+			Expect(rec503.Code).To(Equal(http.StatusServiceUnavailable))
+
+			// 404, 405s, and 400 bad inputs.
+			rec404 := httptest.NewRecorder()
+			emptyEndpoints.ServeHTTP(rec404, httptest.NewRequest(http.MethodGet, "/api/agui/unknown", nil))
+			Expect(rec404.Code).To(Equal(http.StatusNotFound))
+
+			for _, tc := range []struct {
+				method string
+				path   string
+				code   int
+			}{
+				{http.MethodGet, "/api/agui/run", http.StatusMethodNotAllowed},
+				{http.MethodPost, "/api/agui/threads/p1/events", http.StatusMethodNotAllowed},
+				{http.MethodGet, "/api/agui/threads/p1/cancel", http.StatusMethodNotAllowed},
+				{http.MethodPost, "/api/agui/threads/p1/status", http.StatusMethodNotAllowed},
+				{http.MethodGet, "/api/agui/threads/p1", http.StatusMethodNotAllowed},
+				{http.MethodPost, "/api/agui/run", http.StatusBadRequest},
+				{http.MethodGet, "/api/agui/threads/%20/status", http.StatusBadRequest},
+			} {
+				rec := httptest.NewRecorder()
+				var body *strings.Reader
+				if tc.code == http.StatusBadRequest && tc.path == "/api/agui/run" {
+					body = strings.NewReader("{bad")
+				} else {
+					body = strings.NewReader("")
+				}
+				emptyEndpoints.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, body))
+				Expect(rec.Code).To(Equal(tc.code))
+			}
+
+			// Relay STATE_SNAPSHOT, STATE_DELTA, STEP_STARTED/FINISHED, CUSTOM, and RUN_ERROR + failing health probe.
+			backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/healthz" {
+					http.Error(w, "unhealthy", http.StatusInternalServerError)
+					return
+				}
+				agui.WriteSSEHeaders(w)
+				sse, _ := agui.NewSSEWriter(w)
+				_ = sse.WriteEvent(agui.StepStartedEvent{Type: agui.EventTypeStepStarted, StepName: "search"})
+				_ = sse.WriteEvent(agui.StateSnapshotEvent{Type: agui.EventTypeStateSnapshot, Snapshot: map[string]any{"k": "v"}})
+				_ = sse.WriteEvent(agui.StateDeltaEvent{Type: agui.EventTypeStateDelta, Delta: []any{map[string]any{"op": "replace"}}})
+				_ = sse.WriteEvent(agui.CustomEvent{Type: agui.EventTypeCustom, Name: "custom_ping", Value: map[string]any{"ok": true}})
+				_ = sse.WriteEvent(agui.StepFinishedEvent{Type: agui.EventTypeStepFinished, StepName: "search"})
+				_ = sse.WriteEvent(agui.RunErrorEvent{Type: agui.EventTypeRunError, Code: "TEST_ERR", Message: "boom"})
+			}))
+			DeferCleanup(backendSrv.Close)
+
+			reg := server.NewAgentRegistry()
+			reg.SetDirectAGUIAgents([]server.AGUIEndpointSpec{
+				{ID: "err-agent", Endpoint: backendSrv.URL + "/run", IsDefault: true},
+			}, nil)
+			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), nil)
+			endpoints, _ := internalagui.NewRoomEndpoints(hub, nil)
+			hubSrv := httptest.NewServer(endpoints)
+			DeferCleanup(hubSrv.Close)
+
+			sseReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, hubSrv.URL+"/api/agui/run",
+				strings.NewReader(`{"threadId":"errpage","messages":[{"role":"user","content":"trigger"}]}`))
+			sseReq.Header.Set("Accept", "text/event-stream")
+			sseResp, err := hubSrv.Client().Do(sseReq)
+			Expect(err).NotTo(HaveOccurred())
+			scanner := agui.NewSSEScanner(sseResp.Body)
+			var types []string
+			for scanner.Scan() {
+				if evt, ok, _ := agui.ParseSSEDataLine(scanner.Text()); ok {
+					types = append(types, evt.Type)
+				}
+			}
+			_ = sseResp.Body.Close()
+			Expect(types).To(ContainElements(
+				agui.EventTypeStepStarted,
+				agui.EventTypeStateSnapshot,
+				agui.EventTypeStateDelta,
+				agui.EventTypeCustom,
+				agui.EventTypeStepFinished,
+				agui.EventTypeRunError,
+			))
+
+			// Probe reports Connected=false + HealthError when /healthz returns 500.
+			probeResp, err := hubSrv.Client().Get(hubSrv.URL + "/api/agui/threads/errpage/status?probe=1")
+			Expect(err).NotTo(HaveOccurred())
+			var probed internalagui.RoomStatus
+			Expect(json.NewDecoder(probeResp.Body).Decode(&probed)).NotTo(HaveOccurred())
+			_ = probeResp.Body.Close()
+			Expect(probed.Connected).To(BeFalse())
+			Expect(probed.HealthError).To(ContainSubstring("500"))
+		})
 	})
 })
