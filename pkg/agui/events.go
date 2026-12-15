@@ -285,10 +285,14 @@ type StepFinishedEvent struct {
 
 // TextMessageStartEvent opens a streamed text message.
 type TextMessageStartEvent struct {
-	Type      string `json:"type"`
-	MessageID string `json:"messageId"`
-	Role      string `json:"role"`
-	Timestamp int64  `json:"timestamp,omitempty"`
+	Type             string `json:"type"`
+	MessageID        string `json:"messageId"`
+	Role             string `json:"role"`
+	Name             string `json:"name,omitempty"`
+	AgentID          string `json:"agentId,omitempty"`
+	AgentDisplayName string `json:"agentDisplayName,omitempty"`
+	ReplyToID        string `json:"replyToId,omitempty"`
+	Timestamp        int64  `json:"timestamp,omitempty"`
 }
 
 // TextMessageContentEvent appends an incremental text delta to an open message.

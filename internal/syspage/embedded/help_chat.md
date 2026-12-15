@@ -189,24 +189,34 @@ debugging.
 See also [[help-scheduled-agents]] for headless, cron-driven agent turns (which
 record their activity to page history rather than the live chat panel).
 
-## AG-UI HTTP+SSE Endpoint (`POST /api/agui/run`)
+## AG-UI HTTP+SSE Endpoints (`/api/agui/...`)
 
-The wiki server also exposes a standard [AG-UI](https://docs.ag-ui.com) 1.0
-HTTP+SSE producer at `POST /api/agui/run`, protected by the same Tailscale
-identity middleware as `/mcp` and the gRPC API:
+The wiki server exposes a standard [AG-UI](https://docs.ag-ui.com) 1.0
+multiplayer room hub protected by the same Tailscale identity middleware as
+`/mcp` and the gRPC API:
 
-- **Request body**: AG-UI `RunAgentInput` JSON with `threadId` set to the wiki
-  page identifier, optional `runId`, `messages` (the trailing `user` message is
-  posted to the page's chat session), and optional `resume` entries to answer
-  pending permission interrupts.
-- **Response stream**: `text/event-stream` emitting `RUN_STARTED`, initial and
-  final `STATE_SNAPSHOT` (reflecting the page's `agent.chat_context`),
-  `STEP_STARTED`/`STEP_FINISHED`, `TEXT_MESSAGE_START`/`CONTENT`/`END`
-  (incremental deltas), `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`,
-  `ACTIVITY_SNAPSHOT` (execution plans, background tasks, and
-  `memories_injected` payloads), and terminal
-  `RUN_FINISHED` (`success`, `interrupt`, or `cancelled`) or `RUN_ERROR`.
-- **Cancellation**: Closing/aborting the HTTP request cancels the in-flight
-  agent turn on that page.
-- **Agent-agnostic**: Works identically whether the page is bound to a local
-  ACP agent or a remote AG-UI backend.
+- **`POST /api/agui/run`**: Accepts AG-UI `RunAgentInput` JSON (`threadId` =
+  wiki page identifier, optional `runId`, `messages`, optional `resume` entries
+  to answer pending permission interrupts).
+  - With `Accept: text/event-stream` (or default), streams the single run as
+    standard AG-UI SSE (`RUN_STARTED`, `ACTIVITY_SNAPSHOT` `memories_injected`
+    from in-process `SemanticSearch`, `REASONING_*`, `TOOL_CALL_*`,
+    `TEXT_MESSAGE_*`, `ACTIVITY_SNAPSHOT` `PLAN`, `STATE_SNAPSHOT`, and terminal
+    `RUN_FINISHED` or `RUN_ERROR`); closing the HTTP request cancels that run.
+  - With `Accept: application/json`, starts or resumes the run asynchronously
+    (`202 Accepted`, or `200 OK` if an interrupt was already resolved by another
+    participant) while all connected tabs receive events on the persistent room
+    stream.
+- **`GET /api/agui/threads/{page}/events`**: Persistent multiplayer AG-UI SSE
+  stream for `{page}` with full snapshot replay on connect
+  (`MESSAGES_SNAPSHOT`, `ACTIVITY_SNAPSHOT` for `memories_injected` and `PLAN`,
+  `STATE_SNAPSHOT`, active `RUN_STARTED`, and any pending `interrupt`s).
+- **`POST /api/agui/threads/{page}/cancel`**: Cancels any active/queued run and
+  releases any suspended permission interrupt on `{page}`.
+- **`DELETE /api/agui/threads/{page}`**: Clears the in-memory room history for
+  `{page}` and broadcasts a `CUSTOM` `chat_cleared` event.
+- **`GET /api/agui/threads/{page}/status`**: Returns JSON status for `{page}`
+  (`connected`, `running`, bound `agentId`, `messageCount`,
+  `pendingInterruptCount`; append `?probe=1` to run a live `/healthz` check).
+- **Agent-agnostic**: Works identically whether the page is bound to the local
+  `wiki-cli acp-adapter` or any native AG-UI host (such as `agent-host-ag-ui`).

@@ -383,4 +383,53 @@ var _ = Describe("AgentRegistry", func() {
 			})
 		})
 	})
+
+	Describe("SetDirectAGUIAgents", func() {
+		var reg *server.AgentRegistry
+
+		BeforeEach(func() {
+			reg = server.NewAgentRegistry()
+			reg.SetDirectAGUIAgents([]server.AGUIEndpointSpec{
+				{
+					ID:          server.LocalACPAgentID,
+					DisplayName: "Local Adapter",
+					Description: "ACP edge adapter",
+					Endpoint:    "http://127.0.0.1:9090/run",
+					TokenEnv:    "ADAPTER_TOK",
+				},
+				{
+					ID:          "agent-host",
+					DisplayName: "Agent Host",
+					Endpoint:    "http://127.0.0.1:18090/ag-ui",
+					IsDefault:   true,
+				},
+			}, func(key string) string {
+				if key == "ADAPTER_TOK" {
+					return "resolved-secret"
+				}
+				return ""
+			})
+		})
+
+		It("should list direct AG-UI agents as available in configured order", func() {
+			agents := reg.List()
+			Expect(agents).To(HaveLen(2))
+			Expect(agents[0].GetId()).To(Equal(server.LocalACPAgentID))
+			Expect(agents[0].GetAvailable()).To(BeTrue())
+			Expect(agents[1].GetId()).To(Equal("agent-host"))
+			Expect(agents[1].GetAvailable()).To(BeTrue())
+		})
+
+		It("should resolve direct endpoints and bearer tokens from envGetter", func() {
+			endpoint, displayName, token, ok := reg.ResolveDirectAGUIEndpoint(server.LocalACPAgentID)
+			Expect(ok).To(BeTrue())
+			Expect(endpoint).To(Equal("http://127.0.0.1:9090/run"))
+			Expect(displayName).To(Equal("Local Adapter"))
+			Expect(token).To(Equal("resolved-secret"))
+		})
+
+		It("should prefer an explicitly marked default agent in DefaultAgentID", func() {
+			Expect(reg.DefaultAgentID()).To(Equal("agent-host"))
+		})
+	})
 })

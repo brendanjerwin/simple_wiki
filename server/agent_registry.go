@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
@@ -48,6 +49,17 @@ type AgentRegistry struct {
 	// (via RegisterPoolAgent with AG_UI_REMOTE), so PoolDisconnected can
 	// mark them unavailable alongside the ACP agent.
 	agUIPoolIDs []string
+
+	// directAGUI holds AG-UI 1.0 endpoints dialed directly by simple_wiki
+	// (e.g., local wiki-cli acp-adapter or agent-host-ag-ui), keyed by agent ID.
+	directAGUI      map[string]*directAGUIEntry
+	directOrder     []string
+	defaultDirectID string
+}
+
+type directAGUIEntry struct {
+	info        *apiv1.AgentInfo
+	bearerToken string
 }
 
 // NewAgentRegistry constructs an empty registry; the local ACP agent lists
@@ -55,6 +67,7 @@ type AgentRegistry struct {
 func NewAgentRegistry() *AgentRegistry {
 	return &AgentRegistry{
 		configuredAgents: make(map[string]*apiv1.AgentInfo),
+		directAGUI:       make(map[string]*directAGUIEntry),
 	}
 }
 
@@ -188,21 +201,99 @@ func (r *AgentRegistry) SetConfiguredAgents(agents []*apiv1.AgentInfo) {
 	r.configuredAgents = replacement
 }
 
-// List returns all registered agents, pool agent first.
+// SetDirectAGUIAgents configures AG-UI 1.0 agent endpoints dialed directly by
+// simple_wiki (including the local ACP→AG-UI edge adapter and native AG-UI hosts
+// like agent-host-ag-ui). envGetter resolves TokenEnv values (defaults to os.Getenv).
+func (r *AgentRegistry) SetDirectAGUIAgents(specs []AGUIEndpointSpec, envGetter func(string) string) {
+	if envGetter == nil {
+		envGetter = os.Getenv
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	replacement := make(map[string]*directAGUIEntry, len(specs))
+	order := make([]string, 0, len(specs))
+	defaultID := ""
+	for _, spec := range specs {
+		if spec.ID == "" || spec.Endpoint == "" {
+			continue
+		}
+		displayName := spec.DisplayName
+		if displayName == "" {
+			displayName = spec.ID
+		}
+		token := ""
+		if spec.TokenEnv != "" {
+			token = envGetter(spec.TokenEnv)
+		}
+		if _, dup := replacement[spec.ID]; !dup {
+			order = append(order, spec.ID)
+		}
+		replacement[spec.ID] = &directAGUIEntry{
+			info: &apiv1.AgentInfo{
+				Id:          spec.ID,
+				DisplayName: displayName,
+				Protocol:    apiv1.AgentProtocol_AG_UI_REMOTE,
+				Description: spec.Description,
+				Route:       spec.Endpoint,
+				Available:   true,
+			},
+			bearerToken: token,
+		}
+		if spec.IsDefault && defaultID == "" {
+			defaultID = spec.ID
+		}
+	}
+	r.directAGUI = replacement
+	r.directOrder = order
+	r.defaultDirectID = defaultID
+}
+
+// ResolveDirectAGUIEndpoint returns the direct AG-UI endpoint URL, display name,
+// and optional bearer token for id, or ok=false if id is not a direct AG-UI agent.
+func (r *AgentRegistry) ResolveDirectAGUIEndpoint(id string) (endpoint, displayName, bearerToken string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	entry, exists := r.directAGUI[id]
+	if !exists || entry == nil || entry.info == nil {
+		return "", "", "", false
+	}
+	return entry.info.GetRoute(), entry.info.GetDisplayName(), entry.bearerToken, true
+}
+
+// List returns all registered agents, pool agent first, then direct AG-UI agents,
+// then legacy configured agents (deduplicated by id).
 func (r *AgentRegistry) List() []*apiv1.AgentInfo {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	out := make([]*apiv1.AgentInfo, 0, 1+len(r.configuredAgents))
-	if r.poolAgent != nil {
-		clone, ok := proto.Clone(r.poolAgent).(*apiv1.AgentInfo)
-		if ok {
+	out := make([]*apiv1.AgentInfo, 0, 1+len(r.directAGUI)+len(r.configuredAgents))
+	seen := make(map[string]struct{})
+
+	for _, id := range r.directOrder {
+		entry := r.directAGUI[id]
+		if entry == nil || entry.info == nil {
+			continue
+		}
+		if clone, ok := proto.Clone(entry.info).(*apiv1.AgentInfo); ok {
 			out = append(out, clone)
+			seen[id] = struct{}{}
 		}
 	}
-	for _, a := range r.configuredAgents {
-		clone, ok := proto.Clone(a).(*apiv1.AgentInfo)
-		if ok {
+	if r.poolAgent != nil {
+		if _, dup := seen[r.poolAgent.GetId()]; !dup {
+			if clone, ok := proto.Clone(r.poolAgent).(*apiv1.AgentInfo); ok {
+				out = append(out, clone)
+				seen[r.poolAgent.GetId()] = struct{}{}
+			}
+		}
+	}
+	for id, a := range r.configuredAgents {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		if clone, ok := proto.Clone(a).(*apiv1.AgentInfo); ok {
 			out = append(out, clone)
 		}
 	}
@@ -214,6 +305,12 @@ func (r *AgentRegistry) FindByID(id string) *apiv1.AgentInfo {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	if entry, ok := r.directAGUI[id]; ok && entry != nil && entry.info != nil {
+		if clone, ok := proto.Clone(entry.info).(*apiv1.AgentInfo); ok {
+			return clone
+		}
+		return nil
+	}
 	if r.poolAgent != nil && r.poolAgent.GetId() == id {
 		if clone, ok := proto.Clone(r.poolAgent).(*apiv1.AgentInfo); ok {
 			return clone
@@ -230,7 +327,21 @@ func (r *AgentRegistry) FindByID(id string) *apiv1.AgentInfo {
 }
 
 // DefaultAgentID returns the ID of the agent used when no per-page binding
-// has been set — the bundled local ACP pool agent.
-func (*AgentRegistry) DefaultAgentID() string {
+// has been set — preferring an explicitly configured default direct AG-UI agent
+// (or the first direct AG-UI agent when no local pool is registered), falling
+// back to LocalACPAgentID.
+func (r *AgentRegistry) DefaultAgentID() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if r.defaultDirectID != "" {
+		return r.defaultDirectID
+	}
+	if _, hasLocal := r.directAGUI[LocalACPAgentID]; hasLocal {
+		return LocalACPAgentID
+	}
+	if !r.poolRegistered && len(r.directOrder) > 0 {
+		return r.directOrder[0]
+	}
 	return LocalACPAgentID
 }
