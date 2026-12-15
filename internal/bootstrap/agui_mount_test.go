@@ -67,4 +67,34 @@ var _ = Describe("AG-UI endpoint mounting", func() {
 			Expect(rec.Code).To(Equal(http.StatusBadRequest))
 		})
 	})
+
+	When("sending GET /api/agui/threads/home/status", func() {
+		var rec *httptest.ResponseRecorder
+
+		BeforeEach(func() {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/agui/threads/home/status", nil)
+			handler.ServeHTTP(rec, req)
+		})
+
+		It("should return 200 OK with thread status JSON", func() {
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			Expect(rec.Body.String()).To(ContainSubstring(`"threadId":"home"`))
+		})
+	})
+
+	When("sending DELETE /api/agui/threads/home", func() {
+		var rec *httptest.ResponseRecorder
+
+		BeforeEach(func() {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodDelete, "/api/agui/threads/home", nil)
+			handler.ServeHTTP(rec, req)
+		})
+
+		It("should return 200 OK confirming thread clear", func() {
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			Expect(rec.Body.String()).To(ContainSubstring(`"cleared":true`))
+		})
+	})
 })

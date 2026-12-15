@@ -435,16 +435,14 @@ func createMultiplexedHandler(
 
 	rpcHandler := BuildConnectHandler(connectServer, ginRouter, buildConnectMountOptions(site.MaxUploadSize)...)
 
-	var chatCtxReader internalagui.ChatContextReader
-	if site.AgentChatContextStore != nil {
-		chatCtxReader = site.AgentChatContextStore
-	}
-	var aguiHandler http.Handler
-	aguiHandler, err = internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
+	aguiHandler, roomHub, err := buildAGUIHandler(site, chatBufferMgr, grpcAPIServer)
 	if err != nil {
 		cleanup()
-		return nil, nil, fmt.Errorf("failed to create AG-UI endpoint: %w", err)
+		return nil, nil, err
 	}
+	grpcAPIServer.WithChatAgentChangeNotifier(compositeAgentChangeNotifier{
+		notifiers: []grpcapi.ChatAgentChangeNotifier{chatBufferMgr, roomHub},
+	})
 
 	// Only Tailscale Serve proxies /mcp over loopback while preserving the
 	// original Host header; mcp-go's DNS-rebinding guard would 403 every
@@ -469,14 +467,72 @@ func createMultiplexedHandler(
 	}
 
 	outerMux := http.NewServeMux()
-	// NOTE: The /mcp and /api/agui/run endpoints inherit the same Tailscale
+	// NOTE: The /mcp and /api/agui/* endpoints inherit the same Tailscale
 	// identity middleware posture as Gin and gRPC handlers.
 	outerMux.Handle("/mcp", mcpHandler)
 	outerMux.Handle("/mcp/catalog", wikimcp.NewServiceCatalogHandler(serviceDescriptions))
-	outerMux.Handle("/api/agui/run", aguiHandler)
+	outerMux.Handle("/api/agui/", aguiHandler)
 	outerMux.Handle("/", rpcHandler)
 
 	return outerMux, cleanup, nil
+}
+
+type pageAgentBinderAdapter struct {
+	store *server.AgentPageBindingStore
+}
+
+func (a pageAgentBinderAdapter) BoundAgentID(page string) string {
+	if a.store == nil {
+		return ""
+	}
+	binding, err := a.store.GetBinding(page)
+	if err != nil || binding == nil {
+		return ""
+	}
+	return binding.AgentID
+}
+
+type compositeAgentChangeNotifier struct {
+	notifiers []grpcapi.ChatAgentChangeNotifier
+}
+
+func (c compositeAgentChangeNotifier) NotifyAgentChanged(page, agentID, agentDisplayName, switchedBy string) {
+	for _, n := range c.notifiers {
+		if n != nil {
+			n.NotifyAgentChanged(page, agentID, agentDisplayName, switchedBy)
+		}
+	}
+}
+
+func buildAGUIHandler(
+	site *server.Site,
+	chatBufferMgr *chatbuffer.Manager,
+	grpcAPIServer *grpcapi.Server,
+) (http.Handler, *internalagui.RoomHub, error) {
+	var chatCtxReader internalagui.ChatContextReader
+	if site.AgentChatContextStore != nil {
+		chatCtxReader = site.AgentChatContextStore
+	}
+	legacyEndpoint, err := internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create legacy AG-UI endpoint: %w", err)
+	}
+
+	var binder internalagui.PageAgentBinder
+	if site.AgentPageBindingStore != nil {
+		binder = pageAgentBinderAdapter{store: site.AgentPageBindingStore}
+	}
+	var attachments internalagui.AttachmentGetter
+	if site.ChatAttachmentStore != nil {
+		attachments = site.ChatAttachmentStore
+	}
+	harness := internalagui.NewTurnHarness(grpcAPIServer, chatCtxReader, attachments)
+	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, internalagui.NewOutboundClient(nil), harness)
+	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub, legacyEndpoint)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create AG-UI room endpoints: %w", err)
+	}
+	return roomEndpoints, roomHub, nil
 }
 
 func wrapHTTPHandlersWithIdentity(
@@ -846,13 +902,14 @@ func setupConnectServer(
 	caldavServer := &caldav.Server{Backend: caldavBackend}
 	site.SetCalDAVServer(caldavServer)
 
-	// The AgentRegistry is created empty: the pool daemon registers its
-	// local agent descriptor at startup/reconnect (RegisterPoolAgent), and
-	// AG-UI entries load from server config (SetConfiguredAgents). Stored on
-	// site so the HTTP handler layer can read it later if needed.
+	// The AgentRegistry holds direct AG-UI endpoints from server config
+	// (SetDirectAGUIAgents) alongside legacy pool registrations during cutover.
 	site.AgentRegistry = server.NewAgentRegistry()
 	if configuredAgents := server.LoadConfiguredAGUIAgents(site.AgentConfigPath); len(configuredAgents) > 0 {
 		site.AgentRegistry.SetConfiguredAgents(configuredAgents)
+	}
+	if directEndpoints := server.LoadConfiguredAGUIEndpoints(site.AgentConfigPath); len(directEndpoints) > 0 {
+		site.AgentRegistry.SetDirectAGUIAgents(directEndpoints, os.Getenv)
 	}
 
 	grpcAPIServer = grpcAPIServer.

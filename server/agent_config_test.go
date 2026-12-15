@@ -93,3 +93,67 @@ var _ = Describe("LoadConfiguredAGUIAgents", func() {
 		})
 	})
 })
+
+var _ = Describe("LoadConfiguredAGUIEndpoints", func() {
+	var configPath string
+
+	AfterEach(func() {
+		if configPath != "" {
+			_ = os.Remove(configPath)
+			configPath = ""
+		}
+	})
+
+	writeConfig := func(content string) string {
+		path := filepath.Join(GinkgoT().TempDir(), "agents.json")
+		Expect(os.WriteFile(path, []byte(content), 0o600)).NotTo(HaveOccurred())
+		return path
+	}
+
+	Describe("when loading mixed direct AG-UI endpoints", func() {
+		var specs []server.AGUIEndpointSpec
+
+		BeforeEach(func() {
+			configPath = writeConfig(`{
+				"agents": [
+					{
+						"id": "local-acp",
+						"display_name": "Household Agent",
+						"endpoint": "https://dev-box.example.ts.net:9090/run",
+						"token_env": "LOCAL_ADAPTER_TOKEN",
+						"default": true
+					},
+					{
+						"id": "agent-host",
+						"protocol": "AG_UI",
+						"endpoint": "http://127.0.0.1:18090/ag-ui"
+					},
+					{
+						"id": "missing-endpoint",
+						"protocol": "AG_UI_REMOTE"
+					},
+					{
+						"id": "legacy-acp",
+						"protocol": "ACP_LOCAL",
+						"endpoint": "http://ignored"
+					}
+				]
+			}`)
+			specs = server.LoadConfiguredAGUIEndpoints(configPath)
+		})
+
+		It("should load valid AG-UI entries with default display name and flags", func() {
+			Expect(specs).To(HaveLen(2))
+			Expect(specs[0].ID).To(Equal("local-acp"))
+			Expect(specs[0].DisplayName).To(Equal("Household Agent"))
+			Expect(specs[0].Endpoint).To(Equal("https://dev-box.example.ts.net:9090/run"))
+			Expect(specs[0].TokenEnv).To(Equal("LOCAL_ADAPTER_TOKEN"))
+			Expect(specs[0].IsDefault).To(BeTrue())
+
+			Expect(specs[1].ID).To(Equal("agent-host"))
+			Expect(specs[1].DisplayName).To(Equal("agent-host"))
+			Expect(specs[1].Endpoint).To(Equal("http://127.0.0.1:18090/ag-ui"))
+			Expect(specs[1].IsDefault).To(BeFalse())
+		})
+	})
+})
