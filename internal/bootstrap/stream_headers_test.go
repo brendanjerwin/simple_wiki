@@ -20,7 +20,6 @@ import (
 	"github.com/brendanjerwin/simple_wiki/gen/go/api/v1/apiv1connect"
 	"github.com/brendanjerwin/simple_wiki/internal/bootstrap"
 	"github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/server"
 )
 
@@ -46,7 +45,6 @@ func newH2CStreamClient(headerTimeout time.Duration) *http.Client {
 var _ = Describe("Server-streaming RPC immediate response headers", func() {
 	var (
 		serverURL  string
-		chatMgr    *chatbuffer.Manager
 		dispatcher *server.ScheduledTurnDispatcher
 	)
 
@@ -55,8 +53,6 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 		site, err := server.NewSite(GinkgoT().TempDir(), "home", 0, "secret", logger)
 		Expect(err).NotTo(HaveOccurred())
 
-		chatMgr = chatbuffer.NewManager()
-		DeferCleanup(chatMgr.Close)
 		dispatcher = server.NewScheduledTurnDispatcher()
 
 		apiSrv, err := v1.NewServer(
@@ -65,7 +61,6 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 			site.BleveIndexQueryer,
 			site.FrontmatterIndexQueryer,
 			logger,
-			chatMgr,
 			site,
 		)
 		Expect(err).NotTo(HaveOccurred())
@@ -86,7 +81,7 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 		serverURL = ts.URL
 	})
 
-	When("probing SubscribeInstanceRequests over HTTP/2 with a framed Connect JSON request while idle", func() {
+	When("probing SubscribeScheduledTurns over HTTP/2 with a framed Connect JSON request while idle", func() {
 		var (
 			statusCode  int
 			contentType string
@@ -101,7 +96,7 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 			req, err := http.NewRequestWithContext(
 				ctx,
 				http.MethodPost,
-				serverURL+apiv1connect.ChatServiceSubscribeInstanceRequestsProcedure,
+				serverURL+apiv1connect.ScheduledTurnServiceSubscribeScheduledTurnsProcedure,
 				bytes.NewReader(makeConnectEnvelope([]byte("{}"))),
 			)
 			Expect(err).NotTo(HaveOccurred())
@@ -123,45 +118,6 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 			Expect(statusCode).To(Equal(http.StatusOK))
 			Expect(contentType).To(Equal("application/connect+json"))
 			Expect(protoMajor).To(Equal(2))
-		})
-	})
-
-	When("a Connect v2 client subscribes to SubscribeInstanceRequests while idle and then receives a request", func() {
-		var (
-			subscribeErr error
-			receivedPage string
-			recvErr      error
-		)
-
-		BeforeEach(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			DeferCleanup(cancel)
-
-			client := apiv1connect.NewChatServiceClient(
-				connect.NewClient(connecthttp.NewTransport(newH2CStreamClient(time.Second), serverURL)),
-			)
-			stream, err := client.SubscribeInstanceRequests(ctx, &apiv1.SubscribeInstanceRequestsRequest{})
-			subscribeErr = err
-			if err != nil {
-				return
-			}
-			DeferCleanup(func() { _ = stream.Close() })
-
-			chatMgr.RequestInstance("home")
-			req, err := stream.Receive()
-			recvErr = err
-			if req != nil {
-				receivedPage = req.GetPage()
-			}
-		})
-
-		It("should establish the stream promptly without blocking", func() {
-			Expect(subscribeErr).NotTo(HaveOccurred())
-		})
-
-		It("should subsequently deliver instance requests on the healthy stream", func() {
-			Expect(recvErr).NotTo(HaveOccurred())
-			Expect(receivedPage).To(Equal("home"))
 		})
 	})
 
@@ -207,61 +163,6 @@ var _ = Describe("Server-streaming RPC immediate response headers", func() {
 		It("should deliver dispatched scheduled turns on the established stream", func() {
 			Expect(recvErr).NotTo(HaveOccurred())
 			Expect(receivedID).To(Equal("turn-header-check"))
-		})
-	})
-
-	When("probing SubscribePageCancellations, SubscribePageChatMessages, and SubscribeChat over HTTP/2 while idle", func() {
-		var (
-			cancelCode int
-			msgCode    int
-			chatCode   int
-			cancelErr  error
-			msgErr     error
-			chatErr    error
-		)
-
-		BeforeEach(func() {
-			probe := func(procedure, jsonBody string) (int, error) {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-
-				req, err := http.NewRequestWithContext(
-					ctx,
-					http.MethodPost,
-					serverURL+procedure,
-					bytes.NewReader(makeConnectEnvelope([]byte(jsonBody))),
-				)
-				Expect(err).NotTo(HaveOccurred())
-				req.Header.Set("Content-Type", "application/connect+json")
-				req.Header.Set("Connect-Protocol-Version", "1")
-
-				resp, err := newH2CStreamClient(time.Second).Do(req)
-				if err != nil {
-					return 0, err
-				}
-				code := resp.StatusCode
-				_ = resp.Body.Close()
-				return code, nil
-			}
-
-			cancelCode, cancelErr = probe(apiv1connect.ChatServiceSubscribePageCancellationsProcedure, `{"page":"empty-page"}`)
-			msgCode, msgErr = probe(apiv1connect.ChatServiceSubscribePageChatMessagesProcedure, `{"page":"empty-page"}`)
-			chatCode, chatErr = probe(apiv1connect.ChatServiceSubscribeChatProcedure, `{"page":"empty-page"}`)
-		})
-
-		It("should flush HTTP 200 headers promptly for SubscribePageCancellations while idle", func() {
-			Expect(cancelErr).NotTo(HaveOccurred())
-			Expect(cancelCode).To(Equal(http.StatusOK))
-		})
-
-		It("should flush HTTP 200 headers promptly for SubscribePageChatMessages on an empty buffer", func() {
-			Expect(msgErr).NotTo(HaveOccurred())
-			Expect(msgCode).To(Equal(http.StatusOK))
-		})
-
-		It("should flush HTTP 200 headers promptly for SubscribeChat on an empty buffer", func() {
-			Expect(chatErr).NotTo(HaveOccurred())
-			Expect(chatCode).To(Equal(http.StatusOK))
 		})
 	})
 })

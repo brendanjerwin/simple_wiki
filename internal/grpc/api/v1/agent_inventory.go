@@ -182,16 +182,3 @@ func (s *Server) RegisterPoolAgent(_ context.Context, req *apiv1.RegisterPoolAge
 	}
 	return &apiv1.RegisterPoolAgentResponse{}, nil
 }
-
-// NotifyAgentAttached implements ChatService.NotifyAgentAttached: the pool's
-// report of which agent is EFFECTIVELY attached to a page.
-func (s *Server) NotifyAgentAttached(_ context.Context, req *apiv1.NotifyAgentAttachedRequest) (*apiv1.NotifyAgentAttachedResponse, error) {
-	if req.GetPage() == "" {
-		return nil, status.Error(codes.InvalidArgument, errPageRequired)
-	}
-	if s.chatBufferManager == nil {
-		return nil, status.Error(codes.FailedPrecondition, "chat buffer manager not configured on server")
-	}
-	s.chatBufferManager.NotifyAgentAttached(req.GetPage(), req.GetAgentId(), req.GetAgentDisplayName())
-	return &apiv1.NotifyAgentAttachedResponse{}, nil
-}

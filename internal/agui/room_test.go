@@ -183,7 +183,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			}
 			harness := internalagui.NewTurnHarness(searcher, nil, nil)
 			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), harness)
-			endpoints, err := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, err := internalagui.NewRoomEndpoints(hub)
 			Expect(err).NotTo(HaveOccurred())
 
 			hubSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +352,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 				{ID: server.LocalACPAgentID, DisplayName: "Agent", Endpoint: backendSrv.URL + "/run", IsDefault: true},
 			}, nil)
 			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), nil)
-			endpoints, err := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, err := internalagui.NewRoomEndpoints(hub)
 			Expect(err).NotTo(HaveOccurred())
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
@@ -416,7 +416,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 		})
 	})
 
-	Describe("cancel, clear, agent switch handoff, status, and single-run SSE / fallback", func() {
+	Describe("cancel, clear, agent switch handoff, status, and single-run SSE", func() {
 		It("should cancel a suspended interrupt and send a cancellation resume to the backend", func() {
 			cancelResumeReceived := make(chan string, 1)
 			backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -444,7 +444,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 				{ID: server.LocalACPAgentID, Endpoint: backendSrv.URL + "/run", IsDefault: true},
 			}, nil)
 			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), nil)
-			endpoints, _ := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, _ := internalagui.NewRoomEndpoints(hub)
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
 
@@ -501,7 +501,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			}, nil)
 			binder := &stubPageBinder{}
 			hub := internalagui.NewRoomHub(reg, binder, internalagui.NewOutboundClient(backendSrv.Client()), nil)
-			endpoints, _ := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, _ := internalagui.NewRoomEndpoints(hub)
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
 
@@ -566,31 +566,6 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			Expect(hub.ThreadStatus("notes").MessageCount).To(Equal(0))
 		})
 
-		It("should delegate POST /api/agui/run to legacyFallback when no direct AG-UI agent is configured", func() {
-			var fallbackCalled atomic.Bool
-			var fallbackBody string
-			fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fallbackCalled.Store(true)
-				var in agui.RunAgentInput
-				_ = json.NewDecoder(r.Body).Decode(&in)
-				fallbackBody = in.ThreadID
-				w.WriteHeader(http.StatusAccepted)
-			})
-
-			reg := server.NewAgentRegistry()
-			hub := internalagui.NewRoomHub(reg, nil, nil, nil)
-			endpoints, err := internalagui.NewRoomEndpoints(hub, fallback)
-			Expect(err).NotTo(HaveOccurred())
-
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(`{"threadId":"legacy-page","messages":[{"role":"user","content":"hi"}]}`))
-			endpoints.ServeHTTP(rec, req)
-
-			Expect(fallbackCalled.Load()).To(BeTrue())
-			Expect(fallbackBody).To(Equal("legacy-page"))
-			Expect(rec.Code).To(Equal(http.StatusAccepted))
-		})
-
 		It("should replay partial content and RUN_STARTED to a tab that reloads mid-turn", func() {
 			releaseSecondChunk := make(chan struct{})
 			var releaseOnce sync.Once
@@ -618,7 +593,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 				{ID: server.LocalACPAgentID, Endpoint: backendSrv.URL + "/run", IsDefault: true},
 			}, nil)
 			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), nil)
-			endpoints, _ := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, _ := internalagui.NewRoomEndpoints(hub)
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
 
@@ -678,12 +653,12 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 		})
 
 		It("should enforce HTTP methods, handle 404/400/503, relay STATE/STEP/CUSTOM/RUN_ERROR, and report probe errors", func() {
-			_, nilHubErr := internalagui.NewRoomEndpoints(nil, nil)
+			_, nilHubErr := internalagui.NewRoomEndpoints(nil)
 			Expect(nilHubErr).To(MatchError(ContainSubstring("room hub cannot be nil")))
 
-			// No agents configured and no fallback -> 503.
+			// No agents configured -> 503.
 			emptyHub := internalagui.NewRoomHub(server.NewAgentRegistry(), nil, nil, nil)
-			emptyEndpoints, err := internalagui.NewRoomEndpoints(emptyHub, nil)
+			emptyEndpoints, err := internalagui.NewRoomEndpoints(emptyHub)
 			Expect(err).NotTo(HaveOccurred())
 
 			rec503 := httptest.NewRecorder()
@@ -741,7 +716,7 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 				{ID: "err-agent", Endpoint: backendSrv.URL + "/run", IsDefault: true},
 			}, nil)
 			hub := internalagui.NewRoomHub(reg, nil, internalagui.NewOutboundClient(backendSrv.Client()), nil)
-			endpoints, _ := internalagui.NewRoomEndpoints(hub, nil)
+			endpoints, _ := internalagui.NewRoomEndpoints(hub)
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
 

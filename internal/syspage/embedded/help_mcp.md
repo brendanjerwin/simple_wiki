@@ -40,13 +40,12 @@ Each service owns a reserved frontmatter namespace or a distinct concern. The de
 | `InventoryManagementService` | Track physical inventory items and containers for a workshop/lab wiki. Create item pages, move items, look up locations. |
 | `PageImportService` | Bulk-import wiki pages from CSV. Dry-run preview then background job. |
 | `SystemInfoService` | Runtime info: commit hash, build time, Tailscale identity, background-job queue status. |
-| `ChatService` | Brokers chat between browsers and an AI agent. Only a subset of RPCs are exposed as MCP tools (the pool-daemon-only and frontend-only RPCs are excluded). |
 
 ## What is NOT exposed as MCP
 
 - **`ScheduledTurnService`** — pool↔server bridge for headless agent turns. Never exposed as MCP; it is internal to the scheduler.
-- **Streaming RPCs** (`WatchPage`, `WatchList`, `StreamJobStatus`, `SubscribeChat`, etc.) — MCP's request/response tool model has no representation for an open stream. Use the gRPC-Web transcoder or `wiki-cli` for streaming updates.
-- **Pool-only / frontend-only ChatService RPCs** — `SendChatReply`, `EditChatMessage`, `ReactToMessage`, `SendToolCallNotification`, `SendPlanNotification`, `SendInjectedMemoriesNotification`, `SendTurnStatus`, and `RespondToPermission` are annotated `(api.v1.exclude_from_mcp)` and removed from the tool surface. Agent-applicable chat tools (`SendMessage`, `GetChatStatus`, `CancelAgentPrompt`) remain.
+- **Interactive page chat (`/api/agui/...`)** — served over the standard AG-UI 1.0 HTTP+SSE endpoints rather than MCP.
+- **Streaming RPCs** (`WatchPage`, `WatchList`, `StreamJobStatus`, etc.) — MCP's request/response tool model has no representation for an open stream. Use the gRPC-Web transcoder or `wiki-cli` for streaming updates.
 
 ## Discovering tools at runtime
 
@@ -64,5 +63,5 @@ Deployments may expose MCP over a public, OAuth-protected gateway for hosted age
 - [[help-page-history]] — `PageHistoryService` tool reference
 - [[help-search]] — `SearchService` and `#tag` query syntax
 - [[help-scheduled-agents]] — `AgentMetadataService` schedules
-- [[help-chat]] — Chat panel and `ChatService`
+- [[help-chat]] — Chat panel and AG-UI endpoints (`/api/agui/...`)
 - [[help-templating]] — Template macros and `PageManagementService.ListTemplates`

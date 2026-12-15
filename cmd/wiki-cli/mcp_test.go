@@ -180,10 +180,6 @@ var _ = Describe("createAPIClients", func() {
 			Expect(clients).NotTo(BeNil())
 		})
 
-		It("should have a non-nil chat client", func() {
-			Expect(clients.chat).NotTo(BeNil())
-		})
-
 		It("should have a non-nil frontmatter client", func() {
 			Expect(clients.frontmatter).NotTo(BeNil())
 		})

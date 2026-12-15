@@ -13,7 +13,6 @@ import (
 
 	grpcapi "github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 	wikimcp "github.com/brendanjerwin/simple_wiki/internal/mcp"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
 	"github.com/jcelliott/lumber"
 	. "github.com/onsi/ginkgo/v2"
@@ -92,137 +91,6 @@ func (noOpFrontmatterIndexQueryer) QueryExactMatchSortedBy(wikipage.DottedKeyPat
 	return nil
 }
 
-// noOpChatBufferManager satisfies grpcapi.ChatBufferManager for tests.
-type noOpChatBufferManager struct{}
-
-// noopUnsubscribe is a no-op unsubscribe function returned by mock subscription methods.
-func noopUnsubscribe() {
-	// No-op — intentionally empty test stub.
-}
-
-func (noOpChatBufferManager) AddUserMessage(string, string, string) (string, error) {
-	return "", nil
-}
-
-func (noOpChatBufferManager) AddAssistantMessage(string, string, string, string, string) (string, error) {
-	return "", nil
-}
-
-func (noOpChatBufferManager) NotifyAgentChanged(string, string, string, string) {}
-
-func (noOpChatBufferManager) NotifyAgentAttached(string, string, string) {}
-
-func (noOpChatBufferManager) EffectiveAgent(string) (agentID string, displayName string) {
-	return "", ""
-}
-
-func (noOpChatBufferManager) EditMessage(string, string, bool) error {
-	return nil
-}
-
-func (noOpChatBufferManager) AddReaction(string, string, string) error {
-	return nil
-}
-
-func (noOpChatBufferManager) ClearPage(string) {
-	// no-op: satisfies interface; this implementation ignores chat clear requests
-}
-
-func (noOpChatBufferManager) GetMessages(string) []*chatbuffer.Message {
-	return nil
-}
-
-func (noOpChatBufferManager) SubscribeToPage(string) (<-chan chatbuffer.Event, func()) {
-	ch := make(chan chatbuffer.Event)
-	close(ch)
-	return ch, noopUnsubscribe
-}
-
-func (noOpChatBufferManager) SubscribeToPageWithReplay(string) ([]*chatbuffer.Message, <-chan chatbuffer.Event, func()) {
-	ch := make(chan chatbuffer.Event)
-	close(ch)
-	return nil, ch, noopUnsubscribe
-}
-
-func (noOpChatBufferManager) SubscribeToPageChannelWithReplay(string) ([]*chatbuffer.Message, <-chan *chatbuffer.Message, func()) {
-	ch := make(chan *chatbuffer.Message)
-	close(ch)
-	return nil, ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) SubscribeToPageChannel(string) (<-chan *chatbuffer.Message, func()) {
-	ch := make(chan *chatbuffer.Message)
-	close(ch)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) HasPageChannelSubscriber(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) RequestInstance(string) {
-	// no-op: satisfies interface; this implementation ignores instance requests
-}
-
-func (noOpChatBufferManager) SubscribeToInstanceRequests() (<-chan string, func()) {
-	ch := make(chan string)
-	close(ch)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) HasInstanceRequestSubscribers() bool {
-	return false
-}
-
-func (noOpChatBufferManager) IsInstanceRequested(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) NotifyToolCall(string, chatbuffer.ToolCallEvent) {
-	// no-op: satisfies interface; this implementation ignores tool call notifications
-}
-
-func (noOpChatBufferManager) NotifyBackgroundTask(string, chatbuffer.BackgroundTaskEvent) {
-	// no-op: satisfies interface
-}
-
-func (noOpChatBufferManager) NotifyPlan(string, chatbuffer.PlanEvent) {
-	// no-op: satisfies interface; this implementation ignores plan notifications
-}
-
-func (noOpChatBufferManager) NotifyInjectedMemories(string, chatbuffer.InjectedMemoriesEvent) {
-	// no-op: satisfies interface; this implementation ignores injected memories notifications
-}
-
-func (noOpChatBufferManager) NotifyTurnStatus(string, bool) {
-	// no-op: satisfies interface; this implementation ignores turn status
-}
-
-func (noOpChatBufferManager) CancelPage(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) SubscribeToCancellation(string) (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from this mock cancellation channel
-	}
-}
-
-func (noOpChatBufferManager) EmitPermissionRequest(string, *chatbuffer.PermissionRequestEvent) {
-	// no-op: satisfies interface; this implementation ignores permission request emissions
-}
-
-func (noOpChatBufferManager) RespondToPermission(string, string) {
-	// no-op: satisfies interface; this implementation ignores permission responses
-}
-
 // contentStubPageReaderMutator returns fixed markdown content for any page read.
 // Used by MCP E2E tests that need the page to exist with actual bytes.
 type contentStubPageReaderMutator struct {
@@ -267,7 +135,6 @@ func mustNewAPIServer() *grpcapi.Server {
 		noOpBleveIndexQueryer{},
 		noOpFrontmatterIndexQueryer{},
 		lumber.NewConsoleLogger(lumber.WARN),
-		noOpChatBufferManager{},
 		noOpPageOpener{},
 	)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
@@ -281,7 +148,6 @@ func mustNewAPIServerWithContent(content string) *grpcapi.Server {
 		noOpBleveIndexQueryer{},
 		noOpFrontmatterIndexQueryer{},
 		lumber.NewConsoleLogger(lumber.WARN),
-		noOpChatBufferManager{},
 		noOpPageOpener{},
 	)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
@@ -878,31 +744,11 @@ var _ = Describe("NewStreamableHTTPHandler", func() {
 				Expect(toolDescriptions).NotTo(HaveKey("api_v1_ScheduledTurnService_CompleteScheduledTurn"))
 			})
 
-			It("does not expose pool-only or frontend-only ChatService tools", func() {
-				// These RPCs are annotated (api.v1.exclude_from_mcp) because
-				// they are only meaningful to the pool daemon or the browser
-				// frontend; an LLM calling them would be a misuse.
-				excluded := []string{
-					"api_v1_ChatService_SendChatReply",
-					"api_v1_ChatService_EditChatMessage",
-					"api_v1_ChatService_ReactToMessage",
-					"api_v1_ChatService_SendToolCallNotification",
-					"api_v1_ChatService_SendPlanNotification",
-					"api_v1_ChatService_SendInjectedMemoriesNotification",
-					"api_v1_ChatService_SendTurnStatus",
-					"api_v1_ChatService_RespondToPermission",
-					"api_v1_ChatService_RequestPermissionFromUser",
+			It("does not expose any legacy ChatService tools (retired in favor of AG-UI)", func() {
+				for name := range toolDescriptions {
+					Expect(name).NotTo(HavePrefix("api_v1_ChatService_"),
+						"retired ChatService tool %q should not be exposed via MCP", name)
 				}
-				for _, name := range excluded {
-					Expect(toolDescriptions).NotTo(HaveKey(name),
-						"pool/frontend-only tool %q should have been excluded from MCP", name)
-				}
-			})
-
-			It("still exposes agent-applicable ChatService tools", func() {
-				Expect(toolDescriptions).To(HaveKey("api_v1_ChatService_SendMessage"))
-				Expect(toolDescriptions).To(HaveKey("api_v1_ChatService_GetChatStatus"))
-				Expect(toolDescriptions).To(HaveKey("api_v1_ChatService_CancelAgentPrompt"))
 			})
 		})
 
@@ -950,11 +796,3 @@ var _ = Describe("NewStreamableHTTPHandler", func() {
 		})
 	})
 })
-
-func (noOpChatBufferManager) RequestPermission(_ context.Context, _, _, _, _ string, _ []chatbuffer.PermissionOption) string {
-	return ""
-}
-
-func (noOpChatBufferManager) GetPendingPermissionsForPage(string) []*chatbuffer.PermissionRequestEvent {
-	return nil
-}

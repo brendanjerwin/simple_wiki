@@ -53,7 +53,6 @@ func mustNewServerWithFileStorer(
 		noOpBleveIndexQueryer{},
 		noOpFrontmatterIndexQueryer{},
 		lumber.NewConsoleLogger(lumber.WARN),
-		noOpChatBufferManager{},
 		noOpPageOpener{},
 	)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())

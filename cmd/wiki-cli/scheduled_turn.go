@@ -291,7 +291,7 @@ func (d *poolDaemon) runScheduledTurnLoop(ctx context.Context) {
 		slog.Warn("scheduled-turn subscription error, reconnecting",
 			logKeyError, err, "established", established, "delay_ms", delayMs, logKeyAction, "reconnect")
 
-		if sleepErr := sleepWithTimer(ctx, time.Duration(delayMs)*time.Millisecond); sleepErr != nil {
+		if sleepErr := d.sleepReconnect(ctx, time.Duration(delayMs)*time.Millisecond); sleepErr != nil {
 			return
 		}
 		backoffMs = nextMs

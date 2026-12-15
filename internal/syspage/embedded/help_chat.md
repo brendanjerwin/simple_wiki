@@ -45,7 +45,7 @@ control appears only once your draft has text or pending attachments.
 the session (up to 24 hours) and never written to the wiki, exported, or
 included in logs or backups. Nothing outlives the server process. The binding is durable:
 it persists in page frontmatter under the `agent.chat_agent` subtree (managed
-exclusively by `AgentInventoryService`), survives session close/reopen and pool
+exclusively by `AgentInventoryService`), survives session close/reopen and server
 restarts, and applies to **all** participants viewing the page. A switch is a
 visible chat event everyone shares; when it takes effect, the new agent is
 introduced to the conversation with the recent transcript as context, so
@@ -59,11 +59,11 @@ shows its availability (green dot = reachable, grey = not connected). The active
 agent's availability indicator in the selector derives from the same live thread
 status (`GET /api/agui/threads/{page}/status`) that drives the composer and
 connection status banner, so the panel never shows conflicting availability
-states. The local agent appears when the pool daemon has registered itself with
-the server; remote agents (AG-UI endpoints, see [[help_agent_inventory]]) appear
-as configured by the server operator, marked unavailable until their routing is
-brought online. You can bind an agent that is currently unavailable — the
-binding sticks, and routing starts when the agent becomes reachable.
+states. Configured AG-UI agents (the local `wiki-cli acp-adapter` and any remote
+AG-UI hosts, see [[help_agent_inventory]]) appear as configured by the server
+operator (`--agent-config` / `WIKI_AGENT_CONFIG`). You can bind an agent that is
+currently unavailable — the binding sticks, and routing starts when the agent
+becomes reachable.
 
 While the assistant works a turn, the
 panel shows **live activity** so you can see what it is actually doing instead of
@@ -83,10 +83,11 @@ with their summary headers visible so long multi-tool turns stay compact on both
 desktop and mobile:
 
 - **🧠 Memories disclosure** — before each interactive chat turn is sent
-  to the agent, the pool harness automatically runs a pre-inference
-  `SearchService.SemanticSearch` against the wiki using the user's message (top
-  5 chunks, max 2 per page, no score cutoff) and inserts any matching chunks
-  into the prompt as a delimited `## Injected Wiki Memories` block. Those
+  to the agent, the server's AG-UI room hub automatically runs an in-process
+  pre-inference `SemanticSearch` against the wiki under the sending user's
+  identity using the user's message (top 5 chunks, max 2 per page, no score
+  cutoff) and inserts any matching chunks into the prompt as a delimited
+  `## Injected Wiki Memories` block. Those
   inserted chunks — and only those chunks — are the turn's **memories**. A
   collapsed-by-default **🧠 Memories** section appears first in the turn,
   showing the exact payload inserted into that turn — search query, injected
@@ -144,11 +145,7 @@ The agent selector is backed by gRPC methods on the `AgentInventoryService`:
 | `GetPageAgent` | Returns the agent currently bound to a page (the *desired* agent), falling back to the default if none is set. A nonexistent page returns `NotFound` (not the default-agent fallback). |
 | `SetPageAgent` | Binds an agent to a page. Persists immediately; affects all participants. Accepts currently-unavailable agents; only unknown agent IDs are rejected. |
 
-The pool-only methods (`RegisterPoolAgent`, `RequestPermissionFromUser`, and the
-ChatService helpers `GetChatMessages` / `NotifyAgentAttached`) are how the pool
-daemon keeps the inventory, permission prompts, and the *effective* (currently
-attached) agent honest; they are excluded from MCP and not exposed as agent
-tools. `AgentInventoryService` powers the browser agent selector over gRPC-Web
+`AgentInventoryService` powers the browser agent selector over gRPC-Web
 and is not registered on MCP.
 
 ## Agent selector menu
@@ -162,42 +159,26 @@ behavior backs the editor toolbar's upload menu and hashtag popovers.
 
 ## For Agents
 
-These indicators are bound to the [Agent Client Protocol
-(ACP)](https://agentclientprotocol.com) model — there is nothing to author on the
-page. Any agent driven through the wiki pool surfaces them automatically:
+Interactive page chat runs end-to-end over [AG-UI](https://docs.ag-ui.com) 1.0.
+Local ACP agents (`pi-acp`) connect through the edge adapter
+(`wiki-cli acp-adapter`), while native AG-UI hosts connect directly:
 
-- ACP `tool_call` / `tool_call_update` notifications carry `kind`, `status`
-  (`pending` / `in_progress` / `completed` / `failed`), `rawInput`, `content`,
-  `rawOutput`, and `locations`. The pool bridge forwards `kind` and a concise
-  `detail` describing what the tool is doing — the affected `path:line`, else the
-  tool input (for pi-acp MCP calls, the actual nested tool name + args), else the
-  output. The agent's `title` is often a generic category (e.g. `mcp`), so the
-  `detail` is where the specifics show up.
-- ACP `plan` notifications are forwarded as a structured plan attached to the
-  current assistant message — not flattened into the message text — so the UI can
-  render the live checklist above.
-- Before forwarding each interactive user message, the pool daemon runs a
-  pre-inference `SearchService.SemanticSearch` with the user's message
-  (`limit=5`, `max_chunks_per_page=2`, no score threshold, bounded by a 3s
-  per-attempt / 5s overall deadline with at most 1 retry for transient errors),
-  inserts any matching chunks into the prompt under `## Injected Wiki Memories`
-  (separated from the session-start `## Your Restored Memory` frontmatter
-  snapshot), and attaches the exact same inserted payload (or its zero-hit /
-  error record) to the assistant message via `SendInjectedMemoriesNotification`
-  for live streaming (`ChatInjectedMemories`) and chatbuffer replay. Scheduled
-  turns and A2A tasks do not go through interactive chat injection, and
-  model-initiated `SemanticSearch` tool calls remain ordinary tool calls (never
-  memories).
-
-ACP has no concept of sub-agents; an agent's own delegated work appears in the
-stream as ordinary tool calls, rendered like any other.
-
-The pool daemon self-updates: it periodically checks the wiki server's build
-commit and, on a mismatch, drains in-flight work and exits so its bootstrapper
-downloads the matching `wiki-cli` and restarts. A server deploy therefore
-propagates to the pool within a few minutes without manual intervention. Set
-`WIKI_ACP_DEBUG=1` on the pool to log the full ACP tool-call payloads for
-debugging.
+- Tool calls stream as standard AG-UI `TOOL_CALL_START` / `TOOL_CALL_ARGS` /
+  `TOOL_CALL_END` / `TOOL_CALL_RESULT` events (with `acp-adapter` translating
+  ACP `tool_call` / `tool_call_update` payloads, locations, and nested MCP args).
+- Structured plans stream as `ACTIVITY_SNAPSHOT` (`activityType: "PLAN"`) so the
+  UI renders the live checklist above without flattening it into prose.
+- Before forwarding each interactive user message, the wiki server's AG-UI room
+  hub runs an in-process pre-inference `SemanticSearch` under the sending user's
+  identity (`limit=5`, `max_chunks_per_page=2`, no score threshold, bounded by
+  an explicit deadline), inserts any matching chunks into the run prompt under
+  `## Injected Wiki Memories` (separated from the session-start
+  `## Page Continuity Notes` frontmatter snapshot), and broadcasts the exact
+  same inserted payload (or its zero-hit / error record) as an AG-UI
+  `ACTIVITY_SNAPSHOT` (`activityType: "memories_injected"`) for live streaming
+  and reload replay. Scheduled turns and A2A tasks do not go through interactive
+  chat injection, and model-initiated `SemanticSearch` tool calls remain
+  ordinary tool calls (never memories).
 
 See also [[help-scheduled-agents]] for headless, cron-driven agent turns (which
 record their activity to page history rather than the live chat panel).
@@ -231,12 +212,10 @@ multiplayer room hub protected by the same Tailscale identity middleware as
 - **`GET /api/agui/threads/{page}/status`**: Returns JSON status for `{page}`
   (`connected`, `running`, bound `agentId`, `messageCount`,
   `pendingInterruptCount`; append `?probe=1` to run a live `/healthz` check).
-- **Agent-agnostic**: Works identically whether the page is bound to the wiki
-  pool daemon, the local `wiki-cli acp-adapter`, or any native AG-UI host (such
-  as `agent-host-ag-ui`).
+- **Agent-agnostic**: Works identically whether the page is bound to the local
+  `wiki-cli acp-adapter` or any native AG-UI host (such as `agent-host-ag-ui`).
 - **Browser client**: The page chat panel (`<page-chat-panel>`) and page-app
-  `@ToAssistant` actions speak AG-UI directly to these endpoints (no gRPC
-  `ChatService` dependency). Pressing an `@ToAssistant` button opens the chat
+  `@ToAssistant` actions speak AG-UI directly to these endpoints. Pressing an `@ToAssistant` button opens the chat
   panel automatically on `/view` (or shows an **Open chat** toast link on
   `/bare` / `/read`), and streaming reasoning, tool calls, plans, permission
   interrupts, and harness-injected `memories_injected` disclosures render

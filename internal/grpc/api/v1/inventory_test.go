@@ -51,7 +51,6 @@ var _ = Describe("InventoryManagementService", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -273,7 +272,6 @@ var _ = Describe("InventoryManagementService", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -701,7 +699,6 @@ var _ = Describe("InventoryManagementService", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -796,7 +793,6 @@ var _ = Describe("InventoryManagementService", func() {
 					noOpBleveIndexQueryer{},
 					mockFrontmatterIndexQueryer,
 					lumber.NewConsoleLogger(lumber.WARN),
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 				Expect(serverErr).NotTo(HaveOccurred())
@@ -836,7 +832,6 @@ var _ = Describe("InventoryManagementService", func() {
 					noOpBleveIndexQueryer{},
 					mockFrontmatterIndexQueryer,
 					lumber.NewConsoleLogger(lumber.WARN),
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 				Expect(serverErr).NotTo(HaveOccurred())
@@ -878,7 +873,6 @@ var _ = Describe("InventoryManagementService", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())

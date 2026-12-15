@@ -44,7 +44,6 @@ var _ = Describe("BuildConnectHandler service coverage", func() {
 		apiv1.RegisterAgentMetadataServiceServer(registrar, apiv1.UnimplementedAgentMetadataServiceServer{})
 		apiv1.RegisterPageAppServiceServer(registrar, apiv1.UnimplementedPageAppServiceServer{})
 		apiv1.RegisterPageAppStateServiceServer(registrar, apiv1.UnimplementedPageAppStateServiceServer{})
-		apiv1.RegisterChatServiceServer(registrar, apiv1.UnimplementedChatServiceServer{})
 		apiv1.RegisterChecklistServiceServer(registrar, apiv1.UnimplementedChecklistServiceServer{})
 		apiv1.RegisterConnectorServiceServer(registrar, apiv1.UnimplementedConnectorServiceServer{})
 		apiv1.RegisterFileStorageServiceServer(registrar, apiv1.UnimplementedFileStorageServiceServer{})

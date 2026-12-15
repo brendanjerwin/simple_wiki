@@ -128,7 +128,6 @@ type apiClients struct {
 	agentMetadata  apiv1connect.AgentMetadataServiceClient
 	artifact       apiv1connect.PageAppServiceClient
 	artifactState  apiv1connect.PageAppStateServiceClient
-	chat           apiv1connect.ChatServiceClient
 	checklist      apiv1connect.ChecklistServiceClient
 	connector      apiv1connect.ConnectorServiceClient
 	fileStorage    apiv1connect.FileStorageServiceClient
@@ -151,7 +150,6 @@ func createAPIClients(httpClient connecthttp.HTTPClient, baseURL string) *apiCli
 		agentMetadata:  apiv1connect.NewAgentMetadataServiceClient(c),
 		artifact:       apiv1connect.NewPageAppServiceClient(c),
 		artifactState:  apiv1connect.NewPageAppStateServiceClient(c),
-		chat:           apiv1connect.NewChatServiceClient(c),
 		checklist:      apiv1connect.NewChecklistServiceClient(c),
 		connector:      apiv1connect.NewConnectorServiceClient(c),
 		fileStorage:    apiv1connect.NewFileStorageServiceClient(c),
@@ -172,7 +170,6 @@ func registerToolHandlers(s *mcpserver.MCPServer, clients *apiClients) {
 	apiv1mcp.RegisterAgentMetadataServiceHandler(s, clients.agentMetadata)
 	apiv1mcp.RegisterPageAppServiceHandler(s, clients.artifact)
 	apiv1mcp.RegisterPageAppStateServiceHandler(s, clients.artifactState)
-	apiv1mcp.RegisterChatServiceHandler(s, clients.chat)
 	apiv1mcp.RegisterChecklistServiceHandler(s, clients.checklist)
 	apiv1mcp.RegisterConnectorServiceHandler(s, clients.connector)
 	apiv1mcp.RegisterFileStorageServiceHandler(s, clients.fileStorage)

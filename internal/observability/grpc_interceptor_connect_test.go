@@ -88,7 +88,7 @@ var _ = Describe("GRPCInstrumentation.ConnectServerInterceptor", func() {
 			})
 			err = wrapped(context.Background(), connect.Spec{
 				StreamType: connect.StreamTypeServer,
-				Procedure:  "/api.v1.ChatService/SubscribeChat",
+				Procedure:  "/api.v1.PageAppService/WatchPageApp",
 			}, nil)
 		})
 
