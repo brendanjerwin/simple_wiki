@@ -43,6 +43,11 @@ jobs:
       - name: Update armed Dependabot PRs that fell behind main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # This job checks out nothing, so `gh` has no git remote to infer the
+          # repository from and dies with "fatal: not a git repository". Pin it:
+          # the first push run of this workflow (22:19Z, c9d28ca6) failed exactly
+          # there, before the loop, with every PR left untouched.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
