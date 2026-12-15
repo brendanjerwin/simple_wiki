@@ -1,0 +1,105 @@
+name: Dependabot Branch Update
+
+# WHY THIS WORKFLOW EXISTS
+#
+# GitHub's auto-merge (once armed on a Dependabot PR) never updates the head
+# branch. It waits for the PR to become mergeable on its own, and it does not
+# ask Dependabot to rebase. But `main` is protected by a ruleset whose
+# strict_required_status_checks_policy is true (and by classic branch
+# protection whose strict flag is also true), and there is no merge queue for
+# either mechanism. So the moment `main` advances, every armed Dependabot PR
+# flips to BEHIND and stays there forever: armed, green, and unmergeable.
+#
+# This job closes that gap. On every push to `main` it asks the GitHub API to
+# update the branch of each armed, BEHIND Dependabot PR, which re-runs the
+# required checks against the new base so auto-merge can finally land the PR.
+#
+# Deliberate scope: only PRs whose autoMergeRequest is set are updated. Unarmed
+# Dependabot PRs are waiting on a human by policy, and updating them would burn
+# a full CI matrix for a merge nobody has asked for yet.
+#
+# Safety: this workflow executes no PR-controlled code. It checks out nothing,
+# never runs a script from a head branch, and touches only PR metadata through
+# the API with a read-contents / write-pull-requests token.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One run at a time: overlapping pushes to `main` would race on the same PRs.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  update-stale-branches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update armed Dependabot PRs that fell behind main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # The log is the receipt: one line per open Dependabot PR, whether or
+          # not it needed an update, so a reader can reconcile the list against
+          # `gh pr list` after the fact.
+          rows=$(gh pr list --state open --author 'app/dependabot' \
+            --json number,autoMergeRequest,mergeStateStatus,headRefName --limit 100 \
+            --jq '.[] | [.number, (if .autoMergeRequest then "armed" else "unarmed" end), .mergeStateStatus, .headRefName] | @tsv')
+
+          failures=0
+          while IFS=$'\t' read -r number armed state branch; do
+            [ -n "$number" ] || continue
+
+            if [ "$armed" != "armed" ]; then
+              echo "PR #${number} ${branch}: ${state}, auto-merge not armed — left for a human"
+              continue
+            fi
+
+            if [ "$state" != "BEHIND" ]; then
+              # DIRTY armed PRs (conflict with the new base) are Dependabot's or a
+              # human's to rebase; update-branch cannot help and only adds noise.
+              echo "PR #${number} ${branch}: ${state} and armed — not BEHIND, no update attempted"
+              continue
+            fi
+
+            echo "PR #${number} ${branch}: BEHIND and armed — updating branch"
+            if output=$(gh pr update-branch "$number" 2>&1); then
+              echo "PR #${number} ${branch}: branch updated, checks re-running"
+              continue
+            fi
+
+            # `update-branch` is not idempotent: when another push (or this very
+            # run's earlier sibling) already refreshed the head, the API answers
+            # 422/409 "already up to date". That is the success race, not a
+            # failure — report it and move on so one PR cannot fail the run.
+            # Compare case-insensitively: gh's wording varies between "branch is
+            # already up to date" and "Cannot update branch: HTTP 422".
+            lowered=$(printf '%s' "$output" | tr '[:upper:]' '[:lower:]')
+            case "$lowered" in
+              *"already up to date"*|*"not behind"*|*"http 409"*)
+                echo "PR #${number} ${branch}: already up to date (tolerated 422/409 race)"
+                ;;
+              *conflict*)
+                echo "PR #${number} ${branch}: update refused — merge conflict with main, needs a human rebase"
+                ;;
+              *"workflows permission"*)
+                echo "PR #${number} ${branch}: update refused — PR edits workflow files, needs a human"
+                ;;
+              *)
+                echo "::error::PR #${number} ${branch}: update-branch failed: ${output}"
+                failures=$((failures + 1))
+                ;;
+            esac
+          done <<< "$rows"
+
+          if [ "$failures" -ne 0 ]; then
+            echo "::error::${failures} Dependabot branch update(s) failed for reasons other than a tolerated race."
+            exit 1
+          fi
