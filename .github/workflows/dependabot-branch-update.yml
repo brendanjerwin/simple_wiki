@@ -63,7 +63,9 @@ jobs:
             fi
 
             if [ "$state" != "BEHIND" ]; then
-              echo "PR #${number} ${branch}: ${state} and armed — no branch update needed"
+              # DIRTY armed PRs (conflict with the new base) are Dependabot's or a
+              # human's to rebase; update-branch cannot help and only adds noise.
+              echo "PR #${number} ${branch}: ${state} and armed — not BEHIND, no update attempted"
               continue
             fi
 
