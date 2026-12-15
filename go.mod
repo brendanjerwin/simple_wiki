@@ -48,7 +48,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/urfave/cli.v1 v1.20.0
 	gopkg.in/yaml.v2 v2.4.0
