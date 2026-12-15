@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	cli "gopkg.in/urfave/cli.v1"
 
 	"github.com/brendanjerwin/simple_wiki/pkg/agui"
 )
@@ -699,6 +701,194 @@ var _ = Describe("acpAguiAdapter", func() {
 
 			It("should cancel the ACP prompt context", func() {
 				Expect(promptCancelled.Load()).To(BeTrue())
+			})
+		})
+
+		When("calling health, reaper, invalid inputs, unsupported client methods, permission resolution, and CLI builder", func() {
+			It("should serve healthz 200, reject POST with 405, and return 503 when healthCheck fails", func() {
+				adapter, err := newACPAguiAdapter(&fakeAdapterSessionStarter{}, 0, 0, 0, "")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(adapter.Close)
+
+				recOK := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(recOK, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+				Expect(recOK.Code).To(Equal(http.StatusOK))
+
+				recMethod := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(recMethod, httptest.NewRequest(http.MethodPost, "/healthz", nil))
+				Expect(recMethod.Code).To(Equal(http.StatusMethodNotAllowed))
+
+				adapter.healthCheck = func() error { return errors.New("binary missing") }
+				recErr := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(recErr, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+				Expect(recErr.Code).To(Equal(http.StatusServiceUnavailable))
+				Expect(recErr.Body.String()).To(ContainSubstring("binary missing"))
+			})
+
+			It("should reject nil starter, bad JSON, missing threadId, missing user message, and saturated sessions", func() {
+				_, nilErr := newACPAguiAdapter(nil, 1, time.Minute, time.Minute, "")
+				Expect(nilErr).To(MatchError(ContainSubstring("starter cannot be nil")))
+
+				blockCh := make(chan struct{})
+				startedCh := make(chan struct{})
+				starter := &fakeAdapterSessionStarter{
+					promptFn: func(ctx context.Context, _ acp.PromptRequest, _ acp.Client) (acp.PromptResponse, error) {
+						select {
+						case <-startedCh:
+						default:
+							close(startedCh)
+						}
+						select {
+						case <-blockCh:
+						case <-ctx.Done():
+						}
+						return acp.PromptResponse{}, nil
+					},
+				}
+				adapter, err := newACPAguiAdapter(starter, 1, time.Minute, time.Minute, "")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(adapter.Close)
+
+				for _, body := range []string{`{bad`, `{}`, `{"threadId":"p1","messages":[{"role":"assistant","content":"hi"}]}`} {
+					rec := httptest.NewRecorder()
+					adapter.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(body)))
+					Expect(rec.Code).To(Equal(http.StatusBadRequest))
+				}
+
+				// Occupy the single session slot with an active run, then verify 409 (same thread) and 503 (new thread).
+				srv := httptest.NewServer(adapter.Handler())
+				doneFirst := make(chan struct{})
+				DeferCleanup(func() {
+					close(blockCh)
+					<-doneFirst
+					srv.Close()
+				})
+				go func() {
+					defer close(doneFirst)
+					resp, postErr := http.Post(srv.URL+"/run", "application/json", strings.NewReader(`{"threadId":"busy","messages":[{"role":"user","content":"work"}]}`))
+					if postErr == nil && resp != nil {
+						_, _ = io.ReadAll(resp.Body)
+						_ = resp.Body.Close()
+					}
+				}()
+				Eventually(startedCh, 2*time.Second).Should(BeClosed())
+
+				recConflict := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(recConflict, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"busy","messages":[{"role":"user","content":"again"}]}`)))
+				Expect(recConflict.Code).To(Equal(http.StatusConflict))
+
+				recFull := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(recFull, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"other","messages":[{"role":"user","content":"hi"}]}`)))
+				Expect(recFull.Code).To(Equal(http.StatusServiceUnavailable))
+			})
+
+			It("should reap idle sessions past idleTimeout and stop the reaper on Close", func() {
+				starter := &fakeAdapterSessionStarter{}
+				adapter, err := newACPAguiAdapter(starter, 2, 50*time.Millisecond, time.Minute, "")
+				Expect(err).NotTo(HaveOccurred())
+
+				rec := httptest.NewRecorder()
+				adapter.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"reap-me","messages":[{"role":"user","content":"hi"}]}`)))
+				Expect(rec.Code).To(Equal(http.StatusOK))
+
+				adapter.reapIdleSessions(time.Now().Add(time.Second))
+				Expect(starter.cancelledCnt.Load()).To(Equal(int32(1)))
+
+				adapter.StartReaper(10 * time.Millisecond)
+				time.Sleep(25 * time.Millisecond)
+				adapter.Close()
+			})
+
+			It("should resolve bool, string, map, and nil ACP permission responses cleanly", func() {
+				opts := []acp.PermissionOption{
+					{OptionId: "allow-once", Name: "Allow Once", Kind: acp.PermissionOptionKindAllowOnce},
+					{OptionId: "reject-once", Name: "Reject Once", Kind: acp.PermissionOptionKindRejectOnce},
+				}
+
+				Expect(resolveACPPermissionResponse(true, opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("allow-once")))
+				Expect(resolveACPPermissionResponse(false, opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("reject-once")))
+				Expect(resolveACPPermissionResponse("allow-once", opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("allow-once")))
+				Expect(resolveACPPermissionResponse("approve", opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("allow-once")))
+				Expect(resolveACPPermissionResponse("deny", opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("reject-once")))
+				Expect(resolveACPPermissionResponse("unknown", opts).Outcome.Cancelled).NotTo(BeNil())
+				Expect(resolveACPPermissionResponse(map[string]any{"optionId": "reject-once"}, opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("reject-once")))
+				Expect(resolveACPPermissionResponse(map[string]any{"approved": true}, opts).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("allow-once")))
+				Expect(resolveACPPermissionResponse(map[string]any{}, opts).Outcome.Cancelled).NotTo(BeNil())
+				Expect(resolveACPPermissionResponse(nil, opts).Outcome.Cancelled).NotTo(BeNil())
+				Expect(selectAllowOption(nil).Outcome.Cancelled).NotTo(BeNil())
+				Expect(selectRejectOption(nil).Outcome.Cancelled).NotTo(BeNil())
+				fallbackOnly := []acp.PermissionOption{{OptionId: "custom-opt", Name: "Custom"}}
+				Expect(selectAllowOption(fallbackOnly).Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("custom-opt")))
+			})
+
+			It("should return not-supported errors for disabled ACP filesystem, terminal, and elicitation client stubs", func() {
+				client := newAdapterACPClient("t1", 0)
+				ctx := context.Background()
+				_, err := client.ReadTextFile(ctx, acp.ReadTextFileRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.WriteTextFile(ctx, acp.WriteTextFileRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.CreateTerminal(ctx, acp.CreateTerminalRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.KillTerminal(ctx, acp.KillTerminalRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.TerminalOutput(ctx, acp.TerminalOutputRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.ReleaseTerminal(ctx, acp.ReleaseTerminalRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				_, err = client.WaitForTerminalExit(ctx, acp.WaitForTerminalExitRequest{})
+				Expect(err).To(MatchError(ContainSubstring("not supported")))
+				elicResp, err := client.CreateElicitation(ctx, acp.CreateElicitationRequest{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(elicResp.Cancel).NotTo(BeNil())
+				Expect(client.CompleteElicitation(ctx, acp.CompleteElicitationNotification{})).To(Succeed())
+			})
+
+			It("should construct process commands with and without systemd-run and expose acp-adapter CLI flags", func() {
+				plainStarter := &processACPSessionStarter{agentPath: "/usr/local/bin/pi-acp", useSystemd: false}
+				plainCmd := plainStarter.buildCmd(context.Background(), "home")
+				Expect(plainCmd.Path).To(Equal("/usr/local/bin/pi-acp"))
+
+				systemdStarter := &processACPSessionStarter{agentPath: "/usr/local/bin/pi-acp", useSystemd: true}
+				systemdCmd := systemdStarter.buildCmd(context.Background(), "home")
+				Expect(systemdCmd.Path).To(Equal(systemdRunPath))
+				Expect(systemdCmd.Args).To(ContainElement("/usr/local/bin/pi-acp"))
+
+				cliCmd := buildACPAdapterCommand(cli.StringFlag{Name: "url"})
+				Expect(cliCmd.Name).To(Equal("acp-adapter"))
+				Expect(cliCmd.Flags).NotTo(BeEmpty())
+
+				app := cli.NewApp()
+				app.Commands = []cli.Command{cliCmd}
+				Expect(app.Run([]string{"wiki-cli", "acp-adapter"})).To(MatchError(ContainSubstring("--agent-path is required")))
+				Expect(app.Run([]string{"wiki-cli", "acp-adapter", "--agent-path", "/bin/true", "--tls-cert", "/tmp/only-cert"})).To(MatchError(ContainSubstring("--tls-cert and --tls-key")))
+				Expect(app.Run([]string{"wiki-cli", "acp-adapter", "--agent-path", "/bin/true", "--listen", "127.0.0.1:99999", "--attach-wiki-mcp", "--url", "http://127.0.0.1:8050", "--token-env", "NONEXISTENT_ADAPTER_TOK"})).To(MatchError(ContainSubstring("invalid port")))
+
+				// Exercise processACPSessionStarter.Start failure paths (missing binary and immediate EOF on Initialize).
+				missingStarter := &processACPSessionStarter{agentPath: "/nonexistent-acp-adapter-binary"}
+				_, _, _, startErr := missingStarter.Start(context.Background(), "t-miss", newAdapterACPClient("t-miss", time.Second), nil)
+				Expect(startErr).To(MatchError(ContainSubstring("start agent")))
+
+				truePath, lookErr := exec.LookPath("true")
+				Expect(lookErr).NotTo(HaveOccurred())
+				eofStarter := &processACPSessionStarter{agentPath: truePath}
+				exited := make(chan struct{})
+				_, _, _, initErr := eofStarter.Start(context.Background(), "t-eof", newAdapterACPClient("t-eof", time.Second), func() { close(exited) })
+				Expect(initErr).To(MatchError(ContainSubstring("ACP initialize")))
+				Eventually(exited, 2*time.Second).Should(BeClosed())
+
+				// Exercise starter failure -> 502 Bad Gateway and unknown resume -> 404 Not Found.
+				errAdapter, err := newACPAguiAdapter(&processACPSessionStarter{agentPath: "/nonexistent-acp-adapter-binary"}, 2, time.Minute, time.Minute, "")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(errAdapter.Close)
+
+				rec502 := httptest.NewRecorder()
+				errAdapter.Handler().ServeHTTP(rec502, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"fail-start","messages":[{"role":"user","content":"hi"}]}`)))
+				Expect(rec502.Code).To(Equal(http.StatusBadGateway))
+
+				rec404 := httptest.NewRecorder()
+				errAdapter.Handler().ServeHTTP(rec404, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"missing-thread","resume":[{"interruptId":"unknown","response":true}]}`)))
+				Expect(rec404.Code).To(Equal(http.StatusNotFound))
 			})
 		})
 	})

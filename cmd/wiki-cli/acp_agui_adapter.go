@@ -111,12 +111,17 @@ func (s *processACPSessionStarter) Start(
 	return conn, sessResp.SessionId, cancel, nil
 }
 
+const (
+	systemdSystemctlPath = "/usr/bin/systemctl"
+	systemdRunPath       = "/usr/bin/systemd-run"
+)
+
 func (s *processACPSessionStarter) buildCmd(ctx context.Context, threadID string) *exec.Cmd {
 	if s.useSystemd {
 		unitName := "wiki-acp-adapter-" + sanitizeUnitName(threadID)
 		// nosemgrep: go.error-discarded-with-blank-identifier -- best-effort cleanup of any stale scope before spawning
-		_ = exec.Command("systemctl", "--user", "stop", unitName+".scope").Run()
-		return exec.CommandContext(ctx, "systemd-run", "--user", "--unit="+unitName, "--scope", s.agentPath)
+		_ = exec.Command(systemdSystemctlPath, "--user", "stop", unitName+".scope").Run()
+		return exec.CommandContext(ctx, systemdRunPath, "--user", "--unit="+unitName, "--scope", s.agentPath)
 	}
 	cmd := exec.CommandContext(ctx, s.agentPath)
 	cmd.Stderr = newPrefixWriter(os.Stderr, threadID)
@@ -126,8 +131,7 @@ func (s *processACPSessionStarter) buildCmd(ctx context.Context, threadID string
 func createAdapterACPSession(
 	ctx context.Context,
 	conn *acp.ClientSideConnection,
-	wikiURL string,
-	threadID string,
+	wikiURL, threadID string,
 ) (acp.NewSessionResponse, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -274,7 +278,8 @@ type adapterSession struct {
 	conn     acpAgent
 	sessID   acp.SessionId
 	client   *adapterACPClient
-	ctx      context.Context
+	done     chan struct{}
+	closeOne sync.Once
 	cancel   context.CancelFunc
 
 	mu                sync.Mutex
@@ -282,6 +287,15 @@ type adapterSession struct {
 	promptInFlight    bool
 	activeStream      *adapterRunStream
 	pendingInterrupts map[string]*pendingACPInterrupt
+}
+
+func (s *adapterSession) shutdown() {
+	s.closeOne.Do(func() {
+		close(s.done)
+		if s.cancel != nil {
+			s.cancel()
+		}
+	})
 }
 
 func (s *adapterSession) touch() {
@@ -509,69 +523,90 @@ func (*adapterACPClient) emitToolEvents(st *adapterRunStream, toolCallID, name, 
 	var events []any
 
 	st.mu.Lock()
-	ts, seen := st.seenTools[toolCallID]
-	if !seen {
-		parentMsgID := st.textMsgID
-		if parentMsgID == "" {
-			parentMsgID = uuid.New().String()
-		}
-		ts = &adapterToolState{name: name, msgID: parentMsgID}
-		st.seenTools[toolCallID] = ts
-		events = append(events, agui.ToolCallStartEvent{
-			Type:            agui.EventTypeToolCallStart,
-			ToolCallID:      toolCallID,
-			ToolCallName:    name,
-			ParentMessageID: parentMsgID,
-			Timestamp:       now,
-		})
-	} else if name != "" && name != "tool" && ts.name == "tool" {
-		ts.name = name
+	ts, startEv := ensureToolStartLocked(st, toolCallID, name, now)
+	if startEv != nil {
+		events = append(events, startEv)
 	}
-
-	if argsJSON != "" && argsJSON != ts.sentArgs {
-		delta := argsJSON
-		if strings.HasPrefix(argsJSON, ts.sentArgs) {
-			delta = argsJSON[len(ts.sentArgs):]
-		}
-		ts.sentArgs = argsJSON
-		if delta != "" {
-			events = append(events, agui.ToolCallArgsEvent{
-				Type:       agui.EventTypeToolCallArgs,
-				ToolCallID: toolCallID,
-				Delta:      delta,
-				Timestamp:  now,
-			})
-		}
+	if argsEv := appendToolArgsLocked(ts, toolCallID, argsJSON, now); argsEv != nil {
+		events = append(events, argsEv)
 	}
-
-	isCompleted := status == string(acp.ToolCallStatusCompleted)
-	isFailed := status == string(acp.ToolCallStatusFailed)
-	if isCompleted || isFailed {
-		if !ts.ended {
-			ts.ended = true
-			events = append(events, agui.ToolCallEndEvent{
-				Type:       agui.EventTypeToolCallEnd,
-				ToolCallID: toolCallID,
-				Timestamp:  now,
-			})
-		}
-		if resultText != "" || isFailed {
-			events = append(events, agui.ToolCallResultEvent{
-				Type:       agui.EventTypeToolCallResult,
-				MessageID:  ts.msgID,
-				ToolCallID: toolCallID,
-				Content:    resultText,
-				Role:       agui.RoleTool,
-				IsError:    isFailed,
-				Timestamp:  now,
-			})
-		}
-	}
+	events = append(events, appendToolTerminalLocked(ts, toolCallID, status, resultText, now)...)
 	st.mu.Unlock()
 
 	for _, ev := range events {
 		st.send(adapterStreamItem{event: ev})
 	}
+}
+
+func ensureToolStartLocked(st *adapterRunStream, toolCallID, name string, now int64) (*adapterToolState, any) {
+	if ts, seen := st.seenTools[toolCallID]; seen {
+		if name != "" && name != "tool" && ts.name == "tool" {
+			ts.name = name
+		}
+		return ts, nil
+	}
+	parentMsgID := st.textMsgID
+	if parentMsgID == "" {
+		parentMsgID = uuid.New().String()
+	}
+	ts := &adapterToolState{name: name, msgID: parentMsgID}
+	st.seenTools[toolCallID] = ts
+	return ts, agui.ToolCallStartEvent{
+		Type:            agui.EventTypeToolCallStart,
+		ToolCallID:      toolCallID,
+		ToolCallName:    name,
+		ParentMessageID: parentMsgID,
+		Timestamp:       now,
+	}
+}
+
+func appendToolArgsLocked(ts *adapterToolState, toolCallID, argsJSON string, now int64) any {
+	if argsJSON == "" || argsJSON == ts.sentArgs {
+		return nil
+	}
+	delta := argsJSON
+	if strings.HasPrefix(argsJSON, ts.sentArgs) {
+		delta = argsJSON[len(ts.sentArgs):]
+	}
+	ts.sentArgs = argsJSON
+	if delta == "" {
+		return nil
+	}
+	return agui.ToolCallArgsEvent{
+		Type:       agui.EventTypeToolCallArgs,
+		ToolCallID: toolCallID,
+		Delta:      delta,
+		Timestamp:  now,
+	}
+}
+
+func appendToolTerminalLocked(ts *adapterToolState, toolCallID, status, resultText string, now int64) []any {
+	isCompleted := status == string(acp.ToolCallStatusCompleted)
+	isFailed := status == string(acp.ToolCallStatusFailed)
+	if !isCompleted && !isFailed {
+		return nil
+	}
+	var events []any
+	if !ts.ended {
+		ts.ended = true
+		events = append(events, agui.ToolCallEndEvent{
+			Type:       agui.EventTypeToolCallEnd,
+			ToolCallID: toolCallID,
+			Timestamp:  now,
+		})
+	}
+	if resultText != "" || isFailed {
+		events = append(events, agui.ToolCallResultEvent{
+			Type:       agui.EventTypeToolCallResult,
+			MessageID:  ts.msgID,
+			ToolCallID: toolCallID,
+			Content:    resultText,
+			Role:       agui.RoleTool,
+			IsError:    isFailed,
+			Timestamp:  now,
+		})
+	}
+	return events
 }
 
 func (*adapterACPClient) handlePlan(st *adapterRunStream, plan *acp.SessionUpdatePlan) {
@@ -662,7 +697,7 @@ func (c *adapterACPClient) RequestPermission(ctx context.Context, p acp.RequestP
 	case <-ctx.Done():
 		c.removePendingInterrupt(sess, interruptID)
 		return cancelledACPPermission(), nil
-	case <-sess.ctx.Done():
+	case <-sess.done:
 		c.removePendingInterrupt(sess, interruptID)
 		return cancelledACPPermission(), nil
 	case <-timer.C:
@@ -735,8 +770,8 @@ type acpAguiAdapter struct {
 	bearerToken       string
 	healthCheck       func() error
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	done      chan struct{}
+	closeOnce sync.Once
 
 	mu       sync.Mutex
 	sessions map[string]*adapterSession
@@ -745,8 +780,7 @@ type acpAguiAdapter struct {
 func newACPAguiAdapter(
 	starter acpSessionStarter,
 	maxSessions int,
-	idleTimeout time.Duration,
-	permissionTimeout time.Duration,
+	idleTimeout, permissionTimeout time.Duration,
 	bearerToken string,
 ) (*acpAguiAdapter, error) {
 	if starter == nil {
@@ -761,7 +795,6 @@ func newACPAguiAdapter(
 	if permissionTimeout <= 0 {
 		permissionTimeout = defaultAdapterPermissionTimeout
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	return &acpAguiAdapter{
 		starter:           starter,
 		maxSessions:       maxSessions,
@@ -769,8 +802,7 @@ func newACPAguiAdapter(
 		permissionTimeout: permissionTimeout,
 		keepaliveInterval: defaultAdapterKeepaliveInterval,
 		bearerToken:       bearerToken,
-		ctx:               ctx,
-		cancel:            cancel,
+		done:              make(chan struct{}),
 		sessions:          make(map[string]*adapterSession),
 	}, nil
 }
@@ -785,7 +817,7 @@ func (a *acpAguiAdapter) StartReaper(interval time.Duration) {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-a.ctx.Done():
+			case <-a.done:
 				return
 			case <-ticker.C:
 				a.reapIdleSessions(time.Now())
@@ -796,7 +828,7 @@ func (a *acpAguiAdapter) StartReaper(interval time.Duration) {
 
 // Close cancels all active ACP sessions and stops the reaper.
 func (a *acpAguiAdapter) Close() {
-	a.cancel()
+	a.closeOnce.Do(func() { close(a.done) })
 	a.mu.Lock()
 	sessions := make([]*adapterSession, 0, len(a.sessions))
 	for id, s := range a.sessions {
@@ -806,7 +838,7 @@ func (a *acpAguiAdapter) Close() {
 	a.mu.Unlock()
 
 	for _, s := range sessions {
-		s.cancel()
+		s.shutdown()
 	}
 }
 
@@ -829,7 +861,7 @@ func (a *acpAguiAdapter) reapIdleSessions(now time.Time) {
 
 	for _, sess := range toEvict {
 		slog.Info("acp-adapter: reaping idle ACP session", logKeyThreadID, sess.threadID)
-		sess.cancel()
+		sess.shutdown()
 	}
 }
 
@@ -940,7 +972,14 @@ func (a *acpAguiAdapter) handlePromptRun(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	promptCtx, promptCancel := context.WithCancel(sess.ctx)
+	promptCtx, promptCancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-sess.done:
+			promptCancel()
+		case <-promptCtx.Done():
+		}
+	}()
 	stream := newAdapterRunStream(input.ThreadID, runID, promptCancel)
 
 	sess.mu.Lock()
@@ -1046,7 +1085,7 @@ func (a *acpAguiAdapter) streamRunToSSE(
 			}
 			idle = false
 			sess.touch()
-			if stop := handleAdapterStreamItem(reqCtx, sse, sess, stream, item, promptCancel); stop {
+			if handleAdapterStreamItem(reqCtx, sse, sess, stream, item, promptCancel) {
 				return
 			}
 
@@ -1187,7 +1226,7 @@ func (a *acpAguiAdapter) getOrCreateSession(threadID string) (*adapterSession, i
 
 	if evicted != nil {
 		slog.Info("acp-adapter: evicting oldest idle ACP session", logKeyThreadID, evicted.threadID)
-		evicted.cancel()
+		evicted.shutdown()
 	}
 
 	client := newAdapterACPClient(threadID, a.permissionTimeout)
@@ -1200,7 +1239,7 @@ func (a *acpAguiAdapter) getOrCreateSession(threadID string) (*adapterSession, i
 		a.mu.Unlock()
 	}
 
-	conn, sessID, cancel, err := a.starter.Start(a.ctx, threadID, client, onExit)
+	conn, sessID, cancel, err := a.starter.Start(context.Background(), threadID, client, onExit)
 	if err != nil {
 		return nil, http.StatusBadGateway, fmt.Errorf("acp-adapter: start session: %w", err)
 	}
@@ -1210,7 +1249,7 @@ func (a *acpAguiAdapter) getOrCreateSession(threadID string) (*adapterSession, i
 		conn:              conn,
 		sessID:            sessID,
 		client:            client,
-		ctx:               a.ctx,
+		done:              make(chan struct{}),
 		cancel:            cancel,
 		lastActive:        time.Now(),
 		pendingInterrupts: make(map[string]*pendingACPInterrupt),
@@ -1293,45 +1332,44 @@ func buildAdapterPromptBlocks(input agui.RunAgentInput) []acp.ContentBlock {
 }
 
 func resolveACPPermissionResponse(response any, options []acp.PermissionOption) acp.RequestPermissionResponse {
-	if response == nil {
-		return cancelledACPPermission()
-	}
-	if b, ok := response.(bool); ok {
-		if b {
+	switch v := response.(type) {
+	case bool:
+		if v {
 			return selectAllowOption(options)
 		}
 		return selectRejectOption(options)
+	case string:
+		return resolveStringPermissionResponse(v, options)
+	case map[string]any:
+		return resolveMapPermissionResponse(v, options)
+	default:
+		return cancelledACPPermission()
 	}
-	if s, ok := response.(string); ok {
-		trimmed := strings.TrimSpace(s)
-		// Exact match against offered ACP option IDs first.
-		for _, opt := range options {
-			if string(opt.OptionId) == trimmed {
-				return acp.RequestPermissionResponse{
-					Outcome: acp.RequestPermissionOutcome{
-						Selected: &acp.RequestPermissionOutcomeSelected{
-							OptionId: opt.OptionId,
-							Outcome:  "selected",
-						},
-					},
-				}
-			}
-		}
-		lower := strings.ToLower(trimmed)
-		if lower == "approve" || lower == "approved" || lower == "allow" || lower == "yes" {
-			return selectAllowOption(options)
-		}
-		if lower == "deny" || lower == "denied" || lower == "reject" || lower == "no" {
-			return selectRejectOption(options)
+}
+
+func resolveStringPermissionResponse(raw string, options []acp.PermissionOption) acp.RequestPermissionResponse {
+	trimmed := strings.TrimSpace(raw)
+	for _, opt := range options {
+		if string(opt.OptionId) == trimmed {
+			return selectedACPPermission(opt.OptionId)
 		}
 	}
-	if m, ok := response.(map[string]any); ok {
-		if id, ok := m["optionId"].(string); ok {
-			return resolveACPPermissionResponse(id, options)
-		}
-		if approved, ok := m["approved"].(bool); ok {
-			return resolveACPPermissionResponse(approved, options)
-		}
+	switch strings.ToLower(trimmed) {
+	case "approve", "approved", "allow", "yes":
+		return selectAllowOption(options)
+	case "deny", "denied", "reject", "no":
+		return selectRejectOption(options)
+	default:
+		return cancelledACPPermission()
+	}
+}
+
+func resolveMapPermissionResponse(m map[string]any, options []acp.PermissionOption) acp.RequestPermissionResponse {
+	if id, ok := m["optionId"].(string); ok {
+		return resolveACPPermissionResponse(id, options)
+	}
+	if approved, ok := m["approved"].(bool); ok {
+		return resolveACPPermissionResponse(approved, options)
 	}
 	return cancelledACPPermission()
 }
