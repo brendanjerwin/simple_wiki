@@ -10,12 +10,21 @@ updates:
     schedule:
       interval: "weekly"
 
-  # Directories that can take TypeScript 7+ (no @typescript-eslint dependency)
+  # Every bun workspace directory shares one root bun.lock: root package.json
+  # declares the workspaces and bun writes a single lock at the repo root, so
+  # there is no per-directory lockfile.  Dependabot emits per-directory update
+  # PRs, so an entry scoped to an individual workspace directory (e.g.
+  # /static/js) rewrites only that directory's package.json and cannot refresh
+  # the shared root lock.  CI then fails at the install step with
+  #   error: lockfile had changes, but lockfile is frozen
+  # One entry listing every workspace directory keeps the manifests and the
+  # lockfile in the same PR.
   - package-ecosystem: "bun"
     directories:
       - "/"
       - "/e2e"
       - "/extensions/online-order-recorder"
+      - "/static/js"
     schedule:
       interval: "weekly"
     groups:
@@ -30,32 +39,30 @@ updates:
     # precedent in the gomod section above); they are not auto-approved here.
     # Remove a rule below when you have validated the major and are ready to take it.
     ignore:
-      - dependency-name: "typescript"
-        versions: ["8.x"]
-      - dependency-name: "@types/node"
-        versions: ["27.x"]
-
-  # /static/js is pinned to TypeScript 6.x because @typescript-eslint v8 uses
-  # the classic TypeScript programmatic API, which TypeScript 7 no longer
-  # exports (TS7 is a native rewrite).  The TS team documents this in
-  # https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0
-  # Remove the typescript 7.x ignore below once @typescript-eslint ships support
-  # for the new TS 7 API (tracked at github.com/typescript-eslint/typescript-eslint/issues/10940).
-  - package-ecosystem: "bun"
-    directory: "/static/js"
-    schedule:
-      interval: "weekly"
-    groups:
-      dev-dependencies:
-        dependency-type: "development"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
+      # /static/js must stay on TypeScript 6.x because @typescript-eslint v8
+      # uses the classic TypeScript programmatic API, which TypeScript 7 no
+      # longer exports (TS7 is a native rewrite).  The TS team documents this in
+      # https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0
+      # Remove the typescript 7.x ignore below once @typescript-eslint ships
+      # support for the new TS 7 API (tracked at
+      # github.com/typescript-eslint/typescript-eslint/issues/10940).  Because
+      # this one bun entry also covers /static/js, the pin is now repo-wide: no
+      # typescript upgrade is landable while static/js must stay on TS 6.x.
       - dependency-name: "typescript"
         versions: ["7.x", "8.x"]
       - dependency-name: "@types/node"
         versions: ["27.x"]
+      # eslint 8.x -> 10.x is a genuine migration, not a version-only bump:
+      # ESLint >=9 dropped `.eslintrc.*` support and defaults to
+      # eslint.config.*, while static/js still ships a legacy .eslintrc.js
+      # (tsconfig-backed type-aware parsing, @typescript-eslint v8 presets,
+      # eslint-plugin-lit, eslint-plugin-storybook, the in-repo
+      # eslint-plugin-local with two custom rules, plus test/story overrides).
+      # Measured blocker on PR #1662 head 4845c6d6, Frontend run 49572531160
+      # job 152641661252: "ESLint couldn't find an eslint.config.* file."
+      # Remove this rule once the flat-config migration lands (issue #1671).
+      - dependency-name: "eslint"
+        versions: ["10.x"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
