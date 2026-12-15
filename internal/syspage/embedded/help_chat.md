@@ -68,8 +68,8 @@ staring at a blank "thinking" state — which matters most during long-running t
 like a daily reflection or a dinner plan.
 
 A **Stop** button is shown for the whole active turn — while thinking, using
-tools, and streaming — not just while waiting for the first token. It cancels the
-turn via the ACP `session/cancel` path.
+tools, and streaming — not just while waiting for the first token. It cancels
+the active run via `POST /api/agui/threads/{page}/cancel`.
 
 ## Live tool-use progress
 
@@ -220,3 +220,10 @@ multiplayer room hub protected by the same Tailscale identity middleware as
   `pendingInterruptCount`; append `?probe=1` to run a live `/healthz` check).
 - **Agent-agnostic**: Works identically whether the page is bound to the local
   `wiki-cli acp-adapter` or any native AG-UI host (such as `agent-host-ag-ui`).
+- **Browser client**: The page chat panel (`<page-chat-panel>`) and page-app
+  `@ToAssistant` actions speak AG-UI directly to these endpoints (no gRPC
+  `ChatService` dependency). Pressing an `@ToAssistant` button opens the chat
+  panel automatically on `/view` (or shows an **Open chat** toast link on
+  `/bare` / `/read`), and streaming reasoning, tool calls, plans, permission
+  interrupts, and harness-injected `memories_injected` disclosures render
+  directly from AG-UI events.

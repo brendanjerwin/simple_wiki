@@ -29,9 +29,10 @@ import {
  type WatchPageAppResponse,
 } from '../gen/api/v1/page_app_pb.js';
 import {
- ChatService,
- SendChatMessageRequestSchema,
-} from '../gen/api/v1/chat_pb.js';
+ AGUIChatClient,
+ OPEN_CHAT_PANEL_EVENT,
+ type OpenChatPanelEventDetail,
+} from '../services/agui-chat-client.js';
 import { PageHistoryService } from '../gen/api/v1/history_pb.js';
 import { SearchService } from '../gen/api/v1/search_pb.js';
 import { PageManagementService } from '../gen/api/v1/page_management_pb.js';
@@ -310,7 +311,7 @@ export class WikiPageAppHost extends LitElement {
 
  private readonly pageAppClient: Client<typeof PageAppService>;
  private readonly stateClient: Client<typeof PageAppStateService>;
- private readonly chatClient: Client<typeof ChatService>;
+ private readonly chatClient: AGUIChatClient;
  private readonly historyClient: Client<typeof PageHistoryService>;
  private readonly searchClient: Client<typeof SearchService>;
  private readonly pageManagementClient: Client<typeof PageManagementService>;
@@ -400,7 +401,7 @@ export class WikiPageAppHost extends LitElement {
   const transport = getGrpcWebTransport();
   this.pageAppClient = createClient(this.createPageAppService(), transport);
   this.stateClient = createClient(this.createPageAppStateService(), transport);
-  this.chatClient = createClient(ChatService, transport);
+  this.chatClient = new AGUIChatClient();
   this.historyClient = createClient(PageHistoryService, transport);
   this.searchClient = createClient(SearchService, transport);
   this.pageManagementClient = createClient(PageManagementService, transport);
@@ -1100,11 +1101,26 @@ export class WikiPageAppHost extends LitElement {
     })();
    },
    toAssistant: (message: string) => {
+    const openDetail: OpenChatPanelEventDetail = { page: this.page };
+    const openEvent = new CustomEvent(OPEN_CHAT_PANEL_EVENT, {
+     detail: openDetail,
+     bubbles: true,
+     composed: true,
+     cancelable: true,
+    });
+    window.dispatchEvent(openEvent);
+    const panelOpened = openEvent.defaultPrevented;
     void (async () => {
      try {
-      await this.chatClient.sendMessage(
-       create(SendChatMessageRequestSchema, { page: this.page, content: message }),
-      );
+      await this.chatClient.sendMessage(this.page, message);
+      if (!panelOpened && this.page) {
+       const chatHref = `/${encodeURIComponent(this.page)}/view`;
+       if (this.hostToast != null) {
+        this.showHostToast(this.hostToast.message, this.hostToast.kind, chatHref, 'Open chat');
+       } else {
+        this.showHostToast('Sent to assistant', 'info', chatHref, 'Open chat');
+       }
+      }
      } catch (err) {
       this.actionError = AugmentErrorService.augmentError(err, 'sending page app message');
      }
@@ -1220,7 +1236,7 @@ export class WikiPageAppHost extends LitElement {
  }
 
  @state()
- declare private hostToast: { message: string; kind: string } | null;
+ declare private hostToast: { message: string; kind: string; linkHref?: string; linkLabel?: string } | null;
 
  private notifyTimerId: ReturnType<typeof window.setTimeout> | undefined = undefined;
 
@@ -1231,8 +1247,8 @@ export class WikiPageAppHost extends LitElement {
   }
  }
 
- private showHostToast(message: string, kind: string): void {
-  this.hostToast = { message, kind };
+ private showHostToast(message: string, kind: string, linkHref?: string, linkLabel?: string): void {
+  this.hostToast = linkHref && linkLabel ? { message, kind, linkHref, linkLabel } : { message, kind };
   this.clearNotifyTimer();
   this.notifyTimerId = setTimeout(() => {
    this.hostToast = null;
@@ -1485,6 +1501,9 @@ export class WikiPageAppHost extends LitElement {
   if (this.hostToast == null) return nothing;
   return html`<div class="wiki-page-app-toast" data-kind=${this.hostToast.kind} role="status">
       <span class="wiki-page-app-toast-message">${this.hostToast.message}</span>
+      ${this.hostToast.linkHref && this.hostToast.linkLabel
+    ? html`<a class="wiki-page-app-toast-link" href=${this.hostToast.linkHref}>${this.hostToast.linkLabel}</a>`
+    : nothing}
       <button class="wiki-page-app-toast-dismiss" aria-label="Dismiss" @click=${() => this.dismissHostToast()}>×</button>
     </div>`;
  }

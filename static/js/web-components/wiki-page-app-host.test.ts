@@ -114,33 +114,46 @@ describe('WikiPageAppHost @ToAssistant channel', () => {
 
  beforeEach(async () => {
   stubs = await stubbedHost();
-  // Swap in a chat client stub; @ToAssistant fires ChatService SendMessage.
-  sendMessage = stub().resolves({});
+  // Swap in an AG-UI chat client stub; @ToAssistant fires POST /api/agui/run via AGUIChatClient.
+  sendMessage = stub().resolves({ threadId: 'stub-page', runId: 'run-1' });
   const clients = stubs.el as unknown as { chatClient: Record<string, SinonStub> };
   clients.chatClient['sendMessage'] = sendMessage;
   await stubs.el.updateComplete;
  });
 
- it('delivers a chat message on the page app page', () => {
-  stubs.el.dispatchEvent(new CustomEvent('wiki-page-app-action', {
-   detail: { plan: { steps: [{ type: 'continue_conversation' as never, message: 'increment completed sessions' }] } },
-   bubbles: true,
-   composed: true,
-  }));
-  expect(sendMessage).to.have.been.calledOnce;
-  const request = sendMessage.firstCall.args[0];
-  expect(request.page).to.equal('stub-page');
-  expect(request.content).to.equal('increment completed sessions');
+ it('delivers a chat message on the page app page and dispatches simple-wiki:open-chat-panel', () => {
+  const openEvents: CustomEvent[] = [];
+  const onOpen = (e: Event) => {
+   e.preventDefault();
+   openEvents.push(e as CustomEvent);
+  };
+  window.addEventListener('simple-wiki:open-chat-panel', onOpen);
+  try {
+   stubs.el.dispatchEvent(new CustomEvent('wiki-page-app-action', {
+    detail: { plan: { steps: [{ type: 'continue_conversation' as never, message: 'increment completed sessions' }] } },
+    bubbles: true,
+    composed: true,
+   }));
+   expect(openEvents).to.have.lengthOf(1);
+   expect(openEvents[0]!.detail).to.deep.equal({ page: 'stub-page' });
+   expect(sendMessage).to.have.been.calledOnceWith('stub-page', 'increment completed sessions');
+  } finally {
+   window.removeEventListener('simple-wiki:open-chat-panel', onOpen);
+  }
  });
 
- it('a button with no action sends its label (auto-ToAssistant)', () => {
+ it('shows a toast with a link to /<page>/view when no chat panel intercepts open-chat-panel (e.g. /bare)', async () => {
   stubs.el.dispatchEvent(new CustomEvent('wiki-page-app-action', {
    detail: { plan: { steps: [{ type: 'continue_conversation' as never, message: 'session done' }] } },
    bubbles: true,
    composed: true,
   }));
-  expect(sendMessage).to.have.been.calledOnce;
-  expect(sendMessage.firstCall.args[0].content).to.equal('session done');
+  expect(sendMessage).to.have.been.calledOnceWith('stub-page', 'session done');
+  await new Promise((r) => setTimeout(r, 0));
+  await stubs.el.updateComplete;
+  const link = stubs.el.shadowRoot?.querySelector<HTMLAnchorElement>('.wiki-page-app-toast-link');
+  expect(link).to.exist;
+  expect(link?.getAttribute('href')).to.equal('/stub-page/view');
  });
 });
 

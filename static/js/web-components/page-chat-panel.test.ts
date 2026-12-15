@@ -1,10 +1,8 @@
 import { expect, fixture, html } from '@open-wc/testing';
 import { stub, spy, useFakeTimers, type SinonStub, type SinonSpy, type SinonFakeTimers } from 'sinon';
-import { ConnectError, Code } from '@connectrpc/connect';
 import { PageChatPanel, extractClipboardFiles, dataUrlToFile } from './page-chat-panel.js';
 import type { ChatMessageState } from './page-chat-panel.js';
-import { Sender, ChatAgentChangedSchema, ChatMessageSchema } from '../gen/api/v1/chat_pb.js';
-import { create } from '@bufbuild/protobuf';
+import { AGUIHttpError, OPEN_CHAT_PANEL_EVENT, type OpenChatPanelEventDetail } from '../services/agui-chat-client.js';
 import { resetForTesting } from './drawer-coordinator.js';
 
 // Stub localStorage before tests
@@ -172,35 +170,33 @@ describe('PageChatPanel', () => {
 
   describe('when clear chat button is clicked', () => {
     let el: PageChatPanel;
-    let clearChatStub: SinonStub;
+    let clearThreadStub: SinonStub;
 
     beforeEach(async () => {
       localStorageStub.getItem.returns(null);
-      clearChatStub = stub().resolves();
+      clearThreadStub = stub().resolves();
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
       const msgState: ChatMessageState = {
         id: 'clear-msg',
-        sender: Sender.USER,
+        sender: 'user',
         content: 'Clear me',
+        reasoning: '',
         renderedHtml: '',
         timestamp: new Date(),
         senderName: 'User',
         agentDisplayName: '',
         systemEvent: false,
         replyToId: '',
-        reactions: [],
         edited: false,
         toolCalls: [],
         plan: [],
         injectedMemories: null,
-        backgroundTask: null,
-        sequence: 0n,
       };
       el.messages = [msgState];
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('clear-msg', msgState);
       el.waitingForAssistant = true;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-      (el as any).chatClient = { clearChat: clearChatStub };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+      (el as any).aguiClient = { clearThread: clearThreadStub };
       await el.updateComplete;
 
       const clearBtn = el.shadowRoot!.querySelector('.clear-button') as HTMLElement;
@@ -209,12 +205,12 @@ describe('PageChatPanel', () => {
       await el.updateComplete;
     });
 
-    it('should call chatClient.clearChat', () => {
-      expect(clearChatStub.callCount).to.equal(1);
+    it('should call aguiClient.clearThread', () => {
+      expect(clearThreadStub.callCount).to.equal(1);
     });
 
-    it('should pass the page to clearChat', () => {
-      expect(clearChatStub.firstCall.args[0].page).to.equal('test-page');
+    it('should pass the page to clearThread', () => {
+      expect(clearThreadStub.firstCall.args[0]).to.equal('test-page');
     });
 
     it('should clear messages', () => {
@@ -633,105 +629,88 @@ describe('PageChatPanel', () => {
     });
   });
 
-  describe('addReaction()', () => {
+  describe('simple-wiki:open-chat-panel event', () => {
     let el: PageChatPanel;
 
     beforeEach(async () => {
       localStorageStub.getItem.returns(null);
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-
-      // Seed a message with one reaction group directly into state
-      const msgState: ChatMessageState = {
-        id: 'msg-1',
-        sender: Sender.USER,
-        content: 'Hello',
-        renderedHtml: '',
-        timestamp: new Date(),
-        senderName: 'User',
-        agentDisplayName: '',
-        systemEvent: false,
-        replyToId: '',
-        reactions: [{ emoji: '👍', reactors: ['alice'], count: 1 }],
-        edited: false,
-        toolCalls: [],
-        plan: [],
-        injectedMemories: null,
-        sequence: 0n,
-      };
-      (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('msg-1', msgState);
-      el.messages = [msgState];
-      await el.updateComplete;
     });
 
-    describe('when adding a reaction with a new emoji', () => {
+    describe('when dispatched for the matching page while closed', () => {
+      let evt: CustomEvent<OpenChatPanelEventDetail>;
+
       beforeEach(async () => {
-        (el as unknown as { addReaction(id: string, emoji: string, reactor: string): void }).addReaction('msg-1', '❤️', 'bob');
+        evt = new CustomEvent<OpenChatPanelEventDetail>(OPEN_CHAT_PANEL_EVENT, {
+          detail: { page: 'test-page' },
+          cancelable: true,
+        });
+        window.dispatchEvent(evt);
         await el.updateComplete;
       });
 
-      it('should add a new reaction group', () => {
-        const msg = el.messages[0]!;
-        const group = msg.reactions.find((r) => r.emoji === '❤️');
-        expect(group).to.not.be.undefined;
-        expect(group!.count).to.equal(1);
-        expect(group!.reactors).to.include('bob');
+      it('should preventDefault to signal a chat panel handled the request', () => {
+        expect(evt.defaultPrevented).to.equal(true);
       });
 
-      it('should preserve the existing reaction group', () => {
-        const msg = el.messages[0]!;
-        const group = msg.reactions.find((r) => r.emoji === '👍');
-        expect(group).to.not.be.undefined;
+      it('should open the drawer', () => {
+        expect(el.drawerOpen).to.equal(true);
       });
     });
 
-    describe('when adding a reaction with an existing emoji', () => {
-      let reactionsBefore: typeof el.messages[0]['reactions'];
+    describe('when dispatched for a different page', () => {
+      let evt: CustomEvent<OpenChatPanelEventDetail>;
 
       beforeEach(async () => {
-        reactionsBefore = el.messages[0]!.reactions;
-        (el as unknown as { addReaction(id: string, emoji: string, reactor: string): void }).addReaction('msg-1', '👍', 'bob');
+        evt = new CustomEvent<OpenChatPanelEventDetail>(OPEN_CHAT_PANEL_EVENT, {
+          detail: { page: 'other-page' },
+          cancelable: true,
+        });
+        window.dispatchEvent(evt);
         await el.updateComplete;
       });
 
-      it('should update the reactor count', () => {
-        const group = el.messages[0]!.reactions.find((r) => r.emoji === '👍');
-        expect(group!.count).to.equal(2);
-        expect(group!.reactors).to.include('bob');
+      it('should not preventDefault', () => {
+        expect(evt.defaultPrevented).to.equal(false);
       });
 
-      it('should create a new reactions array reference for Lit reactivity', () => {
-        expect(el.messages[0]!.reactions).to.not.equal(reactionsBefore);
-      });
-    });
-
-    describe('when adding a reaction to a non-existent message', () => {
-      it('should not throw', () => {
-        expect(() => {
-          (el as unknown as { addReaction(id: string, emoji: string, reactor: string): void }).addReaction('no-such-id', '👍', 'bob');
-        }).to.not.throw();
+      it('should leave the drawer closed', () => {
+        expect(el.drawerOpen).to.equal(false);
       });
     });
   });
 
-  describe('addMessage()', () => {
+  describe('AG-UI text and reasoning message streaming', () => {
     let el: PageChatPanel;
 
     beforeEach(async () => {
       localStorageStub.getItem.returns(null);
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private markdownRenderer for testing
+      (el as any).markdownRenderer = {
+        renderMarkdown: stub().callsFake(async (md: string) => `<p>${md}</p>`),
+      };
     });
 
-    describe('when adding a new user message', () => {
+    describe('when streaming a user message', () => {
       beforeEach(async () => {
-        await (el as unknown as { addMessage(msg: object): Promise<void> }).addMessage({
-          id: 'msg-1',
-          sender: Sender.USER,
-          content: 'Hello',
-          senderName: 'User',
-          replyToId: '',
-          reactions: [],
-          sequence: 0n,
-          timestamp: null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-1',
+          role: 'user',
+          name: 'User',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'msg-1',
+          delta: 'Hello',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_END',
+          messageId: 'msg-1',
         });
         await el.updateComplete;
       });
@@ -739,6 +718,7 @@ describe('PageChatPanel', () => {
       it('should add the message to messages array', () => {
         expect(el.messages).to.have.length(1);
         expect(el.messages[0]!.id).to.equal('msg-1');
+        expect(el.messages[0]!.content).to.equal('Hello');
       });
 
       it('should store the message in messagesById', () => {
@@ -747,23 +727,34 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('when adding an assistant message with no senderName', () => {
+    describe('when streaming an assistant message with no explicit name', () => {
       beforeEach(async () => {
-        await (el as unknown as { addMessage(msg: object): Promise<void> }).addMessage({
-          id: 'msg-assistant-1',
-          sender: Sender.ASSISTANT,
-          content: 'Hello from the assistant',
-          senderName: '',
-          replyToId: '',
-          reactions: [],
-          sequence: 0n,
-          timestamp: null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-assistant-1',
+          role: 'assistant',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'msg-assistant-1',
+          delta: 'Hello from the assistant',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_END',
+          messageId: 'msg-assistant-1',
         });
         await el.updateComplete;
       });
 
       it('should substitute the persona name as senderName', () => {
         expect(el.messages[0]!.senderName).to.equal('TestPersona');
+      });
+
+      it('should flush markdown HTML on TEXT_MESSAGE_END', () => {
+        expect(el.messages[0]!.renderedHtml).to.equal('<p>Hello from the assistant</p>');
       });
 
       it('should render the persona name in the chat bubble', () => {
@@ -775,17 +766,14 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('when adding an assistant message with an explicit senderName', () => {
+    describe('when streaming an assistant message with an explicit name', () => {
       beforeEach(async () => {
-        await (el as unknown as { addMessage(msg: object): Promise<void> }).addMessage({
-          id: 'msg-assistant-2',
-          sender: Sender.ASSISTANT,
-          content: 'Hello from a named assistant',
-          senderName: 'CustomBot',
-          replyToId: '',
-          reactions: [],
-          sequence: 0n,
-          timestamp: null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-assistant-2',
+          role: 'assistant',
+          name: 'CustomBot',
         });
         await el.updateComplete;
       });
@@ -795,87 +783,65 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('when the same message is added twice (replay deduplication)', () => {
-      const msg = {
-        id: 'msg-dup',
-        sender: Sender.USER,
-        content: 'Original',
-        senderName: 'User',
-        replyToId: '',
-        reactions: [],
-        sequence: 0n,
-        timestamp: null,
-      };
-
+    describe('when streaming reasoning deltas', () => {
       beforeEach(async () => {
-        await (el as unknown as { addMessage(msg: object): Promise<void> }).addMessage(msg);
-        await (el as unknown as { addMessage(msg: object): Promise<void> }).addMessage({ ...msg, content: 'Replayed' });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'REASONING_MESSAGE_START',
+          messageId: 'msg-reason-1',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'REASONING_MESSAGE_CONTENT',
+          messageId: 'msg-reason-1',
+          delta: 'Step 1. ',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'REASONING_MESSAGE_CONTENT',
+          messageId: 'msg-reason-1',
+          delta: 'Step 2.',
+        });
         await el.updateComplete;
       });
 
-      it('should not add a duplicate entry', () => {
+      it('should accumulate reasoning directly on the message state', () => {
+        expect(el.messages).to.have.length(1);
+        expect(el.messages[0]!.reasoning).to.equal('Step 1. Step 2.');
+      });
+
+      it('should pass reasoning to the chat-message-bubble component', () => {
+        const bubble = el.shadowRoot!.querySelector('chat-message-bubble');
+        expect(bubble).to.exist;
+        expect((bubble as unknown as { reasoning: string }).reasoning).to.equal('Step 1. Step 2.');
+      });
+    });
+
+    describe('when MESSAGES_SNAPSHOT replays an existing conversation', () => {
+      beforeEach(async () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-dup',
+          role: 'user',
+          name: 'User',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            { id: 'msg-dup', role: 'user', name: 'User', content: 'Replayed' },
+          ],
+        });
+        await el.updateComplete;
+      });
+
+      it('should not duplicate the message', () => {
         expect(el.messages).to.have.length(1);
       });
 
-      it('should update content in place', () => {
+      it('should replace content from the snapshot', () => {
         expect(el.messages[0]!.content).to.equal('Replayed');
-      });
-    });
-  });
-
-  describe('editMessage()', () => {
-    let el: PageChatPanel;
-
-    beforeEach(async () => {
-      localStorageStub.getItem.returns(null);
-      el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-
-      const msgState: ChatMessageState = {
-        id: 'edit-msg',
-        sender: Sender.USER,
-        content: 'Original content',
-        renderedHtml: '',
-        timestamp: new Date(),
-        senderName: 'User',
-        agentDisplayName: '',
-        systemEvent: false,
-        replyToId: '',
-        reactions: [],
-        edited: false,
-        toolCalls: [],
-        plan: [],
-        injectedMemories: null,
-        sequence: 0n,
-      };
-      (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('edit-msg', msgState);
-      el.messages = [msgState];
-      await el.updateComplete;
-    });
-
-    describe('when editing an existing message', () => {
-      beforeEach(async () => {
-        await (el as unknown as { editMessage(id: string, newContent: string): Promise<void> }).editMessage('edit-msg', 'Updated content');
-        await el.updateComplete;
-      });
-
-      it('should update the message content', () => {
-        expect(el.messages[0]!.content).to.equal('Updated content');
-      });
-
-      it('should mark the message as edited', () => {
-        expect(el.messages[0]!.edited).to.equal(true);
-      });
-    });
-
-    describe('when editing a non-existent message', () => {
-      it('should not throw', async () => {
-        let threw = false;
-        try {
-          await (el as unknown as { editMessage(id: string, newContent: string): Promise<void> }).editMessage('no-such-id', 'New content');
-        } catch {
-          threw = true;
-        }
-        expect(threw).to.equal(false);
       });
     });
   });
@@ -1079,12 +1045,12 @@ describe('PageChatPanel', () => {
     });
 
     describe('when an option button is clicked', () => {
-      let respondToPermissionStub: SinonStub;
+      let resumeInterruptStub: SinonStub;
 
       beforeEach(async () => {
-        respondToPermissionStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { respondToPermission: respondToPermissionStub };
+        resumeInterruptStub = stub().resolves();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { resumeInterrupt: resumeInterruptStub };
         el.pendingPermission = {
           requestId: 'req-1',
           title: 'File Access',
@@ -1100,18 +1066,12 @@ describe('PageChatPanel', () => {
         await el.updateComplete;
       });
 
-      it('should call respondToPermission on the client', () => {
-        expect(respondToPermissionStub.callCount).to.equal(1);
+      it('should call resumeInterrupt on the client', () => {
+        expect(resumeInterruptStub.callCount).to.equal(1);
       });
 
-      it('should pass the correct optionId to respondToPermission', () => {
-        const callArg = respondToPermissionStub.firstCall.args[0];
-        expect(callArg.selectedOptionId).to.equal('allow');
-      });
-
-      it('should pass the correct requestId to respondToPermission', () => {
-        const callArg = respondToPermissionStub.firstCall.args[0];
-        expect(callArg.requestId).to.equal('req-1');
+      it('should pass the correct page, requestId, and optionId to resumeInterrupt', () => {
+        expect(resumeInterruptStub.firstCall.args).to.deep.equal(['test-page', 'req-1', 'allow']);
       });
 
       it('should clear pendingPermission', () => {
@@ -1125,12 +1085,12 @@ describe('PageChatPanel', () => {
     });
 
     describe('when multiple option buttons exist and second is clicked', () => {
-      let respondToPermissionStub: SinonStub;
+      let resumeInterruptStub: SinonStub;
 
       beforeEach(async () => {
-        respondToPermissionStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { respondToPermission: respondToPermissionStub };
+        resumeInterruptStub = stub().resolves();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { resumeInterrupt: resumeInterruptStub };
         el.pendingPermission = {
           requestId: 'req-multi',
           title: 'Shell Access',
@@ -1148,18 +1108,17 @@ describe('PageChatPanel', () => {
       });
 
       it('should pass the second option optionId', () => {
-        const callArg = respondToPermissionStub.firstCall.args[0];
-        expect(callArg.selectedOptionId).to.equal('allow-always');
+        expect(resumeInterruptStub.firstCall.args).to.deep.equal(['test-page', 'req-multi', 'allow-always']);
       });
     });
 
     describe('when multiple permission requests arrive in sequence', () => {
-      let respondToPermissionStub: SinonStub;
+      let resumeInterruptStub: SinonStub;
 
       beforeEach(async () => {
-        respondToPermissionStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { respondToPermission: respondToPermissionStub };
+        resumeInterruptStub = stub().resolves();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { resumeInterrupt: resumeInterruptStub };
 
         // First permission
         el.pendingPermission = {
@@ -1188,16 +1147,16 @@ describe('PageChatPanel', () => {
         await el.updateComplete;
       });
 
-      it('should have called respondToPermission twice', () => {
-        expect(respondToPermissionStub.callCount).to.equal(2);
+      it('should have called resumeInterrupt twice', () => {
+        expect(resumeInterruptStub.callCount).to.equal(2);
       });
 
       it('should have sent the first requestId on the first call', () => {
-        expect(respondToPermissionStub.firstCall.args[0].requestId).to.equal('seq-1');
+        expect(resumeInterruptStub.firstCall.args[1]).to.equal('seq-1');
       });
 
       it('should have sent the second requestId on the second call', () => {
-        expect(respondToPermissionStub.secondCall.args[0].requestId).to.equal('seq-2');
+        expect(resumeInterruptStub.secondCall.args[1]).to.equal('seq-2');
       });
 
       it('should have cleared pendingPermission after the second response', () => {
@@ -1206,12 +1165,12 @@ describe('PageChatPanel', () => {
     });
 
     describe('when the deny button is clicked', () => {
-      let respondToPermissionStub: SinonStub;
+      let resumeInterruptStub: SinonStub;
 
       beforeEach(async () => {
-        respondToPermissionStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { respondToPermission: respondToPermissionStub };
+        resumeInterruptStub = stub().resolves();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { resumeInterrupt: resumeInterruptStub };
         el.pendingPermission = {
           requestId: 'req-deny',
           title: 'File Access',
@@ -1227,10 +1186,9 @@ describe('PageChatPanel', () => {
         await el.updateComplete;
       });
 
-      it('should call respondToPermission with empty optionId', () => {
-        expect(respondToPermissionStub.callCount).to.equal(1);
-        const callArg = respondToPermissionStub.firstCall.args[0];
-        expect(callArg.selectedOptionId).to.equal('');
+      it('should call resumeInterrupt with cancelled response', () => {
+        expect(resumeInterruptStub.callCount).to.equal(1);
+        expect(resumeInterruptStub.firstCall.args).to.deep.equal(['test-page', 'req-deny', 'cancelled']);
       });
 
       it('should clear pendingPermission', () => {
@@ -1248,20 +1206,19 @@ describe('PageChatPanel', () => {
 
       const msgState: ChatMessageState = {
         id: 'tc-msg',
-        sender: Sender.ASSISTANT,
+        sender: 'assistant',
         content: 'Using tools',
+        reasoning: '',
         renderedHtml: '',
         timestamp: new Date(),
         senderName: 'TestPersona',
         agentDisplayName: '',
         systemEvent: false,
         replyToId: '',
-        reactions: [],
         edited: false,
         toolCalls: [],
         plan: [],
         injectedMemories: null,
-        sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('tc-msg', msgState);
       el.messages = [msgState];
@@ -1466,15 +1423,15 @@ describe('PageChatPanel', () => {
 
       const msgState: ChatMessageState = {
         id: 'tc-render-msg',
-        sender: Sender.ASSISTANT,
+        sender: 'assistant',
         content: 'Tool result',
+        reasoning: '',
         renderedHtml: '',
         timestamp: new Date(),
         senderName: 'TestPersona',
         agentDisplayName: '',
         systemEvent: false,
         replyToId: '',
-        reactions: [],
         edited: false,
         toolCalls: [
           { toolCallId: 'tc-a', title: 'Search', status: 'completed', kind: 'search', detail: '', completedAtMs: null, startedAtMs: 0 },
@@ -1482,8 +1439,6 @@ describe('PageChatPanel', () => {
         ],
         plan: [],
         injectedMemories: null,
-        backgroundTask: null,
-        sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('tc-render-msg', msgState);
       el.messages = [msgState];
@@ -1497,7 +1452,7 @@ describe('PageChatPanel', () => {
     });
   });
 
-  describe('editMessage() streaming behavior', () => {
+  describe('streaming delta auto-scroll behavior', () => {
     let el: PageChatPanel;
 
     beforeEach(async () => {
@@ -1506,61 +1461,26 @@ describe('PageChatPanel', () => {
 
       const msgState: ChatMessageState = {
         id: 'stream-msg',
-        sender: Sender.ASSISTANT,
+        sender: 'assistant',
         content: 'Original',
+        reasoning: '',
         renderedHtml: '',
         timestamp: new Date(),
         senderName: 'TestPersona',
         agentDisplayName: '',
         systemEvent: false,
         replyToId: '',
-        reactions: [],
         edited: false,
         toolCalls: [],
         plan: [],
         injectedMemories: null,
-        sequence: 0n,
       };
       (el as unknown as { messagesById: Map<string, ChatMessageState> }).messagesById.set('stream-msg', msgState);
       el.messages = [msgState];
       await el.updateComplete;
     });
 
-    describe('when editing with streaming=true', () => {
-
-      beforeEach(async () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).editMessage('stream-msg', 'Streaming content', true);
-        await el.updateComplete;
-      });
-
-      it('should update the content', () => {
-        expect(el.messages[0]!.content).to.equal('Streaming content');
-      });
-
-      it('should NOT mark the message as edited', () => {
-        expect(el.messages[0]!.edited).to.equal(false);
-      });
-    });
-
-    describe('when editing with streaming=false', () => {
-
-      beforeEach(async () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).editMessage('stream-msg', 'Final content', false);
-        await el.updateComplete;
-      });
-
-      it('should update the content', () => {
-        expect(el.messages[0]!.content).to.equal('Final content');
-      });
-
-      it('should mark the message as edited', () => {
-        expect(el.messages[0]!.edited).to.equal(true);
-      });
-    });
-
-    describe('when editing with streaming=true and user has not scrolled', () => {
+    describe('when receiving streaming content deltas and user has not scrolled', () => {
       let scrollToBottomSpy: SinonSpy;
 
       beforeEach(async () => {
@@ -1569,8 +1489,17 @@ describe('PageChatPanel', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spying on private method for testing
         scrollToBottomSpy = spy(el as any, 'scrollToBottom');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).editMessage('stream-msg', 'Streaming update', true);
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'stream-msg',
+          delta: ' update',
+        });
         await el.updateComplete;
+      });
+
+      it('should append the delta without marking edited', () => {
+        expect(el.messages[0]!.content).to.equal('Original update');
+        expect(el.messages[0]!.edited).to.equal(false);
       });
 
       it('should auto-scroll to bottom', () => {
@@ -1578,7 +1507,7 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('when editing with streaming=true and user has scrolled up', () => {
+    describe('when receiving streaming content deltas and user has scrolled up', () => {
       let scrollToBottomSpy: SinonSpy;
 
       beforeEach(async () => {
@@ -1587,7 +1516,11 @@ describe('PageChatPanel', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spying on private method for testing
         scrollToBottomSpy = spy(el as any, 'scrollToBottom');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).editMessage('stream-msg', 'Streaming update', true);
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'stream-msg',
+          delta: ' update',
+        });
         await el.updateComplete;
       });
 
@@ -1605,11 +1538,9 @@ describe('PageChatPanel', () => {
       el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
     });
 
-    describe('when only poolConnected is true', () => {
-
+    describe('when agentConnected is true', () => {
       beforeEach(async () => {
-        el.poolConnected = true;
-        el.agentConnected = false;
+        el.agentConnected = true;
         await el.updateComplete;
       });
 
@@ -1633,33 +1564,8 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('when only agentConnected is true', () => {
-
+    describe('when agentConnected is false', () => {
       beforeEach(async () => {
-        el.poolConnected = false;
-        el.agentConnected = true;
-        await el.updateComplete;
-      });
-
-      it('should consider chat available', () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private getter for testing
-        expect((el as any)._chatAvailable).to.equal(true);
-      });
-
-      it('should enable the send button once a draft exists', async () => {
-        const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
-        composerInput.textContent = 'draft';
-        composerInput.dispatchEvent(new Event('input'));
-        await el.updateComplete;
-        const btn = el.shadowRoot!.querySelector('.send-button') as HTMLButtonElement;
-        expect(btn.disabled).to.equal(false);
-      });
-    });
-
-    describe('when neither poolConnected nor agentConnected', () => {
-
-      beforeEach(async () => {
-        el.poolConnected = false;
         el.agentConnected = false;
         await el.updateComplete;
       });
@@ -1689,13 +1595,12 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('FAB disabled state when neither connected (panel closed)', () => {
+    describe('FAB disabled state when agentConnected is false (panel closed)', () => {
       let closedEl: PageChatPanel;
 
       beforeEach(async () => {
         localStorageStub.getItem.returns(null);
         closedEl = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-        closedEl.poolConnected = false;
         closedEl.agentConnected = false;
         await closedEl.updateComplete;
       });
@@ -1707,14 +1612,13 @@ describe('PageChatPanel', () => {
       });
     });
 
-    describe('FAB enabled state when poolConnected (panel closed)', () => {
+    describe('FAB enabled state when agentConnected is true (panel closed)', () => {
       let closedEl: PageChatPanel;
 
       beforeEach(async () => {
         localStorageStub.getItem.returns(null);
         closedEl = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-        closedEl.poolConnected = true;
-        closedEl.agentConnected = false;
+        closedEl.agentConnected = true;
         await closedEl.updateComplete;
       });
 
@@ -1722,38 +1626,6 @@ describe('PageChatPanel', () => {
         const fab = closedEl.shadowRoot!.querySelector('.fab');
         expect(fab).to.exist;
         expect(fab!.classList.contains('disabled')).to.equal(false);
-      });
-    });
-
-    describe('when agentStarting is true', () => {
-
-      beforeEach(async () => {
-        el.agentStarting = true;
-        el.agentConnected = false;
-        el.poolConnected = false;
-        await el.updateComplete;
-      });
-
-      it('should show the starting assistant banner', () => {
-        const banner = el.shadowRoot!.querySelector('.status-banner.reconnecting');
-        expect(banner).to.exist;
-        expect(banner!.textContent).to.contain('Starting assistant...');
-      });
-    });
-
-    describe('when poolConnected but not agentConnected and not starting', () => {
-
-      beforeEach(async () => {
-        el.poolConnected = true;
-        el.agentConnected = false;
-        el.agentStarting = false;
-        await el.updateComplete;
-      });
-
-      it('should show the send a message to start banner', () => {
-        const banners = el.shadowRoot!.querySelectorAll('.status-banner');
-        const startBanner = Array.from(banners).find((b) => b.textContent!.includes('Send a message to start'));
-        expect(startBanner).to.exist;
       });
     });
   });
@@ -1824,7 +1696,7 @@ describe('PageChatPanel stream methods', () => {
 
   describe('runStreamIteration()', () => {
 
-    describe('when subscribeChat yields events and completes', () => {
+    describe('when subscribeThreadEvents yields events and completes', () => {
       let onResetDelayCallCount: number;
 
       beforeEach(async () => {
@@ -1833,11 +1705,11 @@ describe('PageChatPanel stream methods', () => {
         // Do NOT set el.page via the property — that would trigger updated() → startStream()
         el.error = new Error('old error');
         el.streamState = 'reconnecting';
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          subscribeChat: async function*() {
-            yield { event: { case: undefined } };
-            yield { event: { case: undefined } };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          subscribeThreadEvents: async function*() {
+            yield { type: 'RUN_STARTED', threadId: 'test-page', runId: 'run-1' };
+            yield { type: 'RUN_FINISHED', threadId: 'test-page', runId: 'run-1', status: 'success' };
           },
         };
 
@@ -1859,15 +1731,15 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when subscribeChat completes immediately with no events', () => {
+    describe('when subscribeThreadEvents completes immediately with no events', () => {
 
       beforeEach(async () => {
         const controller = new AbortController();
         // Do NOT set el.page via the property — that would trigger updated() → startStream()
         el.error = new Error('stale error');
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          subscribeChat: async function*() { /* empty */ },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          subscribeThreadEvents: async function*() { /* empty */ },
         };
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
@@ -2027,14 +1899,14 @@ describe('PageChatPanel stream methods', () => {
   describe('startStream()', () => {
     // Note: We do NOT set el.page via the property in these tests — doing so would trigger
     // Lit's updated() lifecycle which auto-calls startStream() and interferes with our test.
-    // The mock subscribeChat ignores the page value in the request, so el.page can be empty.
+    // The mock subscribeThreadEvents ignores the page value in the request, so el.page can be empty.
 
-    describe('when subscribeChat completes cleanly with no events', () => {
+    describe('when subscribeThreadEvents completes cleanly with no events', () => {
 
       beforeEach(async () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          subscribeChat: async function*() { /* empty — clean end */ },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          subscribeThreadEvents: async function*() { /* empty — clean end */ },
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).startStream();
@@ -2046,14 +1918,14 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when subscribeChat throws an AbortError', () => {
+    describe('when subscribeThreadEvents throws an AbortError', () => {
 
       beforeEach(async () => {
         const abortError = new Error('The operation was aborted');
         abortError.name = 'AbortError';
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          subscribeChat: async function*() {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          subscribeThreadEvents: async function*() {
             yield* [];
             throw abortError;
           },
@@ -2068,12 +1940,12 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when subscribeChat throws a non-abort error', () => {
+    describe('when subscribeThreadEvents throws a non-abort error', () => {
 
       beforeEach(async () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          subscribeChat: async function*() {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          subscribeThreadEvents: async function*() {
             yield* [];
             throw new Error('network error');
           },
@@ -2133,174 +2005,134 @@ describe('PageChatPanel stream methods', () => {
     });
   });
 
-  describe('handleChatEvent()', () => {
+  describe('handleAGUIEvent()', () => {
 
-    describe('when event is newMessage', () => {
+    describe('when event is TEXT_MESSAGE_START + TEXT_MESSAGE_CONTENT', () => {
 
       beforeEach(async () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'newMessage',
-            value: {
-              id: 'evt-msg-1',
-              sender: Sender.USER,
-              content: 'Hello from event',
-              senderName: 'User',
-              replyToId: '',
-              reactions: [],
-              sequence: 0n,
-              timestamp: null,
-            },
-          },
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'evt-msg-1',
+          role: 'user',
+          name: 'User',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'evt-msg-1',
+          delta: 'Hello from event',
         });
         await el.updateComplete;
       });
 
-      it('should add the message', () => {
+      it('should add the message with streamed text', () => {
         expect(el.messages).to.have.length(1);
         expect(el.messages[0]!.id).to.equal('evt-msg-1');
+        expect(el.messages[0]!.content).to.equal('Hello from event');
       });
     });
 
-    describe('when event is edit', () => {
-
-      beforeEach(async () => {
-        const msgState: ChatMessageState = {
-          id: 'edit-evt-msg',
-          sender: Sender.USER,
-          content: 'Original',
-          renderedHtml: '',
-          timestamp: new Date(),
-          senderName: 'User',
-          agentDisplayName: '',
-          systemEvent: false,
-          replyToId: '',
-          reactions: [],
-          edited: false,
-          toolCalls: [],
-          plan: [],
-          injectedMemories: null,
-          sequence: 0n,
-        };
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
-        (el as any).messagesById.set('edit-evt-msg', msgState);
-        el.messages = [msgState];
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'edit',
-            value: { messageId: 'edit-evt-msg', newContent: 'Edited content' },
-          },
-        });
-        await el.updateComplete;
-      });
-
-      it('should update the message content', () => {
-        expect(el.messages[0]!.content).to.equal('Edited content');
-      });
-
-      it('should mark the message as edited', () => {
-        expect(el.messages[0]!.edited).to.equal(true);
-      });
-    });
-
-    describe('when event is reaction', () => {
-
-      beforeEach(async () => {
-        const msgState: ChatMessageState = {
-          id: 'reaction-evt-msg',
-          sender: Sender.USER,
-          content: 'React to me',
-          renderedHtml: '',
-          timestamp: new Date(),
-          senderName: 'User',
-          agentDisplayName: '',
-          systemEvent: false,
-          replyToId: '',
-          reactions: [],
-          edited: false,
-          toolCalls: [],
-          plan: [],
-          injectedMemories: null,
-          sequence: 0n,
-        };
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
-        (el as any).messagesById.set('reaction-evt-msg', msgState);
-        el.messages = [msgState];
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'reaction',
-            value: { messageId: 'reaction-evt-msg', emoji: '👍', reactor: 'alice' },
-          },
-        });
-        await el.updateComplete;
-      });
-
-      it('should add the reaction', () => {
-        const reactions = el.messages[0]!.reactions;
-        expect(reactions).to.have.length(1);
-        expect(reactions[0]!.emoji).to.equal('👍');
-      });
-    });
-
-    describe('when event is permissionRequest', () => {
+    describe('when event is RUN_FINISHED with interrupt', () => {
 
       beforeEach(async () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'permissionRequest',
-            value: {
-              requestId: 'perm-1',
-              title: 'Tool Use',
-              description: 'Run shell command',
+        await (el as any).handleAGUIEvent({
+          type: 'RUN_FINISHED',
+          threadId: 'test-page',
+          runId: 'run-1',
+          status: 'interrupt',
+          interrupts: [
+            {
+              id: 'perm-1',
+              reason: 'Tool Use',
+              message: 'Run shell command',
               options: [
                 { optionId: 'allow', label: 'Allow', description: 'Allow once' },
               ],
             },
-          },
+          ],
         });
         await el.updateComplete;
       });
 
-      it('should set pendingPermission', () => {
+      it('should set pendingPermission and keep turnActive true', () => {
+        expect(el.turnActive).to.equal(true);
         expect(el.pendingPermission).to.not.be.null;
         expect(el.pendingPermission!.requestId).to.equal('perm-1');
       });
 
-      it('should map the title from the event', () => {
+      it('should map the title and description from the interrupt', () => {
         expect(el.pendingPermission!.title).to.equal('Tool Use');
+        expect(el.pendingPermission!.description).to.equal('Run shell command');
       });
 
-      it('should map options from the event', () => {
+      it('should map options from the interrupt', () => {
         expect(el.pendingPermission!.options).to.have.length(1);
         expect(el.pendingPermission!.options[0]!.optionId).to.equal('allow');
       });
     });
 
-    describe('when event is chatCleared', () => {
+    describe('when event is CUSTOM interrupt_resolved', () => {
+      beforeEach(async () => {
+        el.pendingPermission = {
+          requestId: 'perm-clear-1',
+          title: 'Tool Use',
+          description: 'Run command',
+          options: [],
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'CUSTOM',
+          name: 'interrupt_resolved',
+          value: { interruptId: 'perm-clear-1', threadId: 'test-page' },
+        });
+        await el.updateComplete;
+      });
+
+      it('should clear pendingPermission', () => {
+        expect(el.pendingPermission).to.be.null;
+      });
+    });
+
+    describe('when event is RUN_ERROR', () => {
+      beforeEach(async () => {
+        el.turnActive = true;
+        el.waitingForAssistant = true;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'RUN_ERROR',
+          message: 'Upstream timed out',
+        });
+        await el.updateComplete;
+      });
+
+      it('should clear turnActive and record error outcome', () => {
+        expect(el.turnActive).to.equal(false);
+        expect(el.waitingForAssistant).to.equal(false);
+        expect(el.lastTurnOutcome).to.equal('error');
+        expect(el.error?.message).to.equal('Upstream timed out');
+      });
+    });
+
+    describe('when event is CUSTOM chat_cleared', () => {
 
       beforeEach(async () => {
         const msgState: ChatMessageState = {
           id: 'cleared-evt-msg',
-          sender: Sender.USER,
+          sender: 'user',
           content: 'Existing message',
+          reasoning: '',
           renderedHtml: '',
           timestamp: new Date(),
           senderName: 'User',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 0n,
         };
         el.messages = [msgState];
         el.waitingForAssistant = true;
@@ -2314,11 +2146,10 @@ describe('PageChatPanel stream methods', () => {
         (el as any).messagesById.set('cleared-evt-msg', msgState);
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'chatCleared',
-            value: { page: 'test-page' },
-          },
+        await (el as any).handleAGUIEvent({
+          type: 'CUSTOM',
+          name: 'chat_cleared',
+          value: { page: 'test-page' },
         });
         await el.updateComplete;
       });
@@ -2341,101 +2172,107 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event is toolCall with kind and detail', () => {
+    describe('when events are TOOL_CALL_START, TOOL_CALL_ARGS, and TOOL_CALL_RESULT', () => {
 
       beforeEach(async () => {
         const msgState: ChatMessageState = {
           id: 'tc-evt-msg',
-          sender: Sender.ASSISTANT,
+          sender: 'assistant',
           content: 'Using tools',
+          reasoning: '',
           renderedHtml: '',
           timestamp: new Date(),
           senderName: 'TestPersona',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
         (el as any).messagesById.set('tc-evt-msg', msgState);
         el.messages = [msgState];
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'toolCall',
-            value: {
-              messageId: 'tc-evt-msg',
-              toolCallId: 'tc-evt-1',
-              title: 'Reading page',
-              status: 'in_progress',
-              kind: 'read',
-              detail: '/wiki/SomePage',
-            },
-          },
+        await (el as any).handleAGUIEvent({
+          type: 'TOOL_CALL_START',
+          parentMessageId: 'tc-evt-msg',
+          toolCallId: 'tc-evt-1',
+          toolCallName: 'ReadPage',
+          timestamp: 1700000000000,
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TOOL_CALL_ARGS',
+          toolCallId: 'tc-evt-1',
+          delta: '{"page":"SomePage"}',
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TOOL_CALL_RESULT',
+          messageId: 'tc-evt-msg',
+          toolCallId: 'tc-evt-1',
+          content: 'page body',
+          timestamp: 1700000002000,
         });
         await el.updateComplete;
       });
 
-      it('should add the tool call to the message', () => {
+      it('should add and complete the tool call on the message', () => {
         expect(el.messages[0]!.toolCalls).to.have.length(1);
+        expect(el.messages[0]!.toolCalls[0]!.title).to.equal('ReadPage');
+        expect(el.messages[0]!.toolCalls[0]!.status).to.equal('completed');
       });
 
-      it('should carry the kind field', () => {
-        expect(el.messages[0]!.toolCalls[0]!.kind).to.equal('read');
+      it('should anchor startedAtMs to TOOL_CALL_START timestamp', () => {
+        expect(el.messages[0]!.toolCalls[0]!.startedAtMs).to.equal(1700000000000);
+        expect(el.messages[0]!.toolCalls[0]!.completedAtMs).to.equal(1700000002000);
       });
 
-      it('should carry the detail field', () => {
-        expect(el.messages[0]!.toolCalls[0]!.detail).to.equal('/wiki/SomePage');
-      });
-
-      it('should set the status from the event', () => {
-        expect(el.messages[0]!.toolCalls[0]!.status).to.equal('in_progress');
+      it('should capture arguments and result', () => {
+        expect(el.messages[0]!.toolCalls[0]!.arguments).to.equal('{"page":"SomePage"}');
+        expect(el.messages[0]!.toolCalls[0]!.result).to.equal('page body');
       });
     });
 
-    describe('when event is plan', () => {
+    describe('when event is ACTIVITY_SNAPSHOT PLAN', () => {
 
       beforeEach(async () => {
         const msgState: ChatMessageState = {
           id: 'plan-evt-msg',
-          sender: Sender.ASSISTANT,
+          sender: 'assistant',
           content: 'Planning',
+          reasoning: '',
           renderedHtml: '',
           timestamp: new Date(),
           senderName: 'TestPersona',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
         (el as any).messagesById.set('plan-evt-msg', msgState);
         el.messages = [msgState];
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'plan',
-            value: {
-              messageId: 'plan-evt-msg',
-              entries: [
-                { content: 'Search wiki', status: 'completed', priority: 'high' },
-                { content: 'Read page', status: 'in_progress', priority: 'high' },
-                { content: 'Update content', status: 'pending', priority: 'medium' },
-              ],
-            },
+        await (el as any).handleAGUIEvent({
+          type: 'ACTIVITY_SNAPSHOT',
+          messageId: 'plan-evt-msg',
+          activityType: 'PLAN',
+          content: {
+            entries: [
+              { content: 'Search wiki', status: 'completed', priority: 'high' },
+              { content: 'Read page', status: 'in_progress', priority: 'high' },
+              { content: 'Update content', status: 'pending', priority: 'medium' },
+            ],
           },
+          replace: true,
         });
         await el.updateComplete;
       });
@@ -2460,53 +2297,52 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event is injectedMemories', () => {
+    describe('when event is ACTIVITY_SNAPSHOT memories_injected', () => {
       beforeEach(async () => {
         const msgState: ChatMessageState = {
           id: 'mem-evt-msg',
-          sender: Sender.ASSISTANT,
+          sender: 'assistant',
           content: 'Found it',
+          reasoning: '',
           renderedHtml: '<p>Found it</p>',
           timestamp: new Date(),
           senderName: 'TestPersona',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 0n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
         (el as any).messagesById.set('mem-evt-msg', msgState);
         el.messages = [msgState];
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'injectedMemories',
-            value: {
-              messageId: 'mem-evt-msg',
-              query: 'where are batteries',
-              indexReady: true,
-              isError: false,
-              error: '',
-              chunks: [
-                {
-                  rank: 1,
-                  identifier: 'household_batteries',
-                  title: 'Household Batteries',
-                  score: 0.89,
-                  chunkText: 'Kitchen junk drawer.',
-                  headingPath: ['Storage'],
-                  headingSlug: 'storage',
-                  chunkOrdinal: 0,
-                  chunkCount: 1,
-                },
-              ],
-            },
+        await (el as any).handleAGUIEvent({
+          type: 'ACTIVITY_SNAPSHOT',
+          messageId: 'mem-evt-msg',
+          activityType: 'memories_injected',
+          replace: true,
+          content: {
+            query: 'where are batteries',
+            indexReady: true,
+            isError: false,
+            error: '',
+            chunks: [
+              {
+                rank: 1,
+                identifier: 'household_batteries',
+                title: 'Household Batteries',
+                score: 0.89,
+                chunkText: 'Kitchen junk drawer.',
+                headingPath: ['Storage'],
+                headingSlug: 'storage',
+                chunkOrdinal: 0,
+                chunkCount: 1,
+              },
+            ],
           },
         });
         await el.updateComplete;
@@ -2521,41 +2357,39 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event is injectedMemories with zero hits or error', () => {
+    describe('when event is ACTIVITY_SNAPSHOT memories_injected with zero hits or error', () => {
       beforeEach(async () => {
         const msgZero: ChatMessageState = {
           id: 'mem-zero-msg',
-          sender: Sender.ASSISTANT,
+          sender: 'assistant',
           content: 'No hits reply',
+          reasoning: '',
           renderedHtml: '<p>No hits reply</p>',
           timestamp: new Date(),
           senderName: 'TestPersona',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 0n,
         };
         const msgErr: ChatMessageState = {
           id: 'mem-err-msg',
-          sender: Sender.ASSISTANT,
+          sender: 'assistant',
           content: 'Error fallback reply',
+          reasoning: '',
           renderedHtml: '<p>Error fallback reply</p>',
           timestamp: new Date(),
           senderName: 'TestPersona',
           agentDisplayName: '',
           systemEvent: false,
           replyToId: '',
-          reactions: [],
           edited: false,
           toolCalls: [],
           plan: [],
           injectedMemories: null,
-          sequence: 1n,
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private field for testing
         (el as any).messagesById.set('mem-zero-msg', msgZero);
@@ -2564,30 +2398,30 @@ describe('PageChatPanel stream methods', () => {
         el.messages = [msgZero, msgErr];
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'injectedMemories',
-            value: {
-              messageId: 'mem-zero-msg',
-              query: 'obscure query',
-              indexReady: true,
-              isError: false,
-              error: '',
-              chunks: [],
-            },
+        await (el as any).handleAGUIEvent({
+          type: 'ACTIVITY_SNAPSHOT',
+          messageId: 'mem-zero-msg',
+          activityType: 'memories_injected',
+          replace: true,
+          content: {
+            query: 'obscure query',
+            indexReady: true,
+            isError: false,
+            error: '',
+            chunks: [],
           },
         });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'injectedMemories',
-            value: {
-              messageId: 'mem-err-msg',
-              query: 'timeout query',
-              isError: true,
-              error: 'deadline_exceeded: semantic search timed out',
-              chunks: [],
-            },
+        await (el as any).handleAGUIEvent({
+          type: 'ACTIVITY_SNAPSHOT',
+          messageId: 'mem-err-msg',
+          activityType: 'memories_injected',
+          replace: true,
+          content: {
+            query: 'timeout query',
+            isError: true,
+            error: 'deadline_exceeded: semantic search timed out',
+            chunks: [],
           },
         });
         await el.updateComplete;
@@ -2607,13 +2441,13 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event case is undefined', () => {
+    describe('when event type is unrecognized', () => {
 
       it('should not throw', async () => {
         let threw = false;
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-          await (el as any).handleChatEvent({ event: { case: undefined } });
+          await (el as any).handleAGUIEvent({ type: 'UNKNOWN_FUTURE_EVENT' });
         } catch {
           threw = true;
         }
@@ -2621,18 +2455,17 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event is agentChanged with a switcher', () => {
+    describe('when event is CUSTOM agent_changed with a switcher', () => {
       beforeEach(async () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'agentChanged',
-            value: create(ChatAgentChangedSchema, {
-              page: 'test-page',
-              agentId: 'helper-agent',
-              agentDisplayName: 'Helper Agent',
-              switchedBy: 'Brendan',
-            }),
+        await (el as any).handleAGUIEvent({
+          type: 'CUSTOM',
+          name: 'agent_changed',
+          value: {
+            page: 'test-page',
+            agentId: 'helper-agent',
+            agentDisplayName: 'Helper Agent',
+            switchedBy: 'Brendan',
           },
         });
         await el.updateComplete;
@@ -2656,18 +2489,17 @@ describe('PageChatPanel stream methods', () => {
       });
     });
 
-    describe('when event is agentChanged without a switcher', () => {
+    describe('when event is CUSTOM agent_changed without a switcher', () => {
       beforeEach(async () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).handleChatEvent({
-          event: {
-            case: 'agentChanged',
-            value: create(ChatAgentChangedSchema, {
-              page: 'test-page',
-              agentId: 'helper-agent',
-              agentDisplayName: 'Helper Agent',
-              switchedBy: '',
-            }),
+        await (el as any).handleAGUIEvent({
+          type: 'CUSTOM',
+          name: 'agent_changed',
+          value: {
+            page: 'test-page',
+            agentId: 'helper-agent',
+            agentDisplayName: 'Helper Agent',
+            switchedBy: '',
           },
         });
         await el.updateComplete;
@@ -2871,12 +2703,13 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
     startStreamInnerStub = stub(PageChatPanel.prototype as any, 'startStream').resolves();
     // No page attribute → connectedCallback skips startStream
     el = await fixture(html`<page-chat-panel persona="TestPersona"></page-chat-panel>`);
-    // Replace chatClient with a safe mock to prevent real network calls
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-    (el as any).chatClient = {
-      getChatStatus: stub().resolves({ connected: false }),
+    // Replace aguiClient with a safe mock to prevent real network calls
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+    (el as any).aguiClient = {
+      getThreadStatus: stub().resolves({ threadId: 'test-page', connected: false, running: false, messageCount: 0, pendingInterruptCount: 0 }),
       sendMessage: stub().resolves(),
-      subscribeChat: async function*() { /* empty */ },
+      cancelThread: stub().resolves(),
+      subscribeThreadEvents: async function*() { /* empty */ },
     };
   });
 
@@ -2891,15 +2724,20 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
 
   describe('pollChatStatus()', () => {
 
-    describe('when getChatStatus returns connected=true', () => {
+    describe('when getThreadStatus returns connected=true', () => {
 
       beforeEach(async () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          getChatStatus: stub().resolves({
+        el.page = 'test-page';
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          getThreadStatus: stub().resolves({
+            threadId: 'test-page',
             connected: true,
-            effectiveAgentId: 'helper-agent',
-            effectiveAgentDisplayName: 'Helper Agent',
+            running: false,
+            agentId: 'helper-agent',
+            agentDisplayName: 'Helper Agent',
+            messageCount: 0,
+            pendingInterruptCount: 0,
           }),
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
@@ -2920,13 +2758,20 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       });
     });
 
-    describe('when getChatStatus returns connected=false', () => {
+    describe('when getThreadStatus returns connected=false', () => {
 
       beforeEach(async () => {
+        el.page = 'test-page';
         el.agentConnected = true;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          getChatStatus: stub().resolves({ connected: false }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          getThreadStatus: stub().resolves({
+            threadId: 'test-page',
+            connected: false,
+            running: false,
+            messageCount: 0,
+            pendingInterruptCount: 0,
+          }),
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).pollChatStatus();
@@ -2938,13 +2783,14 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       });
     });
 
-    describe('when getChatStatus throws', () => {
+    describe('when getThreadStatus throws', () => {
 
       beforeEach(async () => {
+        el.page = 'test-page';
         el.agentConnected = true;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          getChatStatus: stub().rejects(new Error('network error')),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          getThreadStatus: stub().rejects(new Error('network error')),
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).pollChatStatus();
@@ -2960,13 +2806,20 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       let focusInputSpy: SinonSpy;
 
       beforeEach(async () => {
+        el.page = 'test-page';
         el.agentConnected = false;
         el.drawerOpen = true;
         await el.updateComplete;
         focusInputSpy = spy(el as unknown as { focusInput: () => void }, 'focusInput');
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = {
-          getChatStatus: stub().resolves({ connected: true }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = {
+          getThreadStatus: stub().resolves({
+            threadId: 'test-page',
+            connected: true,
+            running: false,
+            messageCount: 0,
+            pendingInterruptCount: 0,
+          }),
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).pollChatStatus();
@@ -2990,15 +2843,15 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         el.drawerOpen = true;
         await el.updateComplete;
         sendMessageStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { sendMessage: sendMessageStub };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { sendMessage: sendMessageStub };
         const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
         composerInput.textContent = '';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
         await (el as any).sendMessage();
       });
 
-      it('should not call chatClient.sendMessage', () => {
+      it('should not call aguiClient.sendMessage', () => {
         expect(sendMessageStub.callCount).to.equal(0);
       });
     });
@@ -3012,8 +2865,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         el.drawerOpen = true;
         await el.updateComplete;
         sendMessageStub = stub().resolves();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { sendMessage: sendMessageStub };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { sendMessage: sendMessageStub };
         const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
         composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
@@ -3021,8 +2874,9 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         await el.updateComplete;
       });
 
-      it('should call chatClient.sendMessage', () => {
+      it('should call aguiClient.sendMessage with page and content', () => {
         expect(sendMessageStub.callCount).to.equal(1);
+        expect(sendMessageStub.firstCall.args).to.deep.equal(['test-page', 'Hello!']);
       });
 
       it('should clear the composer input', () => {
@@ -3031,16 +2885,16 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       });
     });
 
-    describe('when sendMessage throws a ConnectError Unavailable', () => {
+    describe('when sendMessage throws a 503 AGUIHttpError', () => {
 
       beforeEach(async () => {
         el.page = 'test-page';
         el.agentConnected = true;
         el.drawerOpen = true;
         await el.updateComplete;
-        const connectError = new ConnectError('service unavailable', Code.Unavailable);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { sendMessage: stub().rejects(connectError) };
+        const unavailableError = new AGUIHttpError(503, 'service unavailable');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { sendMessage: stub().rejects(unavailableError) };
         const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
         composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
@@ -3069,8 +2923,8 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
         el.agentConnected = true;
         el.drawerOpen = true;
         await el.updateComplete;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-        (el as any).chatClient = { sendMessage: stub().rejects(new Error('generic network error')) };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+        (el as any).aguiClient = { sendMessage: stub().rejects(new Error('generic network error')) };
         const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
         composerInput.textContent = 'Hello!';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
@@ -3088,6 +2942,38 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       });
     });
   });
+
+  describe('Stop button cancellation', () => {
+    let cancelThreadStub: SinonStub;
+
+    beforeEach(async () => {
+      el.page = 'test-page';
+      el.agentConnected = true;
+      el.drawerOpen = true;
+      el.turnActive = true;
+      el.waitingForAssistant = true;
+      cancelThreadStub = stub().resolves();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+      (el as any).aguiClient = { cancelThread: cancelThreadStub };
+      await el.updateComplete;
+
+      const stopBtn = el.shadowRoot!.querySelector<HTMLButtonElement>('.stop-button')!;
+      stopBtn.click();
+      await Promise.resolve();
+      await el.updateComplete;
+    });
+
+    it('should call aguiClient.cancelThread with the page', () => {
+      expect(cancelThreadStub.callCount).to.equal(1);
+      expect(cancelThreadStub.firstCall.args).to.deep.equal(['test-page']);
+    });
+
+    it('should clear active turn state and show cancelled outcome', () => {
+      expect(el.turnActive).to.equal(false);
+      expect(el.waitingForAssistant).to.equal(false);
+      expect(el.lastTurnOutcome).to.equal('cancelled');
+    });
+  });
 });
 
 // "Make an app out of this page" suggestion chip (issue #1272 criterion 7's UI
@@ -3098,11 +2984,11 @@ describe('PageChatPanel make-app suggestion chip', () => {
 
   beforeEach(async () => {
     el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-    (el as any).chatClient = {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+    (el as any).aguiClient = {
       sendMessage: stub().resolves(),
-      getChatStatus: stub().resolves({ connected: true }),
-      subscribeChat: async function*() { /* empty */ },
+      getThreadStatus: stub().resolves({ threadId: 'test-page', connected: true, running: false, messageCount: 0, pendingInterruptCount: 0 }),
+      subscribeThreadEvents: async function*() { /* empty */ },
     };
     await el.updateComplete;
   });
@@ -3121,14 +3007,14 @@ describe('PageChatPanel make-app suggestion chip', () => {
     });
 
     it('should send the attached-app ask naming this page via the normal send path', () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading private chatClient for assertion
-      const client = (el as any).chatClient;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading private aguiClient for assertion
+      const client = (el as any).aguiClient;
       expect(client.sendMessage.callCount).to.equal(1);
-      const request = client.sendMessage.firstCall.args[0];
-      expect(request.page).to.equal('test-page');
-      expect(request.content).to.contain('Make an app for this page');
-      expect(request.content).to.contain('test-page');
-      expect(request.content).to.contain('attach');
+      expect(client.sendMessage.firstCall.args[0]).to.equal('test-page');
+      const content = client.sendMessage.firstCall.args[1] as string;
+      expect(content).to.contain('Make an app for this page');
+      expect(content).to.contain('test-page');
+      expect(content).to.contain('attach');
     });
   });
 });
@@ -3417,8 +3303,8 @@ describe('PageChatPanel attachment handling', () => {
 
     beforeEach(async () => {
       sendMessageStub = stub().resolves();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-      (el as any).chatClient = { sendMessage: sendMessageStub };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+      (el as any).aguiClient = { sendMessage: sendMessageStub };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- accessing private state for test setup
       (el as any)._pendingAttachments = [
         { id: '1', url: '/api/chat-attachments/1', filename: 'photo.png', mimeType: 'image/png', previewUrl: 'blob:1' },
@@ -3432,8 +3318,8 @@ describe('PageChatPanel attachment handling', () => {
 
     it('should include the attachment markdown in the message content', () => {
       expect(sendMessageStub.calledOnce).to.equal(true);
-      const request = sendMessageStub.firstCall.args[0] as { content: string };
-      expect(request.content).to.contain('![photo.png](/api/chat-attachments/1)');
+      const content = sendMessageStub.firstCall.args[1] as string;
+      expect(content).to.contain('![photo.png](/api/chat-attachments/1)');
     });
 
     it('should clear _pendingAttachments after send', () => {
@@ -3457,7 +3343,6 @@ describe('PageChatPanel composer (issue #1349)', () => {
 
     el = await fixture(html`<page-chat-panel page="test-page" persona="TestPersona"></page-chat-panel>`);
     el.agentConnected = true;
-    el.agentStarting = false;
     el.drawerOpen = true;
     await el.updateComplete;
   });
@@ -3564,8 +3449,8 @@ describe('PageChatPanel composer (issue #1349)', () => {
     beforeEach(async () => {
       el.page = 'test-page';
       sendMessageStub = stub().resolves();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private chatClient for testing
-      (el as any).chatClient = { sendMessage: sendMessageStub };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
+      (el as any).aguiClient = { sendMessage: sendMessageStub };
       const composerInput = el.shadowRoot!.querySelector<HTMLElement>('.composer-input')!;
       composerInput.textContent = 'Hello!';
       composerInput.dispatchEvent(new Event('input'));
@@ -4202,7 +4087,7 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stubbing private markdownRenderer for testing
         (el as any).markdownRenderer = { renderMarkdown: stub().resolves('<p>Done</p>') };
 
-        // Tool call, plan, & injected memories arrive before addMessage finishes inserting msg-race
+        // Tool call, plan, & injected memories arrive before TEXT_MESSAGE_START inserts msg-race
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
         await (el as any).updateToolCall('msg-race', 'tc-1', 'GetFrontmatter', 'in_progress', 'read', 'pantry_inventory');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private methods for testing
@@ -4226,39 +4111,41 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
           }],
         });
 
-        const msg = create(ChatMessageSchema, {
-          id: 'msg-race',
-          sender: Sender.ASSISTANT,
-          content: '\u200B',
-          sequence: 1n,
-        });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).addMessage(msg);
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-race',
+          role: 'assistant',
+        });
 
-        // Simulate duplicate/replay NewMessage arriving later
-        const replayed = create(ChatMessageSchema, {
-          id: 'msg-race',
-          sender: Sender.ASSISTANT,
-          content: 'Done',
-          sequence: 1n,
+        // Simulate duplicate TEXT_MESSAGE_START arriving later
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_START',
+          messageId: 'msg-race',
+          role: 'assistant',
         });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-        await (el as any).addMessage(replayed);
+        await (el as any).handleAGUIEvent({
+          type: 'TEXT_MESSAGE_CONTENT',
+          messageId: 'msg-race',
+          delta: 'Done',
+        });
         await el.updateComplete;
       });
 
-      it('should attach buffered tool calls and preserve them across duplicate message replays', () => {
+      it('should attach buffered tool calls and preserve them across duplicate message starts', () => {
         expect(el.messages).to.have.lengthOf(1);
         expect(el.messages[0]?.toolCalls).to.have.lengthOf(1);
         expect(el.messages[0]?.toolCalls[0]?.title).to.equal('GetFrontmatter');
       });
 
-      it('should attach buffered plan entries and preserve them across duplicate message replays', () => {
+      it('should attach buffered plan entries and preserve them across duplicate message starts', () => {
         expect(el.messages[0]?.plan).to.have.lengthOf(1);
         expect(el.messages[0]?.plan[0]?.content).to.equal('Check inventory');
       });
 
-      it('should attach buffered injected memories and preserve them across duplicate message replays', () => {
+      it('should attach buffered injected memories and preserve them across duplicate message starts', () => {
         expect(el.messages[0]?.injectedMemories).to.not.be.null;
         expect(el.messages[0]?.injectedMemories?.query).to.equal('pantry items');
         expect(el.messages[0]?.injectedMemories?.chunks[0]?.chunkText).to.equal('Pasta is on shelf 2.');
@@ -4300,7 +4187,7 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
         });
       });
 
-      describe('when zero-hit and errored injected memories arrive before addMessage and are replayed', () => {
+      describe('when zero-hit and errored injected memories arrive before TEXT_MESSAGE_START and are replayed', () => {
         let zeroMsgState: ChatMessageState | undefined;
         let errMsgState: ChatMessageState | undefined;
 
@@ -4322,35 +4209,31 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
           });
 
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-          await (el as any).addMessage(create(ChatMessageSchema, {
-            id: 'msg-zero-replay',
-            sender: Sender.ASSISTANT,
-            content: '\u200B',
-            sequence: 2n,
-          }));
+          await (el as any).handleAGUIEvent({
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'msg-zero-replay',
+            role: 'assistant',
+          });
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-          await (el as any).addMessage(create(ChatMessageSchema, {
-            id: 'msg-err-replay',
-            sender: Sender.ASSISTANT,
-            content: '\u200B',
-            sequence: 3n,
-          }));
+          await (el as any).handleAGUIEvent({
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'msg-err-replay',
+            role: 'assistant',
+          });
 
-          // Simulate replay duplicate messages arriving on reconnect.
+          // Simulate duplicate TEXT_MESSAGE_START arriving later.
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-          await (el as any).addMessage(create(ChatMessageSchema, {
-            id: 'msg-zero-replay',
-            sender: Sender.ASSISTANT,
-            content: 'Zero-hit answer',
-            sequence: 2n,
-          }));
+          await (el as any).handleAGUIEvent({
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'msg-zero-replay',
+            role: 'assistant',
+          });
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- calling private method for testing
-          await (el as any).addMessage(create(ChatMessageSchema, {
-            id: 'msg-err-replay',
-            sender: Sender.ASSISTANT,
-            content: 'Error fallback answer',
-            sequence: 3n,
-          }));
+          await (el as any).handleAGUIEvent({
+            type: 'TEXT_MESSAGE_START',
+            messageId: 'msg-err-replay',
+            role: 'assistant',
+          });
           await el.updateComplete;
           zeroMsgState = el.messages.find((m) => m.id === 'msg-zero-replay');
           errMsgState = el.messages.find((m) => m.id === 'msg-err-replay');

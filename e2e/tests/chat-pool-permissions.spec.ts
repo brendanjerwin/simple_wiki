@@ -40,21 +40,20 @@ async function setChatPanelProperty(
 }
 
 /**
- * Set the messages array on page-chat-panel, handling BigInt sequence fields
- * which cannot cross the Playwright serialization boundary.
+ * Set the messages array on page-chat-panel.
  */
 async function setChatPanelMessages(
   page: Page,
   messages: Array<{
     id: string;
-    sender: number;
+    sender: 'user' | 'assistant' | 'system';
     content: string;
+    reasoning?: string;
     renderedHtml: string;
     senderName: string;
     replyToId: string;
     edited: boolean;
-    sequence: number;
-    toolCalls: Array<{ toolCallId: string; title: string; status: string; kind?: string; detail?: string; startedAtMs?: number }>;
+    toolCalls: Array<{ toolCallId: string; title: string; status: string; kind?: string; detail?: string; startedAtMs?: number; completedAtMs?: number | null }>;
     plan?: Array<{ content: string; status: string; priority: string }>;
   }>,
 ): Promise<void> {
@@ -64,14 +63,13 @@ async function setChatPanelMessages(
         const el = document.querySelector('page-chat-panel');
         if (!el) return;
         const typedEl = el as HTMLElement & Record<string, unknown>;
-        // Convert sequence numbers to BigInt inside the browser context, and
-        // fill the optional ToolCallState/plan fields the bubble expects.
         typedEl['messages'] = msgs.map((m) => ({
           ...m,
+          reasoning: m.reasoning ?? '',
+          agentDisplayName: '',
+          systemEvent: false,
           timestamp: new Date(),
-          reactions: [],
-          sequence: BigInt(m.sequence),
-          toolCalls: (m.toolCalls ?? []).map((tc) => ({ kind: '', detail: '', startedAtMs: 0, ...tc })),
+          toolCalls: (m.toolCalls ?? []).map((tc) => ({ kind: '', detail: '', startedAtMs: 0, completedAtMs: null, ...tc })),
           plan: m.plan ?? [],
           injectedMemories: null,
         }));
@@ -101,14 +99,14 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await navigateAndWait(page);
     });
 
-    test('should show FAB as disabled when neither pool nor agent is connected', async ({ page }) => {
+    test('should show FAB as disabled when agent is not connected', async ({ page }) => {
       const fab = page.locator('page-chat-panel .fab');
       await expect(fab).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await expect(fab).toHaveClass(/disabled/, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should show FAB without disabled class when poolConnected is true', async ({ page }) => {
-      await setChatPanelProperty(page, 'poolConnected', true);
+    test('should show FAB without disabled class when agentConnected is true', async ({ page }) => {
+      await setChatPanelProperty(page, 'agentConnected', true);
       await waitForUpdate(page);
 
       const fab = page.locator('page-chat-panel .fab');
@@ -116,53 +114,14 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await expect(fab).not.toHaveClass(/disabled/, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should show "Send a message to start" banner when pool is connected but agent is not', async ({ page }) => {
-      await setChatPanelProperty(page, 'poolConnected', true);
-      await waitForUpdate(page);
-
-      await openChatPanel(page);
-
-      const banner = page.locator('page-chat-panel .status-banner');
-      await expect(banner).toContainText('Send a message to start', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
-    });
-
-    test('should enable composer input when poolConnected is true', async ({ page }) => {
-      await setChatPanelProperty(page, 'poolConnected', true);
-      await waitForUpdate(page);
-
-      await openChatPanel(page);
-
-      await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-    });
-
-    test('should enable send button when poolConnected is true', async ({ page }) => {
-      await setChatPanelProperty(page, 'poolConnected', true);
-      await waitForUpdate(page);
-
-      await openChatPanel(page);
-
-      // Send button is hidden while the draft is empty (#1349); type a draft
-      // so it renders, then assert it is enabled.
-      await page.locator('page-chat-panel .composer-input').fill('draft');
-      await expect(page.locator('page-chat-panel .send-button')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-    });
-
-    test('should enable composer input when agentConnected is true', async ({ page }) => {
+    test('should enable composer input and send button when agentConnected is true', async ({ page }) => {
       await openChatPanel(page);
       await setChatPanelProperty(page, 'agentConnected', true);
       await waitForUpdate(page);
 
       await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
-    });
-
-    test('should show "Starting assistant..." banner when agentStarting is true', async ({ page }) => {
-      await setChatPanelProperty(page, 'agentStarting', true);
-      await waitForUpdate(page);
-
-      await openChatPanel(page);
-
-      const banner = page.locator('page-chat-panel .status-banner.reconnecting');
-      await expect(banner).toContainText('Starting assistant', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await page.locator('page-chat-panel .composer-input').fill('draft');
+      await expect(page.locator('page-chat-panel .send-button')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
   });
 
@@ -254,13 +213,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
     });
 
     test('should clear permission prompt when an option button is clicked', async ({ page }) => {
-      // Intercept the RespondToPermission gRPC call so the click handler completes
-      await page.route('**/*RespondToPermission*', (route) => {
+      // Intercept POST /api/agui/run resume call so the click handler completes
+      await page.route('**/api/agui/run', (route) => {
         void route.fulfill({
-          status: 200,
-          contentType: 'application/grpc-web+proto',
-          headers: { 'grpc-status': '0' },
-          body: Buffer.alloc(0),
+          status: 202,
+          contentType: 'application/json',
+          body: JSON.stringify({ threadId: 'home', runId: 'run-perm-6' }),
         });
       });
 
@@ -283,12 +241,11 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
     });
 
     test('should clear permission prompt when Deny button is clicked', async ({ page }) => {
-      await page.route('**/*RespondToPermission*', (route) => {
+      await page.route('**/api/agui/run', (route) => {
         void route.fulfill({
-          status: 200,
-          contentType: 'application/grpc-web+proto',
-          headers: { 'grpc-status': '0' },
-          body: Buffer.alloc(0),
+          status: 202,
+          contentType: 'application/json',
+          body: JSON.stringify({ threadId: 'home', runId: 'run-perm-7' }),
         });
       });
 
@@ -310,16 +267,15 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       });
     });
 
-    test('should send selectedOptionId when an option is clicked', async ({ page }) => {
-      let capturedBody: ArrayBuffer | null = null;
+    test('should send AG-UI resume entry when an option is clicked', async ({ page }) => {
+      let capturedBody: string | null = null;
 
-      await page.route('**/*RespondToPermission*', (route) => {
-        capturedBody = route.request().postDataBuffer() ?? null;
+      await page.route('**/api/agui/run', (route) => {
+        capturedBody = route.request().postData();
         void route.fulfill({
-          status: 200,
-          contentType: 'application/grpc-web+proto',
-          headers: { 'grpc-status': '0' },
-          body: Buffer.alloc(0),
+          status: 202,
+          contentType: 'application/json',
+          body: JSON.stringify({ threadId: 'home', runId: 'run-perm-8' }),
         });
       });
 
@@ -336,7 +292,7 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       const optionBtn = page.locator('page-chat-panel .permission-btn:not(.cancel)').first();
 
       const requestPromise = page.waitForRequest(
-        (req) => req.url().includes('RespondToPermission'),
+        (req) => req.url().includes('/api/agui/run') && req.method() === 'POST',
         { timeout: PANEL_INTERACTION_TIMEOUT_MS },
       );
 
@@ -344,18 +300,20 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await requestPromise;
 
       expect(capturedBody).not.toBeNull();
+      const parsed = JSON.parse(capturedBody!) as { threadId: string; resume: Array<{ interruptId: string; response: string }> };
+      expect(parsed.threadId).toBe('home');
+      expect(parsed.resume).toEqual([{ interruptId: 'perm-8', response: 'allow' }]);
     });
 
-    test('should send empty selectedOptionId when Deny is clicked', async ({ page }) => {
-      let requestMade = false;
+    test('should send AG-UI cancelled resume entry when Deny is clicked', async ({ page }) => {
+      let capturedBody: string | null = null;
 
-      await page.route('**/*RespondToPermission*', (route) => {
-        requestMade = true;
+      await page.route('**/api/agui/run', (route) => {
+        capturedBody = route.request().postData();
         void route.fulfill({
-          status: 200,
-          contentType: 'application/grpc-web+proto',
-          headers: { 'grpc-status': '0' },
-          body: Buffer.alloc(0),
+          status: 202,
+          contentType: 'application/json',
+          body: JSON.stringify({ threadId: 'home', runId: 'run-perm-9' }),
         });
       });
 
@@ -372,14 +330,17 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       const denyBtn = page.locator('page-chat-panel .permission-btn.cancel');
 
       const requestPromise = page.waitForRequest(
-        (req) => req.url().includes('RespondToPermission'),
+        (req) => req.url().includes('/api/agui/run') && req.method() === 'POST',
         { timeout: PANEL_INTERACTION_TIMEOUT_MS },
       );
 
       await denyBtn.click();
       await requestPromise;
 
-      expect(requestMade).toBe(true);
+      expect(capturedBody).not.toBeNull();
+      const parsed = JSON.parse(capturedBody!) as { threadId: string; resume: Array<{ interruptId: string; response: string }> };
+      expect(parsed.threadId).toBe('home');
+      expect(parsed.resume).toEqual([{ interruptId: 'perm-9', response: 'cancelled' }]);
     });
   });
 
@@ -394,13 +355,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-1',
-          sender: 1, // Sender.ASSISTANT
+          sender: 'assistant', // assistant role
           content: 'Ran some tools...',
           renderedHtml: '<p>Ran some tools...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'read_file', status: 'completed' },
             { toolCallId: 'tc-2', title: 'write_file', status: 'failed' },
@@ -418,13 +378,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-2',
-          sender: 1,
+          sender: 'assistant',
           content: 'Running...',
           renderedHtml: '<p>Running...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'read_file', status: 'in_progress', kind: 'read', detail: 'server/site.go:42' },
           ],
@@ -443,13 +402,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-3',
-          sender: 1,
+          sender: 'assistant',
           content: 'Running...',
           renderedHtml: '<p>Running...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'read_file', status: 'in_progress' },
           ],
@@ -466,13 +424,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-4',
-          sender: 1,
+          sender: 'assistant',
           content: 'Done.',
           renderedHtml: '<p>Done.</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'read_file', status: 'completed' },
           ],
@@ -489,13 +446,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-5',
-          sender: 1,
+          sender: 'assistant',
           content: 'Error occurred.',
           renderedHtml: '<p>Error occurred.</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'write_file', status: 'failed' },
           ],
@@ -512,13 +468,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-6',
-          sender: 1,
+          sender: 'assistant',
           content: 'Working...',
           renderedHtml: '<p>Working...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'search_code', status: 'in_progress', kind: 'search', detail: 'searching internal/...' },
           ],
@@ -535,13 +490,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-7',
-          sender: 1,
+          sender: 'assistant',
           content: 'Done.',
           renderedHtml: '<p>Done.</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [
             { toolCallId: 'tc-1', title: 'search_code', status: 'completed' },
           ],
@@ -566,13 +520,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-plan-1',
-          sender: 1,
+          sender: 'assistant',
           content: 'Working the plan...',
           renderedHtml: '<p>Working the plan...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [],
           plan: [
             { content: 'Investigate', status: 'completed', priority: 'high' },
@@ -601,13 +554,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-stream-1',
-          sender: 1,
+          sender: 'assistant',
           content: 'Streaming content...',
           renderedHtml: '<p>Streaming content...</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: false,
-          sequence: 1,
           toolCalls: [],
         },
       ]);
@@ -621,13 +573,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await setChatPanelMessages(page, [
         {
           id: 'msg-stream-2',
-          sender: 1,
+          sender: 'assistant',
           content: 'Final content after edit.',
           renderedHtml: '<p>Final content after edit.</p>',
           senderName: 'Bot',
           replyToId: '',
           edited: true,
-          sequence: 1,
           toolCalls: [],
         },
       ]);

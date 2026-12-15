@@ -6,7 +6,7 @@ const PANEL_INTERACTION_TIMEOUT_MS = 5000;
 /** Navigate to the home page and wait for the app to be ready. */
 async function navigateAndWait(page: Page): Promise<void> {
   const initialStatusDone = page
-    .waitForResponse((r) => r.url().includes('/api.v1.ChatService/GetChatStatus'), {
+    .waitForResponse((r) => r.url().includes('/api/agui/threads/home/status'), {
       timeout: COMPONENT_LOAD_TIMEOUT_MS,
     })
     .catch(() => null);
@@ -15,25 +15,27 @@ async function navigateAndWait(page: Page): Promise<void> {
   await initialStatusDone;
 }
 
-/** Enable poolConnected on page-chat-panel and prevent periodic status polls from resetting it. */
-async function enablePoolConnected(page: Page): Promise<void> {
+/** Enable agentConnected on page-chat-panel and prevent periodic status polls from resetting it. */
+async function enableAgentConnected(page: Page): Promise<void> {
   await page.evaluate(() => {
     return customElements.whenDefined('page-chat-panel').then(() => {
       const el = document.querySelector('page-chat-panel') as (HTMLElement & {
-        poolConnected: boolean;
-        chatClient?: { getChatStatus: () => Promise<Record<string, unknown>> };
+        agentConnected: boolean;
+        aguiClient?: { getThreadStatus: () => Promise<Record<string, unknown>> };
       }) | null;
       if (!el) return;
-      if (el.chatClient) {
-        el.chatClient.getChatStatus = async () => ({
-          connected: false,
-          poolConnected: true,
-          starting: false,
-          effectiveAgentId: '',
-          effectiveAgentDisplayName: '',
+      if (el.aguiClient) {
+        el.aguiClient.getThreadStatus = async () => ({
+          threadId: 'home',
+          connected: true,
+          running: false,
+          agentId: 'test-agent',
+          agentDisplayName: 'Test Agent',
+          messageCount: 0,
+          pendingInterruptCount: 0,
         });
       }
-      el.poolConnected = true;
+      el.agentConnected = true;
     });
   });
 }
@@ -91,9 +93,9 @@ test.describe('Chat Attachments', () => {
   test.describe('+ button and attach menu', () => {
     test.beforeEach(async ({ page }) => {
       await navigateAndWait(page);
-      // poolConnected must be true so the attach button is enabled (not disabled).
+      // agentConnected must be true so the attach button is enabled (not disabled).
       // Without this, ?disabled=${!inputEnabled} prevents the click from firing.
-      await enablePoolConnected(page);
+      await enableAgentConnected(page);
       await waitForUpdate(page);
       await openChatPanel(page);
     });
@@ -161,7 +163,7 @@ test.describe('Chat Attachments', () => {
     test.beforeEach(async ({ page }) => {
       await interceptAttachmentUpload(page, 'pasted-id-123');
       await navigateAndWait(page);
-      await enablePoolConnected(page);
+      await enableAgentConnected(page);
       await waitForUpdate(page);
       await openChatPanel(page);
     });

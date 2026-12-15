@@ -1,28 +1,10 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { property, state } from 'lit/decorators.js';
-import { createClient, ConnectError, Code, type Client } from '@connectrpc/connect';
-import { create } from '@bufbuild/protobuf';
-import { getGrpcWebTransport } from './grpc-transport.js';
-import {
- ChatService,
- ClearChatRequestSchema,
- GetChatStatusRequestSchema,
- SendChatMessageRequestSchema,
- SubscribeChatRequestSchema,
- CancelAgentPromptRequestSchema,
- RespondToPermissionRequestSchema,
- Sender,
- type ChatMessage,
- type ChatEvent,
- type ChatAgentChanged,
- type ChatPermissionRequest,
- type Reaction,
-} from '../gen/api/v1/chat_pb.js';
 import { ChatMarkdownRenderer } from './chat-markdown-renderer.js';
 import { sharedStyles, colorCSS, typographyCSS, zIndexCSS, forceDarkTokensCSS } from './shared-styles.js';
 import { DrawerMixin } from './drawer-mixin.js';
 import { registerAmbientCTA, type AmbientCTA } from './drawer-coordinator.js';
-import type { ReactionGroup, ScrollToMessageEventDetail } from './chat-message-bubble.js';
+import type { ScrollToMessageEventDetail } from './chat-message-bubble.js';
 import './chat-message-bubble.js';
 import './agent-selector.js';
 import type { AgentSelector, AgentsLoadedEventDetail } from './agent-selector.js';
@@ -32,13 +14,28 @@ import {
  revokePreviews,
  type ChatAttachment,
 } from '../services/chat-attachment-service.js';
+import {
+ AGUIChatClient,
+ AGUIHttpError,
+ OPEN_CHAT_PANEL_EVENT,
+ type AGUIActivitySnapshotEvent,
+ type AGUICustomEvent,
+ type AGUIEvent,
+ type AGUIInterrupt,
+ type AGUIMessagesSnapshotEvent,
+ type AGUISnapshotMessage,
+ type AGUITextMessageStartEvent,
+ type AGUIToolCallResultEvent,
+ type AGUIToolCallStartEvent,
+ type ChatMessageRole,
+} from '../services/agui-chat-client.js';
 
 const STORAGE_KEY = 'chat-panel-open';
 const MAX_INPUT_LENGTH = 2000;
 const INITIAL_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30000;
 const STATUS_POLL_INTERVAL_MS = 15000;
-const STATUS_POLL_STARTING_MS = 3000;
+const STREAM_MARKDOWN_DEBOUNCE_MS = 60;
 
 export interface ToolCallState {
  toolCallId: string;
@@ -54,14 +51,6 @@ export interface ToolCallState {
 }
 
 export type TurnOutcome = '' | 'success' | 'cancelled' | 'error';
-
-export interface BackgroundTaskState {
- toolCallId: string;
- title: string;
- status: string;
- detail: string;
- startedAtMs: number;
-}
 
 export interface PlanEntryState {
  content: string;
@@ -98,20 +87,18 @@ export interface PermissionRequestState {
 
 export interface ChatMessageState {
  id: string;
- sender: Sender;
+ sender: ChatMessageRole;
  content: string;
+ reasoning: string;
  timestamp: Date;
  renderedHtml: string;
- backgroundTask?: BackgroundTaskState | null;
  senderName: string;
  /** Display name of the agent that produced this message (assistant only). */
  agentDisplayName: string;
  /** True for synthetic system event rows (e.g. agent switches). */
  systemEvent: boolean;
  replyToId: string;
- reactions: ReactionGroup[];
  edited: boolean;
- sequence: bigint;
  toolCalls: ToolCallState[];
  plan: PlanEntryState[];
  injectedMemories: InjectedMemoriesState | null;
@@ -679,12 +666,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  declare agentConnected: boolean;
 
  @state()
- declare poolConnected: boolean;
-
- @state()
- declare agentStarting: boolean;
-
- @state()
  declare effectiveAgentId: string;
 
  @state()
@@ -713,17 +694,21 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
  private pendingMessage: string | null = null;
  private readonly messagesById = new Map<string, ChatMessageState>();
+ private readonly toolCallToMessageId = new Map<string, string>();
  private readonly pendingToolCallsByMsgId = new Map<string, ToolCallState[]>();
  private readonly pendingPlansByMsgId = new Map<string, PlanEntryState[]>();
  private readonly pendingInjectedMemoriesByMsgId = new Map<string, InjectedMemoriesState>();
+ private readonly markdownTimersByMsgId = new Map<string, ReturnType<typeof setTimeout>>();
+ private activeAssistantMsgId = '';
  private streamSubscription: AbortController | undefined;
  private statusPollTimer: ReturnType<typeof setInterval> | undefined;
- private readonly chatClient: Client<typeof ChatService>;
+ private readonly aguiClient: AGUIChatClient;
  private readonly markdownRenderer: ChatMarkdownRenderer;
  private readonly _handleVisibilityChange: () => void;
  private readonly _handleViewportChange: () => void;
  private readonly _handleGlobalKeydown: (e: KeyboardEvent) => void;
  private readonly _handleGlobalClick: () => void;
+ private readonly _handleOpenChatPanel: (e: Event) => void;
  private userHasScrolled = false;
  private _viewportFrame: number | undefined;
 
@@ -743,8 +728,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._hasRegisteredAgents = false;
   this.error = null;
   this.agentConnected = false;
-  this.poolConnected = false;
-  this.agentStarting = false;
   this.effectiveAgentId = '';
   this.effectiveAgentDisplayName = '';
   this.pendingPermission = null;
@@ -754,12 +737,13 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this._uploadingCount = 0;
   this._dragOver = false;
   this._hasDraftText = false;
-  this.chatClient = createClient(ChatService, getGrpcWebTransport());
+  this.aguiClient = new AGUIChatClient();
   this.markdownRenderer = new ChatMarkdownRenderer();
   this._handleVisibilityChange = this.handleVisibilityChange.bind(this);
   this._handleViewportChange = this.handleViewportChange.bind(this);
   this._handleGlobalKeydown = this.handleGlobalKeydown.bind(this);
   this._handleGlobalClick = this._closeAttachMenu.bind(this);
+  this._handleOpenChatPanel = this.handleOpenChatPanelEvent.bind(this);
 
   // Read localStorage flag; actual open deferred to connectedCallback
   try {
@@ -777,6 +761,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   document.addEventListener('visibilitychange', this._handleVisibilityChange);
   document.addEventListener('keydown', this._handleGlobalKeydown);
   document.addEventListener('click', this._handleGlobalClick);
+  window.addEventListener(OPEN_CHAT_PANEL_EVENT, this._handleOpenChatPanel);
   const viewport = window.visualViewport;
   viewport?.addEventListener('resize', this._handleViewportChange);
   viewport?.addEventListener('scroll', this._handleViewportChange);
@@ -795,10 +780,12 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   document.removeEventListener('visibilitychange', this._handleVisibilityChange);
   document.removeEventListener('keydown', this._handleGlobalKeydown);
   document.removeEventListener('click', this._handleGlobalClick);
+  window.removeEventListener(OPEN_CHAT_PANEL_EVENT, this._handleOpenChatPanel);
   const viewport = window.visualViewport;
   viewport?.removeEventListener('resize', this._handleViewportChange);
   viewport?.removeEventListener('scroll', this._handleViewportChange);
   this.cancelPendingViewportSync();
+  this.clearMarkdownTimers();
   revokePreviews(this._pendingAttachments);
   this.stopStream();
   if (this.statusPollTimer) {
@@ -813,18 +800,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   if (changedProperties.has('page')) {
    const oldPage = changedProperties.get('page');
    if (oldPage !== undefined && oldPage !== this.page) {
-    // Navigating between pages or setting the page after initial render:
-    // reset messages and restart the stream if the panel has ever been opened.
-    // On true initial render (oldPage === undefined), openDrawer() handles starting
-    // the stream when the panel is restored open; otherwise the stream starts the
-    // first time the panel is opened.
     this.stopStream();
-    this.messages = [];
-    this.messagesById.clear();
-    this.pendingToolCallsByMsgId.clear();
-    this.pendingPlansByMsgId.clear();
-    this.pendingInjectedMemoriesByMsgId.clear();
-    this.lastTurnOutcome = '';
+    this.clearVisibleChat();
     this._hasRegisteredAgents = false;
     if (this.page && this._panelEverOpened) {
      void this.startStream();
@@ -844,7 +821,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private get _chatAvailable(): boolean {
-  return this.poolConnected || this.agentConnected;
+  return this.agentConnected;
  }
 
  private _renderFab() {
@@ -865,15 +842,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private _renderDisconnectedBanner() {
-  if (this.agentStarting) {
-   return html`<div class="status-banner reconnecting">Starting assistant...</div>`;
-  }
   if (!this._chatAvailable) {
    const disconnectedText = this.persona ? this.persona + ' is not connected' : 'Not connected';
    return html`<div class="status-banner disconnected">${disconnectedText}</div>`;
-  }
-  if (this.poolConnected && !this.agentConnected && !this.agentStarting) {
-   return html`<div class="status-banner">Send a message to start</div>`;
   }
   if (this.streamState === 'disconnected' && this.error) {
    return html`<div class="status-banner disconnected">${this.error.message}</div>`;
@@ -959,11 +930,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
                     .systemEvent=${msg.systemEvent}
                     .agentDisplayName=${msg.agentDisplayName}
                     .content=${msg.content}
+                    .reasoning=${msg.reasoning}
                     .renderedHtml=${msg.renderedHtml}
                     ?edited=${msg.edited}
                     reply-to-id=${msg.replyToId}
-                    .reactions=${msg.reactions}
-                    .backgroundTask=${msg.backgroundTask}
                     .toolCalls=${msg.toolCalls}
                     .plan=${msg.plan}
                     .injectedMemories=${msg.injectedMemories}
@@ -1250,12 +1220,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
   private async _handleStopClick() {
    try {
-    const request = create(CancelAgentPromptRequestSchema, {
-     page: this.page,
-    });
-    await this.chatClient.cancelAgentPrompt(request);
+    await this.aguiClient.cancelThread(this.page);
     this.waitingForAssistant = false;
     this.turnActive = false;
+    this.pendingPermission = null;
     this.lastTurnOutcome = 'cancelled';
    } catch (err) {
     this.error = err instanceof Error ? err : new Error(String(err));
@@ -1291,10 +1259,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
  private async _handleClearClick() {
   try {
-   const request = create(ClearChatRequestSchema, {
-    page: this.page,
-   });
-   await this.chatClient.clearChat(request);
+   await this.aguiClient.clearThread(this.page);
    this.clearVisibleChat();
   } catch (err) {
    this.error = err instanceof Error ? err : new Error(String(err));
@@ -1345,15 +1310,15 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     `;
  }
 
- private setPermissionRequest(request: ChatPermissionRequest): void {
+ private setPermissionFromInterrupt(interrupt: AGUIInterrupt): void {
   this.pendingPermission = {
-   requestId: request.requestId,
-   title: request.title,
-   description: request.description,
-   options: request.options.map((opt) => ({
+   requestId: interrupt.id,
+   title: interrupt.reason || 'Permission requested',
+   description: interrupt.message || '',
+   options: (interrupt.options ?? []).map((opt) => ({
     optionId: opt.optionId,
     label: opt.label,
-    description: opt.description,
+    description: opt.description ?? '',
    })),
   };
  }
@@ -1364,11 +1329,7 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.pendingPermission = null;
 
   try {
-   const request = create(RespondToPermissionRequestSchema, {
-    requestId,
-    selectedOptionId: optionId,
-   });
-   await this.chatClient.respondToPermission(request);
+   await this.aguiClient.resumeInterrupt(this.page, requestId, optionId || 'cancelled');
   } catch (err) {
    this.error = err instanceof Error ? err : new Error(String(err));
   }
@@ -1572,23 +1533,16 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.turnActive = true;
 
   try {
-   const request = create(SendChatMessageRequestSchema, {
-    page: this.page,
-    content,
-   });
-   await this.chatClient.sendMessage(request);
+   await this.aguiClient.sendMessage(this.page, content);
    revokePreviews(sentAttachments);
    this.pendingMessage = null;
   } catch (err) {
-   if (err instanceof ConnectError && err.code === Code.Unavailable) {
-    // Instance may be starting — queue message for auto-retry
+   if (err instanceof AGUIHttpError && err.statusCode === 503) {
     this.pendingMessage = content;
-    // Restore attachments so the user can retry
     this._pendingAttachments = sentAttachments;
     this.error = null;
    } else {
     this.error = err instanceof Error ? err : new Error(String(err));
-    // Restore attachments so the user can retry
     this._pendingAttachments = sentAttachments;
    }
    this.waitingForAssistant = false;
@@ -1605,35 +1559,34 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   }
  }
 
+ private handleOpenChatPanelEvent(e: Event): void {
+  const detail = e instanceof CustomEvent && isRecord(e.detail) ? e.detail : null;
+  const targetPage = typeof detail?.['page'] === 'string' ? detail['page'] : '';
+  if (targetPage && this.page && targetPage !== this.page) {
+   return;
+  }
+  e.preventDefault();
+  if (!this.drawerOpen) {
+   this.openDrawer();
+  }
+ }
+
  private async pollChatStatus(): Promise<void> {
+  if (!this.page) return;
   try {
-   const request = create(GetChatStatusRequestSchema, {
-    page: this.page,
-   });
-   const response = await this.chatClient.getChatStatus(request);
+   const response = await this.aguiClient.getThreadStatus(this.page);
    const wasConnected = this.agentConnected;
-   const wasStarting = this.agentStarting;
    this.agentConnected = response.connected;
-   this.poolConnected = response.poolConnected;
-   this.agentStarting = response.starting;
-   this.effectiveAgentId = response.effectiveAgentId;
-   this.effectiveAgentDisplayName = response.effectiveAgentDisplayName;
+   this.effectiveAgentId = response.agentId ?? '';
+   this.effectiveAgentDisplayName = response.agentDisplayName ?? '';
 
-   // Adjust poll rate based on state
-   this.adjustPollRate();
-
-   // If agent just connected and we have a pending message, auto-send it
    if (!wasConnected && response.connected && this.pendingMessage) {
     const content = this.pendingMessage;
     this.pendingMessage = null;
     this.waitingForAssistant = true;
     this.turnActive = true;
     try {
-     const sendRequest = create(SendChatMessageRequestSchema, {
-      page: this.page,
-      content,
-     });
-     await this.chatClient.sendMessage(sendRequest);
+     await this.aguiClient.sendMessage(this.page, content);
     } catch (err) {
      this.pendingMessage = content;
      this.error = err instanceof Error ? err : new Error(String(err));
@@ -1642,32 +1595,14 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
     }
    }
 
-   // If agent just connected and panel was open, re-focus input
    if (!wasConnected && response.connected && this.drawerOpen) {
     this.focusInput();
    }
-
-   // Clear starting state message when no longer starting
-   if (wasStarting && !response.starting) {
-    this.error = null;
-   }
   } catch {
    this.agentConnected = false;
-   this.poolConnected = false;
-   this.agentStarting = false;
    this.effectiveAgentId = '';
    this.effectiveAgentDisplayName = '';
   }
- }
-
- private adjustPollRate(): void {
-  const desiredIntervalMs = this.agentStarting ? STATUS_POLL_STARTING_MS : STATUS_POLL_INTERVAL_MS;
-
-  // Only restart the timer if the interval needs to change
-  if (this.statusPollTimer) {
-   clearInterval(this.statusPollTimer);
-  }
-  this.statusPollTimer = setInterval(() => this.pollChatStatus(), desiredIntervalMs);
  }
 
  private resizePanel(): void {
@@ -1776,12 +1711,11 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   signal: AbortSignal,
   onResetDelay: () => void,
  ): Promise<void> {
-  const request = create(SubscribeChatRequestSchema, { page: this.page });
   this.streamState = 'connected';
   this.error = null;
 
-  for await (const event of this.chatClient.subscribeChat(request, { signal })) {
-   await this.handleChatEvent(event);
+  for await (const event of this.aguiClient.subscribeThreadEvents(this.page, signal)) {
+   await this.handleAGUIEvent(event);
    onResetDelay();
   }
  }
@@ -1793,8 +1727,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  ): Promise<number> {
   this.streamState = 'reconnecting';
   this.error = err instanceof Error ? err : new Error(String(err));
-  await this.waitForReconnectDelay(signal, reconnectDelayMs);
-  return Math.min(reconnectDelayMs * 2, MAX_RECONNECT_DELAY_MS);
+  const jitteredDelayMs = this.aguiClient.jitteredReconnectDelayMs(reconnectDelayMs);
+  await this.waitForReconnectDelay(signal, jitteredDelayMs);
+  return this.aguiClient.nextReconnectDelayMs(reconnectDelayMs, MAX_RECONNECT_DELAY_MS);
  }
 
  private stopStream(): void {
@@ -1805,127 +1740,446 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   }
  }
 
- private async handleChatEvent(event: ChatEvent): Promise<void> {
-  switch (event.event.case) {
-   case 'newMessage':
-    await this.addMessage(event.event.value);
+ private clearMarkdownTimers(): void {
+  for (const timer of this.markdownTimersByMsgId.values()) {
+   clearTimeout(timer);
+  }
+  this.markdownTimersByMsgId.clear();
+ }
+
+ private async handleAGUIEvent(event: AGUIEvent): Promise<void> {
+  switch (event.type) {
+   case 'MESSAGES_SNAPSHOT':
+    await this.applyMessagesSnapshot(event);
     break;
-   case 'edit':
-    await this.editMessage(event.event.value.messageId, event.event.value.newContent, event.event.value.streaming);
+   case 'RUN_STARTED':
+    this.turnActive = true;
+    this.waitingForAssistant = true;
+    this.lastTurnOutcome = '';
+    this.error = null;
     break;
-   case 'toolCall':
-    await this.updateToolCall(
-     event.event.value.messageId,
-     event.event.value.toolCallId,
-     event.event.value.title,
-     event.event.value.status,
-     event.event.value.kind,
-     event.event.value.detail,
-     event.event.value.arguments,
-     event.event.value.result,
-     event.event.value.errorMessage,
-    );
+   case 'RUN_FINISHED':
+    await this.handleRunFinished(event.status ?? 'success', event.interrupts);
     break;
-   case 'plan':
-    this.updatePlan(
-     event.event.value.messageId,
-     event.event.value.entries.map((e) => ({
-      content: e.content,
-      status: e.status,
-      priority: e.priority,
-     })),
-    );
+   case 'RUN_ERROR':
+    this.waitingForAssistant = false;
+    this.turnActive = false;
+    this.pendingPermission = null;
+    this.lastTurnOutcome = 'error';
+    this.error = new Error(event.message || 'Agent turn failed');
     break;
-   case 'backgroundTask':
-    this.updateBackgroundTask(
-     event.event.value.messageId,
-     event.event.value.toolCallId,
-     event.event.value.title,
-     event.event.value.status,
-     event.event.value.detail,
-     Number(event.event.value.startedAtMs),
-    );
+   case 'TEXT_MESSAGE_START':
+    this.handleTextMessageStart(event);
     break;
-   case 'reaction':
-    this.addReaction(
-     event.event.value.messageId,
-     event.event.value.emoji,
-     event.event.value.reactor,
-    );
+   case 'TEXT_MESSAGE_CONTENT':
+   case 'TEXT_MESSAGE_CHUNK':
+    await this.handleTextMessageDelta(event.messageId, event.delta);
     break;
-   case 'permissionRequest':
-    this.setPermissionRequest(event.event.value);
+   case 'TEXT_MESSAGE_END':
+    await this.flushMessageMarkdown(event.messageId);
     break;
-   case 'turnStatus':
-    this.turnActive = event.event.value.active;
-    if (event.event.value.active) {
-     this.lastTurnOutcome = '';
-    } else {
-     // Turn finished: also clear the first-token "thinking" indicator.
-     this.waitingForAssistant = false;
-     this.lastTurnOutcome = normalizeTurnOutcome(event.event.value.outcome);
-    }
+   case 'REASONING_START':
+   case 'REASONING_MESSAGE_START':
+    this.ensureAssistantMessage(event.messageId);
+    this.waitingForAssistant = false;
     break;
-   case 'chatCleared':
-    this.clearVisibleChat();
+   case 'REASONING_MESSAGE_CONTENT':
+   case 'REASONING_MESSAGE_CHUNK':
+    await this.handleReasoningDelta(event.messageId, event.delta);
     break;
-   case 'agentChanged':
-    this.handleAgentChanged(event.event.value);
+   case 'TOOL_CALL_START':
+    await this.handleToolCallStart(event);
     break;
-   case 'injectedMemories': {
-    const payload = event.event.value;
-    const memoriesState: InjectedMemoriesState = {
-     query: payload.query,
-     chunks: payload.chunks.map((ch) => ({
-      rank: ch.rank,
-      identifier: ch.identifier,
-      title: ch.title,
-      score: ch.score,
-      chunkText: ch.chunkText,
-      headingPath: [...ch.headingPath],
-      headingSlug: ch.headingSlug,
-      chunkOrdinal: ch.chunkOrdinal,
-      chunkCount: ch.chunkCount,
-     })),
-     isError: payload.isError,
-     error: payload.error,
-    };
-    if (payload.indexReady !== undefined) {
-     memoriesState.indexReady = payload.indexReady;
-    }
-    this.updateInjectedMemories(payload.messageId, memoriesState);
+   case 'TOOL_CALL_ARGS':
+    this.handleToolCallArgs(event.toolCallId, event.delta);
     break;
+   case 'TOOL_CALL_RESULT':
+    await this.handleToolCallResult(event);
+    break;
+   case 'ACTIVITY_SNAPSHOT':
+    this.handleActivitySnapshot(event);
+    break;
+   case 'CUSTOM':
+    this.handleCustomEvent(event);
+    break;
+   default:
+    break;
+  }
+ }
+
+ private async handleRunFinished(status: string, interrupts?: AGUIInterrupt[]): Promise<void> {
+  if (this.activeAssistantMsgId) {
+   await this.flushMessageMarkdown(this.activeAssistantMsgId);
+  }
+  this.waitingForAssistant = false;
+
+  if (status === 'interrupt' && interrupts && interrupts.length > 0) {
+   this.turnActive = true;
+   this.setPermissionFromInterrupt(interrupts[0]!);
+   return;
+  }
+
+  this.turnActive = false;
+  this.pendingPermission = null;
+  this.lastTurnOutcome = normalizeTurnOutcome(status);
+ }
+
+ private async applyMessagesSnapshot(event: AGUIMessagesSnapshotEvent): Promise<void> {
+  this.clearMarkdownTimers();
+  this.messagesById.clear();
+  this.toolCallToMessageId.clear();
+
+  const nextMessages: ChatMessageState[] = await Promise.all(
+   event.messages.map((snap) => this.snapshotToMessageState(snap)),
+  );
+
+  for (const msg of nextMessages) {
+   this.messagesById.set(msg.id, msg);
+   for (const tc of msg.toolCalls) {
+    this.toolCallToMessageId.set(tc.toolCallId, msg.id);
+   }
+   if (msg.sender === 'assistant') {
+    this.activeAssistantMsgId = msg.id;
+   }
+  }
+
+  this.messages = nextMessages;
+  await this.updateComplete;
+  if (!this.userHasScrolled) {
+   this.scrollToBottom();
+  }
+ }
+
+ private async snapshotToMessageState(snap: AGUISnapshotMessage): Promise<ChatMessageState> {
+  const role = normalizeRole(snap.role);
+  const systemEvent = Boolean(snap.systemEvent);
+  const content = systemEvent
+   ? formatAgentSwitchText(snap.agentId || snap.content, snap.agentDisplayName || '', snap.name || '')
+   : snap.content;
+
+  let renderedHtml = '';
+  const visibleContent = content.replaceAll('\u200B', '').trim();
+  if (role === 'assistant' && !systemEvent && visibleContent !== '') {
+   try {
+    renderedHtml = await this.markdownRenderer.renderMarkdown(content, this.page);
+   } catch {
+    // Fall back to raw content on render failure
+   }
+  }
+
+  const bufferedToolCalls = this.pendingToolCallsByMsgId.get(snap.id) ?? [];
+  this.pendingToolCallsByMsgId.delete(snap.id);
+  const bufferedPlan = this.pendingPlansByMsgId.get(snap.id) ?? [];
+  this.pendingPlansByMsgId.delete(snap.id);
+  const bufferedMemories = this.pendingInjectedMemoriesByMsgId.get(snap.id) ?? null;
+  this.pendingInjectedMemoriesByMsgId.delete(snap.id);
+
+  let toolCalls: ToolCallState[] = (snap.toolCalls ?? []).map((tc) => ({
+   toolCallId: tc.id,
+   title: tc.function?.name || tc.id,
+   status: tc.status || 'completed',
+   kind: tc.kind || '',
+   detail: tc.detail || '',
+   ...(tc.function?.arguments ? { arguments: tc.function.arguments } : {}),
+   ...(tc.result ? { result: tc.result } : {}),
+   ...(tc.errorMessage ? { errorMessage: tc.errorMessage } : {}),
+   startedAtMs: tc.startedAtMs ?? 0,
+   completedAtMs: tc.completedAtMs ?? null,
+  }));
+  for (const buffered of bufferedToolCalls) {
+   toolCalls = this.upsertToolCallList(toolCalls, buffered);
+  }
+
+  const fallbackSenderName = role === 'assistant' && !systemEvent ? this.persona : '';
+  return {
+   id: snap.id,
+   sender: role,
+   content,
+   reasoning: snap.reasoning ?? '',
+   renderedHtml,
+   timestamp: snap.timestamp ? new Date(snap.timestamp) : new Date(),
+   senderName: systemEvent ? '' : (snap.name || fallbackSenderName),
+   agentDisplayName: systemEvent ? '' : (snap.agentDisplayName ?? ''),
+   systemEvent,
+   replyToId: snap.replyToId ?? '',
+   edited: Boolean(snap.edited),
+   toolCalls,
+   plan: bufferedPlan,
+   injectedMemories: bufferedMemories,
+  };
+ }
+
+ private handleTextMessageStart(event: AGUITextMessageStartEvent): void {
+  const role = normalizeRole(event.role);
+  if (role === 'assistant') {
+   this.waitingForAssistant = false;
+   this.activeAssistantMsgId = event.messageId;
+  }
+
+  const existing = this.messagesById.get(event.messageId);
+  if (existing) {
+   if (event.agentDisplayName) existing.agentDisplayName = event.agentDisplayName;
+   if (event.replyToId) existing.replyToId = event.replyToId;
+   if (event.name) existing.senderName = event.name;
+   this.messages = [...this.messages];
+   return;
+  }
+
+  const msg = this.createAndRegisterMessage(
+   event.messageId,
+   role,
+   event.name || (role === 'assistant' ? this.persona : ''),
+   event.agentDisplayName ?? '',
+   event.replyToId ?? '',
+   event.timestamp,
+  );
+  if (msg.sender === 'user') {
+   void this.updateComplete.then(() => {
+    if (!this.userHasScrolled) this.scrollToBottom();
+   });
+  }
+ }
+
+ private ensureAssistantMessage(messageId: string): ChatMessageState {
+  const existing = this.messagesById.get(messageId);
+  if (existing) {
+   this.activeAssistantMsgId = messageId;
+   return existing;
+  }
+  this.activeAssistantMsgId = messageId;
+  return this.createAndRegisterMessage(
+   messageId,
+   'assistant',
+   this.persona,
+   this.effectiveAgentDisplayName,
+   '',
+  );
+ }
+
+ private createAndRegisterMessage(
+  id: string,
+  sender: ChatMessageRole,
+  senderName: string,
+  agentDisplayName: string,
+  replyToId: string,
+  timestampMs?: number,
+ ): ChatMessageState {
+  const bufferedToolCalls = this.pendingToolCallsByMsgId.get(id) ?? [];
+  this.pendingToolCallsByMsgId.delete(id);
+  const bufferedPlan = this.pendingPlansByMsgId.get(id) ?? [];
+  this.pendingPlansByMsgId.delete(id);
+  const bufferedMemories = this.pendingInjectedMemoriesByMsgId.get(id) ?? null;
+  this.pendingInjectedMemoriesByMsgId.delete(id);
+
+  const msgState: ChatMessageState = {
+   id,
+   sender,
+   content: '',
+   reasoning: '',
+   renderedHtml: '',
+   timestamp: timestampMs ? new Date(timestampMs) : new Date(),
+   senderName,
+   agentDisplayName,
+   systemEvent: false,
+   replyToId,
+   edited: false,
+   toolCalls: bufferedToolCalls,
+   plan: bufferedPlan,
+   injectedMemories: bufferedMemories,
+  };
+  this.messagesById.set(id, msgState);
+  for (const tc of bufferedToolCalls) {
+   this.toolCallToMessageId.set(tc.toolCallId, id);
+  }
+  this.messages = [...this.messages, msgState];
+  return msgState;
+ }
+
+ private async handleTextMessageDelta(messageId: string, delta: string): Promise<void> {
+  if (!delta) return;
+  let msg = this.messagesById.get(messageId);
+  if (!msg) {
+   msg = this.ensureAssistantMessage(messageId);
+   this.waitingForAssistant = false;
+  }
+  msg.content += delta;
+  this.messages = [...this.messages];
+
+  if (msg.sender === 'assistant') {
+   this.scheduleMessageMarkdownRender(messageId);
+  }
+
+  if (!this.userHasScrolled) {
+   await this.updateComplete;
+   this.scrollToBottom();
+  }
+ }
+
+ private scheduleMessageMarkdownRender(messageId: string): void {
+  if (this.markdownTimersByMsgId.has(messageId)) return;
+  const timer = setTimeout(() => {
+   this.markdownTimersByMsgId.delete(messageId);
+   void this.flushMessageMarkdown(messageId);
+  }, STREAM_MARKDOWN_DEBOUNCE_MS);
+  this.markdownTimersByMsgId.set(messageId, timer);
+ }
+
+ private async flushMessageMarkdown(messageId: string): Promise<void> {
+  const pendingTimer = this.markdownTimersByMsgId.get(messageId);
+  if (pendingTimer !== undefined) {
+   clearTimeout(pendingTimer);
+   this.markdownTimersByMsgId.delete(messageId);
+  }
+
+  const msg = this.messagesById.get(messageId);
+  if (!msg || msg.sender !== 'assistant') return;
+
+  const contentSnapshot = msg.content;
+  const visibleContent = contentSnapshot.replaceAll('\u200B', '').trim();
+  if (visibleContent === '') return;
+
+  try {
+   const renderedHtml = await this.markdownRenderer.renderMarkdown(contentSnapshot, this.page);
+   const current = this.messagesById.get(messageId);
+   if (!current) return;
+   current.renderedHtml = renderedHtml;
+   this.messages = [...this.messages];
+   if (!this.userHasScrolled) {
+    await this.updateComplete;
+    this.scrollToBottom();
+   }
+  } catch {
+   // Fall back to raw content on render failure
+  }
+ }
+
+ private async handleReasoningDelta(messageId: string, delta: string): Promise<void> {
+  if (!delta) return;
+  const msg = this.ensureAssistantMessage(messageId);
+  this.waitingForAssistant = false;
+  msg.reasoning += delta;
+  this.messages = [...this.messages];
+
+  if (!this.userHasScrolled) {
+   await this.updateComplete;
+   this.scrollToBottom();
+  }
+ }
+
+ private async handleToolCallStart(event: AGUIToolCallStartEvent): Promise<void> {
+  const messageId = event.parentMessageId || this.activeAssistantMsgId;
+  if (!messageId) return;
+  this.ensureAssistantMessage(messageId);
+  this.waitingForAssistant = false;
+  this.toolCallToMessageId.set(event.toolCallId, messageId);
+  await this.updateToolCall(
+   messageId,
+   event.toolCallId,
+   event.toolCallName,
+   'running',
+   '',
+   '',
+   '',
+   '',
+   '',
+   event.timestamp || Date.now(),
+  );
+ }
+
+ private handleToolCallArgs(toolCallId: string, delta: string): void {
+  if (!delta) return;
+  const messageId = this.toolCallToMessageId.get(toolCallId);
+  if (!messageId) return;
+  const msg = this.messagesById.get(messageId);
+  if (!msg) return;
+  const existing = msg.toolCalls.find((tc) => tc.toolCallId === toolCallId);
+  if (!existing) return;
+  existing.arguments = (existing.arguments ?? '') + delta;
+  msg.toolCalls = [...msg.toolCalls];
+  this.messages = [...this.messages];
+ }
+
+ private async handleToolCallResult(event: AGUIToolCallResultEvent): Promise<void> {
+  const messageId = event.messageId || this.toolCallToMessageId.get(event.toolCallId) || this.activeAssistantMsgId;
+  if (!messageId) return;
+  const status = event.isError ? 'failed' : 'completed';
+  await this.updateToolCall(
+   messageId,
+   event.toolCallId,
+   '',
+   status,
+   '',
+   '',
+   '',
+   event.isError ? '' : event.content,
+   event.isError ? event.content : '',
+   0,
+   event.timestamp || Date.now(),
+  );
+ }
+
+ private handleActivitySnapshot(event: AGUIActivitySnapshotEvent): void {
+  if (event.activityType === 'memories_injected') {
+   const parsed = parseInjectedMemoriesActivity(event.content);
+   if (parsed) {
+    this.ensureAssistantMessage(event.messageId);
+    this.updateInjectedMemories(event.messageId, parsed);
+   }
+   return;
+  }
+  if (event.activityType === 'PLAN') {
+   const entries = parsePlanActivity(event.content);
+   if (entries) {
+    this.updatePlan(event.messageId, entries);
    }
   }
  }
 
- private handleAgentChanged(changed: ChatAgentChanged): void {
-  const text = changed.switchedBy
-   ? `${changed.switchedBy} switched the agent to ${changed.agentDisplayName || changed.agentId}`
-   : `Agent switched to ${changed.agentDisplayName || changed.agentId}`;
+ private handleCustomEvent(event: AGUICustomEvent): void {
+  if (event.name === 'chat_cleared') {
+   this.clearVisibleChat();
+   return;
+  }
+  if (event.name === 'interrupt_resolved') {
+   const val = isRecord(event.value) ? event.value : null;
+   const resolvedId = typeof val?.['interruptId'] === 'string' ? val['interruptId'] : '';
+   if (!resolvedId || this.pendingPermission?.requestId === resolvedId) {
+    this.pendingPermission = null;
+   }
+   return;
+  }
+  if (event.name === 'agent_changed') {
+   const val = isRecord(event.value) ? event.value : {};
+   const agentId = typeof val['agentId'] === 'string' ? val['agentId'] : '';
+   const agentDisplayName = typeof val['agentDisplayName'] === 'string' ? val['agentDisplayName'] : '';
+   const switchedBy = typeof val['switchedBy'] === 'string' ? val['switchedBy'] : '';
+   this.handleAgentChanged(agentId, agentDisplayName, switchedBy);
+  }
+ }
+
+ private handleAgentChanged(agentId: string, agentDisplayName: string, switchedBy: string): void {
+  const text = formatAgentSwitchText(agentId, agentDisplayName, switchedBy);
   this.messages = [
    ...this.messages,
    {
     id: `agent-change-${crypto.randomUUID()}`,
-    sender: Sender.SENDER_UNSPECIFIED,
+    sender: 'system',
     content: text,
+    reasoning: '',
     renderedHtml: '',
     timestamp: new Date(),
     senderName: '',
     agentDisplayName: '',
     systemEvent: true,
     replyToId: '',
-    reactions: [],
     edited: false,
-    sequence: BigInt(this.messages.length),
     toolCalls: [],
     plan: [],
     injectedMemories: null,
    },
   ];
-  // Track the new effective agent immediately (the poll will confirm later).
-  this.effectiveAgentId = changed.agentId;
-  this.effectiveAgentDisplayName = changed.agentDisplayName;
+  this.effectiveAgentId = agentId;
+  this.effectiveAgentDisplayName = agentDisplayName;
   this.refreshAgentSelector();
  }
 
@@ -1935,11 +2189,14 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
  }
 
  private clearVisibleChat(): void {
+  this.clearMarkdownTimers();
   this.messages = [];
   this.messagesById.clear();
+  this.toolCallToMessageId.clear();
   this.pendingToolCallsByMsgId.clear();
   this.pendingPlansByMsgId.clear();
   this.pendingInjectedMemoriesByMsgId.clear();
+  this.activeAssistantMsgId = '';
   this.waitingForAssistant = false;
   this.turnActive = false;
   this.lastTurnOutcome = '';
@@ -1947,125 +2204,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   this.pendingMessage = null;
  }
 
- private async addMessage(msg: ChatMessage): Promise<void> {
-  const visibleContent = msg.content.replaceAll('\u200B', '').trim();
-  let renderedHtml = '';
-  if (msg.sender === Sender.ASSISTANT && visibleContent !== '') {
-   try {
-    renderedHtml = await this.markdownRenderer.renderMarkdown(msg.content, this.page);
-   } catch {
-    // Fall back to raw content on render failure
-   }
-   this.waitingForAssistant = false;
-  } else if (msg.sender === Sender.ASSISTANT) {
-   this.waitingForAssistant = false;
-  }
-
-  const timestamp = msg.timestamp ? new Date(Number(msg.timestamp.seconds) * 1000) : new Date();
-  const fallbackSenderName = msg.sender === Sender.ASSISTANT ? this.persona : '';
-  const senderName = msg.senderName || fallbackSenderName;
-
-  const bufferedToolCalls = this.pendingToolCallsByMsgId.get(msg.id) ?? [];
-  if (bufferedToolCalls.length > 0) {
-   this.pendingToolCallsByMsgId.delete(msg.id);
-  }
-  const bufferedPlan = this.pendingPlansByMsgId.get(msg.id) ?? [];
-  if (bufferedPlan.length > 0) {
-   this.pendingPlansByMsgId.delete(msg.id);
-  }
-  const bufferedMemories = this.pendingInjectedMemoriesByMsgId.get(msg.id) ?? null;
-  if (bufferedMemories !== null) {
-   this.pendingInjectedMemoriesByMsgId.delete(msg.id);
-  }
-
-  const existing = this.messagesById.get(msg.id);
-  if (existing) {
-   // Update in-place for duplicate (replay) messages while preserving
-   // already-attached tool calls, plans, and background task state.
-   let mergedToolCalls = existing.toolCalls;
-   for (const tc of bufferedToolCalls) {
-    mergedToolCalls = this.upsertToolCallList(mergedToolCalls, tc);
-   }
-   Object.assign(existing, {
-    sender: msg.sender,
-    content: msg.content,
-    renderedHtml,
-    timestamp,
-    senderName,
-    agentDisplayName: msg.agentDisplayName,
-    replyToId: msg.replyToId,
-    reactions: groupReactions(msg.reactions),
-    sequence: msg.sequence,
-    toolCalls: mergedToolCalls,
-    plan: bufferedPlan.length > 0 ? bufferedPlan : existing.plan,
-    injectedMemories: bufferedMemories ?? existing.injectedMemories,
-   });
-   this.messages = [...this.messages]; // trigger re-render
-  } else {
-   const msgState: ChatMessageState = {
-    id: msg.id,
-    sender: msg.sender,
-    content: msg.content,
-    renderedHtml,
-    timestamp,
-    senderName,
-    agentDisplayName: msg.agentDisplayName,
-    systemEvent: false,
-    replyToId: msg.replyToId,
-    backgroundTask: null,
-    reactions: groupReactions(msg.reactions),
-    edited: false,
-    sequence: msg.sequence,
-    toolCalls: bufferedToolCalls,
-    plan: bufferedPlan,
-    injectedMemories: bufferedMemories,
-   };
-   this.messagesById.set(msg.id, msgState);
-   this.messages = [...this.messages, msgState];
-  }
-
-  await this.updateComplete;
-  if (!this.userHasScrolled) {
-   this.scrollToBottom();
-  }
- }
-
- private async editMessage(messageId: string, newContent: string, streaming = false): Promise<void> {
-  const msg = this.messagesById.get(messageId);
-  if (!msg) return;
-
-  const visibleContent = newContent.replaceAll('\u200B', '').trim();
-  let renderedHtml = '';
-  if (msg.sender === Sender.ASSISTANT && visibleContent !== '') {
-   try {
-    renderedHtml = await this.markdownRenderer.renderMarkdown(newContent, this.page);
-   } catch {
-    // Fall back to raw content
-   }
-  }
-
-  // Update both content and renderedHtml before triggering re-render
-  // to avoid a race where the template shows raw content (with escaped HTML)
-  // before renderedHtml is ready.
-  msg.content = newContent;
-  msg.renderedHtml = renderedHtml;
-  if (!streaming) {
-   msg.edited = true;
-  }
-  this.messages = [...this.messages]; // trigger re-render
-
-  // Auto-scroll during streaming if user hasn't scrolled up
-  if (streaming && !this.userHasScrolled) {
-   await this.updateComplete;
-   this.scrollToBottom();
-  }
- }
-
  private upsertToolCallList(list: ToolCallState[], incoming: ToolCallState): ToolCallState[] {
   const isTerminal = incoming.status === 'completed' || incoming.status === 'failed';
   const existing = list.find((tc) => tc.toolCallId === incoming.toolCallId);
   if (existing) {
-   // ACP tool-call updates are partial: preserve earlier non-empty fields.
    existing.title = incoming.title || existing.title;
    existing.status = incoming.status || existing.status;
    existing.kind = incoming.kind || existing.kind;
@@ -2073,8 +2215,11 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    if (incoming.arguments) existing.arguments = incoming.arguments;
    if (incoming.result) existing.result = incoming.result;
    if (incoming.errorMessage) existing.errorMessage = incoming.errorMessage;
+   if (incoming.startedAtMs > 0 && existing.startedAtMs === 0) {
+    existing.startedAtMs = incoming.startedAtMs;
+   }
    if (isTerminal && existing.completedAtMs === null) {
-    existing.completedAtMs = Date.now();
+    existing.completedAtMs = incoming.completedAtMs ?? Date.now();
    }
    return [...list];
   }
@@ -2091,6 +2236,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   toolArgs = '',
   result = '',
   errorMessage = '',
+  startedAtMs = Date.now(),
+  completedAtMs: number | null = null,
  ): Promise<void> {
   const isTerminal = status === 'completed' || status === 'failed';
   const entry: ToolCallState = {
@@ -2099,8 +2246,8 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    status,
    kind,
    detail,
-   startedAtMs: Date.now(),
-   completedAtMs: isTerminal ? Date.now() : null,
+   startedAtMs,
+   completedAtMs: isTerminal ? (completedAtMs ?? Date.now()) : null,
   };
   if (toolArgs) entry.arguments = toolArgs;
   if (result) entry.result = result;
@@ -2108,7 +2255,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
   const msg = this.messagesById.get(messageId);
   if (!msg) {
-   // Buffer tool calls that arrive while addMessage is still awaiting renderMarkdown.
    const buffered = this.pendingToolCallsByMsgId.get(messageId) ?? [];
    this.pendingToolCallsByMsgId.set(messageId, this.upsertToolCallList(buffered, entry));
    return;
@@ -2121,14 +2267,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    await this.updateComplete;
    this.scrollToBottom();
   }
- }
-
- private updateBackgroundTask(messageId: string, toolCallId: string, title: string, status: string, detail: string, startedAtMs: number): void {
-  const msg = this.messagesById.get(messageId);
-  if (!msg) return;
-
-  msg.backgroundTask = { toolCallId, title, status, detail, startedAtMs };
-  this.messages = [...this.messages];
  }
 
  private updatePlan(messageId: string, entries: PlanEntryState[]): void {
@@ -2149,21 +2287,6 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
   }
   msg.injectedMemories = memories;
   this.messages = [...this.messages];
- }
-
- private addReaction(messageId: string, emoji: string, reactor: string): void {
-  const msg = this.messagesById.get(messageId);
-  if (!msg) return;
-
-  const existing = msg.reactions.find((r) => r.emoji === emoji);
-  if (existing) {
-   existing.reactors.push(reactor);
-   existing.count = existing.reactors.length;
-   msg.reactions = [...msg.reactions]; // new reference so Lit detects the change
-  } else {
-   msg.reactions = [...msg.reactions, { emoji, reactors: [reactor], count: 1 }];
-  }
-  this.messages = [...this.messages]; // trigger re-render
  }
 
  private scrollToBottom(): void {
@@ -2304,21 +2427,66 @@ function normalizeTurnOutcome(outcome: string): TurnOutcome {
  }
 }
 
-function groupReactions(reactions: Reaction[]): ReactionGroup[] {
- const groups = new Map<string, string[]>();
- for (const r of reactions) {
-  const existing = groups.get(r.emoji);
-  if (existing) {
-   existing.push(r.reactor);
-  } else {
-   groups.set(r.emoji, [r.reactor]);
-  }
+function normalizeRole(role: string): ChatMessageRole {
+ if (role === 'user') return 'user';
+ if (role === 'system') return 'system';
+ return 'assistant';
+}
+
+function formatAgentSwitchText(agentId: string, agentDisplayName: string, switchedBy: string): string {
+ const target = agentDisplayName || agentId;
+ return switchedBy ? `${switchedBy} switched the agent to ${target}` : `Agent switched to ${target}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+ return typeof value === 'object' && value !== null;
+}
+
+function parseInjectedMemoriesActivity(content: unknown): InjectedMemoriesState | null {
+ if (!isRecord(content)) return null;
+ const rawChunks = Array.isArray(content['chunks']) ? content['chunks'] : [];
+ const chunks: InjectedMemoryChunkState[] = [];
+ for (const item of rawChunks) {
+  if (!isRecord(item)) continue;
+  const headingPath = Array.isArray(item['headingPath'])
+   ? item['headingPath'].filter((h): h is string => typeof h === 'string')
+   : [];
+  chunks.push({
+   rank: typeof item['rank'] === 'number' ? item['rank'] : chunks.length + 1,
+   identifier: typeof item['identifier'] === 'string' ? item['identifier'] : '',
+   title: typeof item['title'] === 'string' ? item['title'] : '',
+   score: typeof item['score'] === 'number' ? item['score'] : 0,
+   chunkText: typeof item['chunkText'] === 'string' ? item['chunkText'] : '',
+   headingPath,
+   headingSlug: typeof item['headingSlug'] === 'string' ? item['headingSlug'] : '',
+   chunkOrdinal: typeof item['chunkOrdinal'] === 'number' ? item['chunkOrdinal'] : 0,
+   chunkCount: typeof item['chunkCount'] === 'number' ? item['chunkCount'] : 0,
+  });
  }
- return Array.from(groups.entries()).map(([emoji, reactors]) => ({
-  emoji,
-  reactors,
-  count: reactors.length,
- }));
+ const out: InjectedMemoriesState = {
+  query: typeof content['query'] === 'string' ? content['query'] : '',
+  chunks,
+  isError: Boolean(content['isError']),
+  error: typeof content['error'] === 'string' ? content['error'] : '',
+ };
+ if (typeof content['indexReady'] === 'boolean') {
+  out.indexReady = content['indexReady'];
+ }
+ return out;
+}
+
+function parsePlanActivity(content: unknown): PlanEntryState[] | null {
+ if (!isRecord(content) || !Array.isArray(content['entries'])) return null;
+ const entries: PlanEntryState[] = [];
+ for (const item of content['entries']) {
+  if (!isRecord(item)) continue;
+  entries.push({
+   content: typeof item['content'] === 'string' ? item['content'] : '',
+   status: typeof item['status'] === 'string' ? item['status'] : 'pending',
+   priority: typeof item['priority'] === 'string' ? item['priority'] : '',
+  });
+ }
+ return entries;
 }
 
 customElements.define('page-chat-panel', PageChatPanel);

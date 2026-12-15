@@ -146,11 +146,11 @@ test.describe('Chat Panel', () => {
 
   test.describe('Chat stream deferral', () => {
 
-    test('should NOT make SubscribeChat requests on page load (panel closed)', async ({ page }) => {
-      // Install route handler before navigating to detect any unexpected SubscribeChat calls
-      let subscribeChatCallCount = 0;
-      await page.route('**/*SubscribeChat*', (route) => {
-        subscribeChatCallCount++;
+    test('should NOT open /api/agui/threads/.../events on page load (panel closed)', async ({ page }) => {
+      // Install route handler before navigating to detect any unexpected SSE stream opens
+      let eventsStreamCallCount = 0;
+      await page.route('**/api/agui/threads/*/events', (route) => {
+        eventsStreamCallCount++;
         void route.continue().catch(() => {});
       });
 
@@ -158,30 +158,30 @@ test.describe('Chat Panel', () => {
 
       // Poll briefly to ensure no requests have been made
       await expect
-        .poll(() => subscribeChatCallCount, { timeout: 2000 })
+        .poll(() => eventsStreamCallCount, { timeout: 2000 })
         .toBe(0);
     });
 
-    test('should make a SubscribeChat request when panel is opened for the first time', async ({ page }) => {
+    test('should open /api/agui/threads/home/events when panel is opened for the first time', async ({ page }) => {
       await navigateAndWait(page);
 
-      // Confirm no SubscribeChat requests before opening
-      let subscribeChatCallCount = 0;
+      // Confirm no AG-UI thread stream requests before opening
+      let eventsStreamCallCount = 0;
       page.on('request', (request) => {
-        if (request.url().includes('SubscribeChat')) subscribeChatCallCount++;
+        if (request.url().includes('/api/agui/threads/home/events')) eventsStreamCallCount++;
       });
 
       // Opening the panel should trigger startStream()
       const requestPromise = page.waitForRequest(
-        (req) => req.url().includes('SubscribeChat'),
+        (req) => req.url().includes('/api/agui/threads/home/events'),
         { timeout: REQUEST_TIMEOUT_MS },
       );
       await openChatPanel(page);
 
-      // Wait for the SubscribeChat request to be made
+      // Wait for the AG-UI events stream request to be made
       await requestPromise;
 
-      expect(subscribeChatCallCount).toBeGreaterThan(0);
+      expect(eventsStreamCallCount).toBeGreaterThan(0);
     });
   });
 
@@ -237,13 +237,16 @@ test.describe('Chat Panel', () => {
       await expect(composerInput).toHaveText('Hello, how can you help me?');
     });
 
-    test('should attempt to send a message when send button is clicked', async ({ page }) => {
-      const sendMessageRequests: string[] = [];
+    test('should attempt to send a message via POST /api/agui/run when send button is clicked', async ({ page }) => {
+      const runPayloads: string[] = [];
 
-      page.on('request', (request) => {
-        if (request.url().includes('/api.v1.ChatService/SendMessage')) {
-          sendMessageRequests.push(request.url());
-        }
+      await page.route('**/api/agui/run', (route) => {
+        runPayloads.push(route.request().postData() ?? '');
+        void route.fulfill({
+          status: 202,
+          contentType: 'application/json',
+          body: JSON.stringify({ threadId: 'home', runId: 'run-send-1' }),
+        });
       });
 
       await openChatPanel(page);
@@ -255,9 +258,9 @@ test.describe('Chat Panel', () => {
       await expect(composerInput).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await composerInput.fill('Hello!');
 
-      // Wait for the SendMessage request when the button is clicked
+      // Wait for POST /api/agui/run when the button is clicked
       const requestPromise = page.waitForRequest(
-        (req) => req.url().includes('/api.v1.ChatService/SendMessage'),
+        (req) => req.url().includes('/api/agui/run') && req.method() === 'POST',
         { timeout: REQUEST_TIMEOUT_MS },
       );
 
@@ -266,7 +269,9 @@ test.describe('Chat Panel', () => {
 
       await requestPromise;
 
-      expect(sendMessageRequests.length).toBeGreaterThan(0);
+      expect(runPayloads.length).toBeGreaterThan(0);
+      expect(runPayloads[0]).toContain('"threadId":"home"');
+      expect(runPayloads[0]).toContain('Hello!');
     });
 
     test('should show empty state message when no messages exist', async ({ page }) => {
@@ -283,134 +288,142 @@ test.describe('Chat Panel', () => {
     const testPage = 'home';
 
     test.beforeEach(async ({ page }) => {
-      await page.request.post('/api.v1.ChatService/ClearChat', {
-        data: { page: testPage },
-      });
+      await page.request.delete(`/api/agui/threads/${testPage}`);
       await navigateAndWait(page);
     });
 
     test.afterEach(async ({ page }) => {
-      await page.request.post('/api.v1.ChatService/ClearChat', {
-        data: { page: testPage },
-      });
+      await page.request.delete(`/api/agui/threads/${testPage}`);
     });
 
     test('should stream, expand, and replay harness-injected memories (hits and zero-hit) while keeping model SemanticSearch as an ordinary tool pill', async ({ page }) => {
-      const subscribeReady = page.waitForRequest(
-        (req) => req.url().includes('SubscribeChat'),
-        { timeout: REQUEST_TIMEOUT_MS },
-      );
-      await openChatPanel(page);
-      await subscribeReady;
+      const msg1Id = 'agui-msg-1';
+      const msg2Id = 'agui-msg-2';
+      const msg3Id = 'agui-msg-3';
 
       const longChunk =
         'AA and AAA alkaline batteries live in the kitchen junk drawer next to the flashlight. ' +
         'Rechargeable NiMH cells and the smart charger are kept in the top organizer bin so they are easy to grab during a power outage.';
 
-      // Turn 1: assistant turn with thinking, harness-injected memories (2 chunks),
-      // a model-initiated SemanticSearch tool call, and a regular ReadPage tool call.
-      const reply1Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
-        data: {
-          page: testPage,
-          content:
-            '<details><summary>Thinking...</summary>\n\nChecking household storage notes.\n\n</details>\n\n' +
-            'AA and AAA batteries are in the **kitchen junk drawer**, and spare 9V batteries are in **bin B3** in the garage.',
-        },
-      });
-      expect(reply1Resp.ok()).toBe(true);
-      const reply1Body = (await reply1Resp.json()) as { messageId: string };
-      const msg1Id = reply1Body.messageId;
+      const turn1Memories = {
+        query: 'where are spare batteries stored',
+        indexReady: true,
+        isError: false,
+        error: '',
+        chunks: [
+          {
+            rank: 1,
+            identifier: 'household_batteries',
+            title: 'Household Batteries',
+            score: 14.874,
+            chunkText: longChunk,
+            headingPath: ['Storage', 'Batteries'],
+            headingSlug: 'batteries',
+            chunkOrdinal: 0,
+            chunkCount: 2,
+          },
+          {
+            rank: 2,
+            identifier: 'garage_organizer',
+            title: 'Garage Organizer',
+            score: 11.612,
+            chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
+            headingPath: ['Garage', 'West Shelf'],
+            headingSlug: 'west-shelf',
+            chunkOrdinal: 1,
+            chunkCount: 3,
+          },
+        ],
+      };
 
-      await page.request.post('/api.v1.ChatService/SendToolCallNotification', {
-        data: {
-          page: testPage,
-          messageId: msg1Id,
-          toolCallId: 'tc-sem-model-1',
-          title: 'mcp',
-          status: 'completed',
-          kind: 'other',
-          detail: 'wiki_api_v1_SearchService_SemanticSearch',
-        },
-      });
-      await page.request.post('/api.v1.ChatService/SendToolCallNotification', {
-        data: {
-          page: testPage,
-          messageId: msg1Id,
-          toolCallId: 'tc-read-1',
-          title: 'ReadPage',
-          status: 'completed',
-          kind: 'read',
-          detail: 'household_batteries',
-        },
-      });
+      const turn2Memories = {
+        query: 'obscure topic with no hits',
+        indexReady: true,
+        isError: false,
+        error: '',
+        chunks: [],
+      };
 
-      const mem1Resp = await page.request.post('/api.v1.ChatService/SendInjectedMemoriesNotification', {
-        data: {
-          page: testPage,
-          messageId: msg1Id,
-          query: 'where are spare batteries stored',
-          indexReady: true,
-          chunks: [
+      const encodeSSE = (events: unknown[]): string =>
+        events.map((evt) => `data: ${JSON.stringify(evt)}\n\n`).join('');
+
+      const liveStreamBody = encodeSSE([
+        { type: 'MESSAGES_SNAPSHOT', messages: [] },
+        // Turn 1: live streaming with ACTIVITY_SNAPSHOT memories_injected, REASONING, TOOL_CALL, TEXT_MESSAGE
+        { type: 'RUN_STARTED', threadId: testPage, runId: 'run-1' },
+        { type: 'ACTIVITY_SNAPSHOT', messageId: msg1Id, activityType: 'memories_injected', replace: true, content: turn1Memories },
+        { type: 'REASONING_MESSAGE_START', messageId: msg1Id, role: 'reasoning' },
+        { type: 'REASONING_MESSAGE_CONTENT', messageId: msg1Id, delta: 'Checking household storage notes.' },
+        { type: 'TOOL_CALL_START', parentMessageId: msg1Id, toolCallId: 'tc-sem-model-1', toolCallName: 'wiki_api_v1_SearchService_SemanticSearch', timestamp: 1700000001000 },
+        { type: 'TOOL_CALL_RESULT', messageId: msg1Id, toolCallId: 'tc-sem-model-1', content: '[]', timestamp: 1700000001500 },
+        { type: 'TOOL_CALL_START', parentMessageId: msg1Id, toolCallId: 'tc-read-1', toolCallName: 'ReadPage', timestamp: 1700000002000 },
+        { type: 'TOOL_CALL_RESULT', messageId: msg1Id, toolCallId: 'tc-read-1', content: 'ok', timestamp: 1700000002500 },
+        { type: 'TEXT_MESSAGE_START', messageId: msg1Id, role: 'assistant' },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: msg1Id, delta: 'AA and AAA batteries are in the **kitchen junk drawer**, and spare 9V batteries are in **bin B3** in the garage.' },
+        { type: 'TEXT_MESSAGE_END', messageId: msg1Id },
+        { type: 'RUN_FINISHED', threadId: testPage, runId: 'run-1', status: 'success' },
+        // Turn 2: zero-hit memories
+        { type: 'RUN_STARTED', threadId: testPage, runId: 'run-2' },
+        { type: 'ACTIVITY_SNAPSHOT', messageId: msg2Id, activityType: 'memories_injected', replace: true, content: turn2Memories },
+        { type: 'TEXT_MESSAGE_START', messageId: msg2Id, role: 'assistant' },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: msg2Id, delta: 'I found no prior wiki notes on that topic.' },
+        { type: 'TEXT_MESSAGE_END', messageId: msg2Id },
+        { type: 'RUN_FINISHED', threadId: testPage, runId: 'run-2', status: 'success' },
+        // Turn 3: no injected memories
+        { type: 'RUN_STARTED', threadId: testPage, runId: 'run-3' },
+        { type: 'TEXT_MESSAGE_START', messageId: msg3Id, role: 'assistant' },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: msg3Id, delta: 'Sure thing, let me know if you need anything else.' },
+        { type: 'TEXT_MESSAGE_END', messageId: msg3Id },
+        { type: 'RUN_FINISHED', threadId: testPage, runId: 'run-3', status: 'success' },
+      ]);
+
+      const replaySnapshotBody = encodeSSE([
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
             {
-              rank: 1,
-              identifier: 'household_batteries',
-              title: 'Household Batteries',
-              score: 14.874,
-              chunkText: longChunk,
-              headingPath: ['Storage', 'Batteries'],
-              headingSlug: 'batteries',
-              chunkOrdinal: 0,
-              chunkCount: 2,
+              id: msg1Id,
+              role: 'assistant',
+              content: 'AA and AAA batteries are in the **kitchen junk drawer**, and spare 9V batteries are in **bin B3** in the garage.',
+              reasoning: 'Checking household storage notes.',
+              toolCalls: [
+                { id: 'tc-sem-model-1', type: 'function', function: { name: 'wiki_api_v1_SearchService_SemanticSearch', arguments: '' }, status: 'completed', startedAtMs: 1700000001000, completedAtMs: 1700000001500 },
+                { id: 'tc-read-1', type: 'function', function: { name: 'ReadPage', arguments: '' }, status: 'completed', startedAtMs: 1700000002000, completedAtMs: 1700000002500 },
+              ],
             },
             {
-              rank: 2,
-              identifier: 'garage_organizer',
-              title: 'Garage Organizer',
-              score: 11.612,
-              chunkText: 'Spare 9V batteries for smoke detectors and CR2032 coin cells are stored in bin B3 on the west wall shelf.',
-              headingPath: ['Garage', 'West Shelf'],
-              headingSlug: 'west-shelf',
-              chunkOrdinal: 1,
-              chunkCount: 3,
+              id: msg2Id,
+              role: 'assistant',
+              content: 'I found no prior wiki notes on that topic.',
+            },
+            {
+              id: msg3Id,
+              role: 'assistant',
+              content: 'Sure thing, let me know if you need anything else.',
             },
           ],
         },
-      });
-      expect(mem1Resp.ok()).toBe(true);
+        { type: 'ACTIVITY_SNAPSHOT', messageId: msg1Id, activityType: 'memories_injected', replace: true, content: turn1Memories },
+        { type: 'ACTIVITY_SNAPSHOT', messageId: msg2Id, activityType: 'memories_injected', replace: true, content: turn2Memories },
+      ]);
 
-      // Turn 2: pre-inference search ran with 0 results — must show "Memories (0 results)"
-      // so users can distinguish a zero-hit search from no injection.
-      const reply2Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
-        data: {
-          page: testPage,
-          content: 'I found no prior wiki notes on that topic.',
-        },
+      let streamRequestCount = 0;
+      await page.route(`**/api/agui/threads/${testPage}/events`, (route) => {
+        streamRequestCount++;
+        const body = streamRequestCount === 1 ? liveStreamBody : replaySnapshotBody;
+        void route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+          body,
+        });
       });
-      expect(reply2Resp.ok()).toBe(true);
-      const reply2Body = (await reply2Resp.json()) as { messageId: string };
-      const msg2Id = reply2Body.messageId;
 
-      const mem2Resp = await page.request.post('/api.v1.ChatService/SendInjectedMemoriesNotification', {
-        data: {
-          page: testPage,
-          messageId: msg2Id,
-          query: 'obscure topic with no hits',
-          indexReady: true,
-          chunks: [],
-        },
-      });
-      expect(mem2Resp.ok()).toBe(true);
-
-      // Turn 3: assistant turn with no InjectedMemories event — must render nothing.
-      const reply3Resp = await page.request.post('/api.v1.ChatService/SendChatReply', {
-        data: {
-          page: testPage,
-          content: 'Sure thing, let me know if you need anything else.',
-        },
-      });
-      expect(reply3Resp.ok()).toBe(true);
-      const reply3Body = (await reply3Resp.json()) as { messageId: string };
-      const msg3Id = reply3Body.messageId;
+      const subscribeReady = page.waitForRequest(
+        (req) => req.url().includes(`/api/agui/threads/${testPage}/events`),
+        { timeout: REQUEST_TIMEOUT_MS },
+      );
+      await openChatPanel(page);
+      await subscribeReady;
 
       const bubble1 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg1Id}"]`);
       const bubble2 = page.locator(`page-chat-panel chat-message-bubble[message-id="${msg2Id}"]`);
@@ -424,6 +437,10 @@ test.describe('Chat Panel', () => {
       await expect(disclosure1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
       await expect(disclosure1).not.toHaveAttribute('open', '');
       await expect(disclosure1.locator('.memories-label')).toContainText('Memories (2 injected)');
+
+      // Reasoning channel renders from AG-UI REASONING_MESSAGE_CONTENT directly (no <details> HTML hack).
+      await expect(bubble1.locator('.reasoning-channel')).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(bubble1.locator('.reasoning-body')).toContainText('Checking household storage notes.');
 
       // Model-initiated SemanticSearch stays visible as an ordinary tool pill alongside ReadPage.
       await expect(bubble1.locator('.tool-call-pill')).toHaveCount(2);
@@ -451,7 +468,7 @@ test.describe('Chat Panel', () => {
       await expect(disclosure1.locator('.memory-score').nth(0)).toHaveText('score 14.874');
       await expect(disclosure1.locator('.memory-chunk').nth(0)).toHaveText(longChunk);
 
-      // Reload the page to confirm chatbuffer replay restores both hits and zero-hit disclosures.
+      // Reload the page to confirm AG-UI MESSAGES_SNAPSHOT + ACTIVITY_SNAPSHOT replay restores both disclosures.
       await page.reload();
       await expect(page.locator('#rendered')).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
       await expect(page.locator('page-chat-panel .panel.open')).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
