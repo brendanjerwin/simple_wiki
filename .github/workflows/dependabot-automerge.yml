@@ -65,9 +65,11 @@ name: Dependabot Auto-Merge
 # the job below are the effective enforcement.
 #
 # Strict up-to-date holds on both mechanisms and neither has a merge queue, so
-# GitHub auto-merge cannot refresh a head branch: armed PRs strand at BEHIND
-# whenever `main` advances. dependabot-branch-update.yml exists to repair that
-# state on every push to `main`; do not delete it while auto-merge is armed.
+# GitHub auto-merge cannot refresh a head branch: armed PRs flip to BEHIND
+# whenever `main` advances. Dependabot's own `rebase-strategy: auto` usually
+# heals that (#1655 and #1657 self-rebased and merged unattended on
+# 2026-12-15). dependabot-branch-update.yml is the fallback for when that
+# rebase lags or is disabled; do not delete it while auto-merge is armed.
 
 on:
  pull_request_target:

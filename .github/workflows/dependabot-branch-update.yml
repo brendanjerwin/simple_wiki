@@ -2,21 +2,27 @@ name: Dependabot Branch Update
 
 # WHY THIS WORKFLOW EXISTS
 #
-# GitHub's auto-merge (once armed on a Dependabot PR) never updates the head
-# branch. It waits for the PR to become mergeable on its own, and it does not
-# ask Dependabot to rebase. But `main` is protected by a ruleset whose
-# strict_required_status_checks_policy is true (and by classic branch
-# protection whose strict flag is also true), and there is no merge queue for
-# either mechanism. So the moment `main` advances, every armed Dependabot PR
-# flips to BEHIND and stays there forever: armed, green, and unmergeable.
+# `main` is protected by a ruleset whose strict_required_status_checks_policy
+# is true (and by classic branch protection whose strict flag is also true),
+# and neither mechanism has a merge queue. GitHub's auto-merge, once armed,
+# waits for a PR to become mergeable on its own and never refreshes a head
+# branch, so the moment `main` advances every armed PR flips to BEHIND.
 #
-# This job closes that gap. On every push to `main` it asks the GitHub API to
-# update the branch of each armed, BEHIND Dependabot PR, which re-runs the
-# required checks against the new base so auto-merge can finally land the PR.
+# Dependabot usually heals that by itself: its default `rebase-strategy: auto`
+# rebases a bump when the base moves. Measured 2026-12-15 — #1655 (grpc) and
+# #1657 (mcp-go) sat BEHIND and then self-rebased and auto-merged minutes
+# apart, with no human and no workflow touching them.
 #
-# Deliberate scope: only PRs whose autoMergeRequest is set are updated. Unarmed
-# Dependabot PRs are waiting on a human by policy, and updating them would burn
-# a full CI matrix for a merge nobody has asked for yet.
+# This job is the fallback for the windows where that rebase lags (Dependabot
+# rebases at a bounded rate) or is disabled, and it is the only thing that
+# acts when the base advances while a bump is armed and idle. On every push to
+# `main` it asks the GitHub API to update the branch of each armed, BEHIND
+# Dependabot PR so the required checks re-run against the new base.
+#
+# Deliberate scope: only PRs whose autoMergeRequest is set are updated, and
+# only Dependabot-authored PRs. Unarmed bumps wait for a human by policy, and a
+# human PR is updated on request — silently merging `main` into someone's open
+# branch is not this job's call.
 #
 # Safety: this workflow executes no PR-controlled code. It checks out nothing,
 # never runs a script from a head branch, and touches only PR metadata through
@@ -43,6 +49,11 @@ jobs:
       - name: Update armed Dependabot PRs that fell behind main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # This job checks out nothing, so `gh` has no git remote to infer the
+          # repository from and dies with "fatal: not a git repository". Pin it:
+          # the first push run of this workflow (22:19Z, c9d28ca6) failed exactly
+          # there, before the loop, with every PR left untouched.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
