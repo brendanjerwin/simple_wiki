@@ -592,8 +592,10 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 		})
 
 		It("should replay partial content and RUN_STARTED to a tab that reloads mid-turn", func() {
-			firstChunkSent := make(chan struct{})
 			releaseSecondChunk := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseSecondChunk) }) }
+
 			backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var in agui.RunAgentInput
 				_ = json.NewDecoder(r.Body).Decode(&in)
@@ -601,13 +603,15 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 				sse, _ := agui.NewSSEWriter(w)
 				_ = sse.WriteEvent(agui.TextMessageStartEvent{Type: agui.EventTypeTextMessageStart, MessageID: "m1", Role: agui.RoleAssistant})
 				_ = sse.WriteEvent(agui.TextMessageContentEvent{Type: agui.EventTypeTextMessageContent, MessageID: "m1", Delta: "Hello "})
-				close(firstChunkSent)
 				<-releaseSecondChunk
 				_ = sse.WriteEvent(agui.TextMessageContentEvent{Type: agui.EventTypeTextMessageContent, MessageID: "m1", Delta: "world!"})
 				_ = sse.WriteEvent(agui.TextMessageEndEvent{Type: agui.EventTypeTextMessageEnd, MessageID: "m1"})
 				_ = sse.WriteEvent(agui.RunFinishedEvent{Type: agui.EventTypeRunFinished, ThreadID: in.ThreadID, RunID: in.RunID, Status: agui.RunStatusSuccess})
 			}))
+			// Register Close BEFORE release so LIFO DeferCleanup unblocks the
+			// backend handler before waiting for backendSrv.Close().
 			DeferCleanup(backendSrv.Close)
+			DeferCleanup(release)
 
 			reg := server.NewAgentRegistry()
 			reg.SetDirectAGUIAgents([]server.AGUIEndpointSpec{
@@ -618,6 +622,15 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			hubSrv := httptest.NewServer(endpoints)
 			DeferCleanup(hubSrv.Close)
 
+			// Connect an initial live tab so we can synchronize deterministically on
+			// the room hub recording and fanning out the first assistant chunk before
+			// the reloaded tab subscribes.
+			liveCtx, cancelLive := context.WithCancel(context.Background())
+			DeferCleanup(cancelLive)
+			liveCh, closeLive := startSSESubscriber(liveCtx, hubSrv.Client(), hubSrv.URL+"/api/agui/threads/midturn/events")
+			DeferCleanup(closeLive)
+			_ = collectEventsUntil(liveCh, agui.EventTypeMessagesSnapshot, 2*time.Second)
+
 			req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, hubSrv.URL+"/api/agui/run",
 				strings.NewReader(`{"threadId":"midturn","messages":[{"role":"user","content":"say hello"}]}`))
 			req.Header.Set("Accept", "application/json")
@@ -625,11 +638,22 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			Expect(err).NotTo(HaveOccurred())
 			_ = resp.Body.Close()
 
-			Eventually(firstChunkSent, 3*time.Second).Should(BeClosed())
-			// Wait briefly for room state to record the first delta before joining.
-			Eventually(func() bool {
-				return hub.ThreadStatus("midturn").Running
-			}, 2*time.Second).Should(BeTrue())
+			// Wait for the assistant's first delta ("Hello "), skipping the user
+			// message echo ("say hello").
+			waitDeadline := time.NewTimer(3 * time.Second)
+			defer waitDeadline.Stop()
+			gotFirstAssistantDelta := false
+			for !gotFirstAssistantDelta {
+				select {
+				case evt, ok := <-liveCh:
+					Expect(ok).To(BeTrue())
+					if evt.Type == agui.EventTypeTextMessageContent && evt.StringField("delta") == "Hello " {
+						gotFirstAssistantDelta = true
+					}
+				case <-waitDeadline.C:
+					Fail("timed out waiting for first assistant delta on live tab")
+				}
+			}
 
 			subCtx, cancelSub := context.WithCancel(context.Background())
 			DeferCleanup(cancelSub)
@@ -639,9 +663,10 @@ var _ = Describe("RoomHub and RoomEndpoints", func() {
 			initial := collectEventsUntil(reloadedCh, agui.EventTypeRunStarted, 2*time.Second)
 			Expect(initial).To(HaveLen(2))
 			Expect(initial[0].Type).To(Equal(agui.EventTypeMessagesSnapshot))
+			Expect(string(initial[0].Fields["messages"])).To(ContainSubstring("Hello "))
 			Expect(initial[1].Type).To(Equal(agui.EventTypeRunStarted))
 
-			close(releaseSecondChunk)
+			release()
 			rest := collectEventsUntil(reloadedCh, agui.EventTypeRunFinished, 3*time.Second)
 			var tailText string
 			for _, evt := range rest {
