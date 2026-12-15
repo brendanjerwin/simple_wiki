@@ -52,6 +52,17 @@ updates:
         versions: ["7.x", "8.x"]
       - dependency-name: "@types/node"
         versions: ["27.x"]
+      # eslint 8.x -> 10.x is a genuine migration, not a version-only bump:
+      # ESLint >=9 dropped `.eslintrc.*` support and defaults to
+      # eslint.config.*, while static/js still ships a legacy .eslintrc.js
+      # (tsconfig-backed type-aware parsing, @typescript-eslint v8 presets,
+      # eslint-plugin-lit, eslint-plugin-storybook, the in-repo
+      # eslint-plugin-local with two custom rules, plus test/story overrides).
+      # Measured blocker on PR #1662 head 4845c6d6, Frontend run 49572531160
+      # job 152641661252: "ESLint couldn't find an eslint.config.* file."
+      # Remove this rule once the flat-config migration lands (issue #1671).
+      - dependency-name: "eslint"
+        versions: ["10.x"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
