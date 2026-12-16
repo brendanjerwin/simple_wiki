@@ -53,11 +53,13 @@ func (f *fakeScheduledTurnDispatcher) Complete(req *apiv1.CompleteScheduledTurnR
 type fakeScheduledTurnsStream struct {
 	grpc.ServerStream
 
-	mu       sync.Mutex
-	sent     []*apiv1.ScheduledTurnRequest
-	sendErr  error
-	ctx      context.Context
-	cancelFn context.CancelFunc
+	mu               sync.Mutex
+	sent             []*apiv1.ScheduledTurnRequest
+	sendErr          error
+	sendHeaderErr    error
+	sendHeaderCalled bool
+	ctx              context.Context
+	cancelFn         context.CancelFunc
 }
 
 func newFakeScheduledTurnsStream() *fakeScheduledTurnsStream {
@@ -93,11 +95,16 @@ func (s *fakeScheduledTurnsStream) SentMessages() []*apiv1.ScheduledTurnRequest 
 	return out
 }
 
-func (*fakeScheduledTurnsStream) SetHeader(metadata.MD) error  { return nil }
-func (*fakeScheduledTurnsStream) SendHeader(metadata.MD) error { return nil }
-func (*fakeScheduledTurnsStream) SetTrailer(metadata.MD)       {}
-func (*fakeScheduledTurnsStream) SendMsg(any) error            { return nil }
-func (*fakeScheduledTurnsStream) RecvMsg(any) error            { return nil }
+func (*fakeScheduledTurnsStream) SetHeader(metadata.MD) error { return nil }
+func (s *fakeScheduledTurnsStream) SendHeader(metadata.MD) error {
+	s.mu.Lock()
+	s.sendHeaderCalled = true
+	s.mu.Unlock()
+	return s.sendHeaderErr
+}
+func (*fakeScheduledTurnsStream) SetTrailer(metadata.MD) {}
+func (*fakeScheduledTurnsStream) SendMsg(any) error      { return nil }
+func (*fakeScheduledTurnsStream) RecvMsg(any) error      { return nil }
 
 var _ = Describe("ScheduledTurnService", func() {
 	var server *v1.Server
@@ -288,6 +295,33 @@ var _ = Describe("ScheduledTurnService", func() {
 				case <-time.After(time.Second):
 					Fail("SubscribeScheduledTurns did not return after context cancellation")
 				}
+			})
+		})
+
+		When("SendHeader fails", func() {
+			var (
+				fake *fakeScheduledTurnDispatcher
+				err  error
+			)
+
+			BeforeEach(func() {
+				ch := make(chan *apiv1.ScheduledTurnRequest)
+				fake = &fakeScheduledTurnDispatcher{subscribeCh: ch}
+				server = mustNewServer(nil, nil, nil).WithScheduledTurnDispatcher(fake)
+				stream.sendHeaderErr = errors.New("scheduled header failed")
+				err = server.SubscribeScheduledTurns(req, stream)
+			})
+
+			It("should invoke SendHeader", func() {
+				Expect(stream.sendHeaderCalled).To(BeTrue())
+			})
+
+			It("should propagate the SendHeader error", func() {
+				Expect(err).To(MatchError("scheduled header failed"))
+			})
+
+			It("should unsubscribe cleanly on SendHeader failure", func() {
+				Expect(fake.unsubscribed).To(BeTrue())
 			})
 		})
 	})

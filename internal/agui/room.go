@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -113,6 +114,7 @@ type pendingRoomInterrupt struct {
 	agentDisplayName string
 	endpoint         string
 	bearerToken      string
+	isPool           bool
 }
 
 type roomSubscriber struct {
@@ -132,6 +134,7 @@ type pageRoom struct {
 	activeRunID       string
 	runTail           chan struct{}
 	runCancels        map[string]context.CancelFunc
+	poolCancelFlags   map[string]*atomic.Bool
 	pendingInterrupts map[string]*pendingRoomInterrupt
 	pendingOrder      []string
 
@@ -152,6 +155,7 @@ type RoomHub struct {
 	binder   PageAgentBinder
 	runner   OutboundRunner
 	harness  *TurnHarness
+	pool     PoolChatBridge
 }
 
 // NewRoomHub constructs a RoomHub wired to an agent endpoint resolver, optional
@@ -194,6 +198,7 @@ type resolvedRoomAgent struct {
 	endpoint    string
 	displayName string
 	bearerToken string
+	isPool      bool
 }
 
 func (h *RoomHub) hasMatchingPendingInterrupt(page string, resume []agui.ResumeEntry) bool {
@@ -214,26 +219,25 @@ func (h *RoomHub) hasMatchingPendingInterrupt(page string, resume []agui.ResumeE
 }
 
 func (h *RoomHub) resolveAgentForPage(page string) (resolvedRoomAgent, bool) {
-	if h.resolver == nil {
-		return resolvedRoomAgent{}, false
-	}
-	var agentID string
+	var boundID string
 	if h.binder != nil {
-		agentID = strings.TrimSpace(h.binder.BoundAgentID(page))
+		boundID = strings.TrimSpace(h.binder.BoundAgentID(page))
 	}
-	if agentID == "" {
+	agentID := boundID
+	if agentID == "" && h.resolver != nil {
 		agentID = h.resolver.DefaultAgentID()
 	}
-	endpoint, displayName, bearerToken, ok := h.resolver.ResolveDirectAGUIEndpoint(agentID)
-	if !ok {
-		return resolvedRoomAgent{}, false
+	if h.resolver != nil && agentID != "" {
+		if endpoint, displayName, bearerToken, ok := h.resolver.ResolveDirectAGUIEndpoint(agentID); ok {
+			return resolvedRoomAgent{
+				agentID:     agentID,
+				endpoint:    endpoint,
+				displayName: displayName,
+				bearerToken: bearerToken,
+			}, true
+		}
 	}
-	return resolvedRoomAgent{
-		agentID:     agentID,
-		endpoint:    endpoint,
-		displayName: displayName,
-		bearerToken: bearerToken,
-	}, true
+	return h.resolvePoolOrFallbackDirectAgent(page, boundID, agentID)
 }
 
 func (h *RoomHub) getOrCreateRoom(page string) *pageRoom {
@@ -250,6 +254,7 @@ func (h *RoomHub) getOrCreateRoom(page string) *pageRoom {
 			messages:          make([]*storedRoomMessage, 0, 16),
 			lastAccess:        now,
 			runCancels:        make(map[string]context.CancelFunc),
+			poolCancelFlags:   make(map[string]*atomic.Bool),
 			pendingInterrupts: make(map[string]*pendingRoomInterrupt),
 			subscribers:       make(map[uint64]*roomSubscriber),
 		}
@@ -479,13 +484,35 @@ func (h *RoomHub) launchRun(
 	}
 
 	room := h.getOrCreateRoom(page)
+	return h.enqueueAndStartTurn(ctx, room, page, runID, userMsg, senderName, resolved, onSubscribe), nil
+}
+
+func (h *RoomHub) enqueueAndStartTurn(
+	ctx context.Context,
+	room *pageRoom,
+	page string,
+	runID string,
+	userMsg agui.Message,
+	senderName string,
+	resolved resolvedRoomAgent,
+	onSubscribe runSubscribeHook,
+) *StartRunResult {
 	userMsgID := strings.TrimSpace(userMsg.ID)
 	if userMsgID == "" {
 		userMsgID = uuid.NewString()
 	}
 	assistantMsgID := uuid.NewString()
 
-	runCtx, cancelRun := context.WithCancel(ctx)
+	baseCtx := ctx
+	var poolCancelSent *atomic.Bool
+	if resolved.isPool {
+		// Keep pool turns alive across permission interrupts even after a
+		// single-run SSE POST /api/agui/run finishes on RUN_FINISHED(interrupt),
+		// so a subsequent resume POST can unblock the waiting pool permission.
+		baseCtx = context.WithoutCancel(ctx)
+		poolCancelSent = &atomic.Bool{}
+	}
+	runCtx, cancelRun := context.WithCancel(baseCtx)
 	myDone := make(chan struct{})
 
 	room.mu.Lock()
@@ -493,6 +520,9 @@ func (h *RoomHub) launchRun(
 	prevTail := room.runTail
 	room.runTail = myDone
 	room.runCancels[runID] = cancelRun
+	if poolCancelSent != nil {
+		room.poolCancelFlags[runID] = poolCancelSent
+	}
 	if onSubscribe != nil {
 		onSubscribe(room, runID, cancelRun)
 	}
@@ -511,6 +541,8 @@ func (h *RoomHub) launchRun(
 		agentDisplayName: resolved.displayName,
 		endpoint:         resolved.endpoint,
 		bearerToken:      resolved.bearerToken,
+		isPool:           resolved.isPool,
+		poolCancelSent:   poolCancelSent,
 		prevTail:         prevTail,
 		myDone:           myDone,
 		cancelRun:        cancelRun,
@@ -522,7 +554,7 @@ func (h *RoomHub) launchRun(
 		RunID:              runID,
 		MessageID:          userMsgID,
 		AssistantMessageID: assistantMsgID,
-	}, nil
+	}
 }
 
 func (h *RoomHub) recordAndBroadcastUserMessageLocked(room *pageRoom, msgID, senderName, content string) {
@@ -587,6 +619,12 @@ func (h *RoomHub) launchResumeRun(
 			RunID:           runID,
 			AlreadyResolved: true,
 		}, nil
+	}
+
+	if matched.isPool {
+		cancelRun()
+		close(myDone)
+		return h.resumePoolInterruptLocked(room, page, matched, matchedEntries, onSubscribe)
 	}
 
 	prevTail := room.runTail
@@ -661,6 +699,7 @@ func subscribeRunLocked(room *pageRoom, runID string, cancelRun context.CancelFu
 
 	out := make(chan any, roomSubscriberBufferSize)
 	done := make(chan struct{})
+	var endedOnInterrupt atomic.Bool
 	go func() {
 		defer close(out)
 		for {
@@ -670,6 +709,9 @@ func subscribeRunLocked(room *pageRoom, runID string, cancelRun context.CancelFu
 			case env, ok := <-envCh:
 				if !ok {
 					return
+				}
+				if rf, isRF := env.event.(agui.RunFinishedEvent); isRF && rf.Status == agui.RunStatusInterrupt {
+					endedOnInterrupt.Store(true)
 				}
 				select {
 				case out <- env.event:
@@ -693,7 +735,7 @@ func subscribeRunLocked(room *pageRoom, runID string, cancelRun context.CancelFu
 				close(sub.ch)
 			}
 			room.mu.Unlock()
-			if cancelRun != nil {
+			if cancelRun != nil && !endedOnInterrupt.Load() {
 				cancelRun()
 			}
 		})
@@ -722,6 +764,8 @@ type turnExecutionParams struct {
 	agentDisplayName string
 	endpoint         string
 	bearerToken      string
+	isPool           bool
+	poolCancelSent   *atomic.Bool
 	prevTail         chan struct{}
 	myDone           chan struct{}
 	cancelRun        context.CancelFunc
@@ -736,6 +780,10 @@ func (h *RoomHub) executeTurn(runCtx context.Context, p turnExecutionParams) {
 	}
 
 	needContinuity, handoff := h.beginTurnLockedAndBroadcast(p)
+	if p.isPool {
+		h.executePoolTurn(runCtx, p)
+		return
+	}
 	memories := h.harness.SearchMemories(runCtx, p.userMsg.Content)
 	continuityNotes := ""
 	if needContinuity {
@@ -772,6 +820,7 @@ func (h *RoomHub) finishRoomRun(room *pageRoom, runID string, cancelRun context.
 		room.activeRunID = ""
 	}
 	delete(room.runCancels, runID)
+	delete(room.poolCancelFlags, runID)
 	room.lastAccess = h.nowFn()
 	room.mu.Unlock()
 	cancelRun()
@@ -1566,11 +1615,18 @@ func (h *RoomHub) CancelThread(page string) bool {
 	room, exists := h.rooms[page]
 	h.mu.RUnlock()
 	if !exists {
+		if h.pool != nil {
+			return h.pool.CancelPage(page)
+		}
 		return false
 	}
 
 	room.mu.Lock()
 	cancelled := len(room.runCancels) > 0 || len(room.pendingInterrupts) > 0
+	poolFlags := make([]*atomic.Bool, 0, len(room.poolCancelFlags))
+	for _, flag := range room.poolCancelFlags {
+		poolFlags = append(poolFlags, flag)
+	}
 	for _, cancelFn := range room.runCancels {
 		cancelFn()
 	}
@@ -1604,7 +1660,16 @@ func (h *RoomHub) CancelThread(page string) bool {
 	room.mu.Unlock()
 
 	for _, p := range pending {
+		if p.isPool {
+			if h.pool != nil {
+				h.pool.RespondToPermission(p.interrupt.ID, "")
+			}
+			continue
+		}
 		go h.releaseCancelledInterrupt(page, p)
+	}
+	if h.cancelPoolPageForThread(page, poolFlags) {
+		cancelled = true
 	}
 	return cancelled
 }
@@ -1645,6 +1710,9 @@ func (h *RoomHub) ClearThread(page string) {
 		},
 	})
 	room.mu.Unlock()
+	if h.pool != nil {
+		h.pool.ClearPage(page)
+	}
 }
 
 // NotifyAgentChanged implements ChatAgentChangeNotifier, recording a replayable
@@ -1712,7 +1780,7 @@ func (h *RoomHub) ThreadStatus(page string) RoomStatus {
 func (h *RoomHub) ProbeThreadStatus(ctx context.Context, page string) RoomStatus {
 	status := h.ThreadStatus(page)
 	resolved, ok := h.resolveAgentForPage(page)
-	if !ok {
+	if !ok || resolved.isPool {
 		return status
 	}
 	if err := h.runner.CheckHealth(ctx, resolved.endpoint, resolved.bearerToken); err != nil {

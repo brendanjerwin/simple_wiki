@@ -431,10 +431,12 @@ func (m *mockChatBufferManager) pageSubscriberCount(page string) int {
 
 // mockChatStreamServer is a mock for testing SubscribeChat.
 type mockChatStreamServer struct {
-	mu          sync.Mutex
-	events      []*apiv1.ChatEvent
-	sendErr     error
-	contextDone bool
+	mu               sync.Mutex
+	events           []*apiv1.ChatEvent
+	sendErr          error
+	sendHeaderErr    error
+	sendHeaderCalled bool
+	contextDone      bool
 }
 
 func (m *mockChatStreamServer) Send(event *apiv1.ChatEvent) error {
@@ -470,8 +472,13 @@ func (m *mockChatStreamServer) Context() context.Context {
 	return context.Background()
 }
 
-func (*mockChatStreamServer) SetHeader(metadata.MD) error  { return nil }
-func (*mockChatStreamServer) SendHeader(metadata.MD) error { return nil }
+func (*mockChatStreamServer) SetHeader(metadata.MD) error { return nil }
+func (m *mockChatStreamServer) SendHeader(metadata.MD) error {
+	m.mu.Lock()
+	m.sendHeaderCalled = true
+	m.mu.Unlock()
+	return m.sendHeaderErr
+}
 func (*mockChatStreamServer) SetTrailer(metadata.MD) {
 	// No-op test stub — not needed for this test scenario
 }
@@ -480,10 +487,12 @@ func (*mockChatStreamServer) RecvMsg(any) error { return nil }
 
 // mockChatMessagesStreamServer is a mock for testing SubscribePageChatMessages.
 type mockChatMessagesStreamServer struct {
-	mu          sync.Mutex
-	messages    []*apiv1.ChatMessage
-	sendErr     error
-	contextDone bool
+	mu               sync.Mutex
+	messages         []*apiv1.ChatMessage
+	sendErr          error
+	sendHeaderErr    error
+	sendHeaderCalled bool
+	contextDone      bool
 }
 
 func (m *mockChatMessagesStreamServer) Send(msg *apiv1.ChatMessage) error {
@@ -511,8 +520,13 @@ func (m *mockChatMessagesStreamServer) Context() context.Context {
 	return context.Background()
 }
 
-func (*mockChatMessagesStreamServer) SetHeader(metadata.MD) error  { return nil }
-func (*mockChatMessagesStreamServer) SendHeader(metadata.MD) error { return nil }
+func (*mockChatMessagesStreamServer) SetHeader(metadata.MD) error { return nil }
+func (m *mockChatMessagesStreamServer) SendHeader(metadata.MD) error {
+	m.mu.Lock()
+	m.sendHeaderCalled = true
+	m.mu.Unlock()
+	return m.sendHeaderErr
+}
 func (*mockChatMessagesStreamServer) SetTrailer(metadata.MD) {
 	// No-op test stub — not needed for this test scenario
 }
@@ -521,10 +535,12 @@ func (*mockChatMessagesStreamServer) RecvMsg(any) error { return nil }
 
 // mockInstanceRequestStreamServer mocks the SubscribeInstanceRequests stream server.
 type mockInstanceRequestStreamServer struct {
-	mu          sync.Mutex
-	requests    []*apiv1.InstanceRequest
-	sendErr     error
-	contextDone bool
+	mu               sync.Mutex
+	requests         []*apiv1.InstanceRequest
+	sendErr          error
+	sendHeaderErr    error
+	sendHeaderCalled bool
+	contextDone      bool
 }
 
 func (m *mockInstanceRequestStreamServer) Send(req *apiv1.InstanceRequest) error {
@@ -546,8 +562,13 @@ func (m *mockInstanceRequestStreamServer) Context() context.Context {
 	return context.Background()
 }
 
-func (*mockInstanceRequestStreamServer) SetHeader(metadata.MD) error  { return nil }
-func (*mockInstanceRequestStreamServer) SendHeader(metadata.MD) error { return nil }
+func (*mockInstanceRequestStreamServer) SetHeader(metadata.MD) error { return nil }
+func (m *mockInstanceRequestStreamServer) SendHeader(metadata.MD) error {
+	m.mu.Lock()
+	m.sendHeaderCalled = true
+	m.mu.Unlock()
+	return m.sendHeaderErr
+}
 func (*mockInstanceRequestStreamServer) SetTrailer(metadata.MD) {
 	// No-op test stub — not needed for this test scenario
 }
@@ -556,11 +577,13 @@ func (*mockInstanceRequestStreamServer) RecvMsg(any) error { return nil }
 
 // mockCancellationStreamServer mocks the SubscribePageCancellations stream server.
 type mockCancellationStreamServer struct {
-	mu            sync.Mutex
-	cancellations []*apiv1.PageCancellation
-	sendErr       error
-	ctx           context.Context
-	ctxCancel     context.CancelFunc
+	mu               sync.Mutex
+	cancellations    []*apiv1.PageCancellation
+	sendErr          error
+	sendHeaderErr    error
+	sendHeaderCalled bool
+	ctx              context.Context
+	ctxCancel        context.CancelFunc
 }
 
 func newMockCancellationStreamServer() *mockCancellationStreamServer {
@@ -591,8 +614,13 @@ func (m *mockCancellationStreamServer) Context() context.Context {
 	return m.ctx
 }
 
-func (*mockCancellationStreamServer) SetHeader(metadata.MD) error  { return nil }
-func (*mockCancellationStreamServer) SendHeader(metadata.MD) error { return nil }
+func (*mockCancellationStreamServer) SetHeader(metadata.MD) error { return nil }
+func (m *mockCancellationStreamServer) SendHeader(metadata.MD) error {
+	m.mu.Lock()
+	m.sendHeaderCalled = true
+	m.mu.Unlock()
+	return m.sendHeaderErr
+}
 func (*mockCancellationStreamServer) SetTrailer(metadata.MD) {
 	// No-op test stub — not needed for this test scenario
 }
@@ -3667,3 +3695,106 @@ func (m *mockChatBufferManager) RequestPermission(_ context.Context, page, reque
 	m.requestPermissionCalls = append(m.requestPermissionCalls, requestPermissionArgs{page, requestID, title, description, options})
 	return m.requestPermissionResponse
 }
+
+var _ = Describe("ChatService streaming SendHeader error propagation", func() {
+	var (
+		testSrv   *v1.Server
+		headerErr error
+	)
+
+	BeforeEach(func() {
+		headerErr = errors.New("header write failed")
+		var err error
+		testSrv, err = v1.NewServer(
+			v1.BuildInfo{Commit: "test-commit", BuildTime: time.Now()},
+			noOpPageReaderMutator{},
+			noOpBleveIndexQueryer{},
+			noOpFrontmatterIndexQueryer{},
+			lumber.NewConsoleLogger(lumber.WARN),
+			newMockChatBufferManager(),
+			noOpPageOpener{},
+		)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	When("SendHeader fails on SubscribeInstanceRequests", func() {
+		var (
+			stream *mockInstanceRequestStreamServer
+			err    error
+		)
+
+		BeforeEach(func() {
+			stream = &mockInstanceRequestStreamServer{sendHeaderErr: headerErr}
+			err = testSrv.SubscribeInstanceRequests(&apiv1.SubscribeInstanceRequestsRequest{}, stream)
+		})
+
+		It("should invoke SendHeader", func() {
+			Expect(stream.sendHeaderCalled).To(BeTrue())
+		})
+
+		It("should return the SendHeader error", func() {
+			Expect(err).To(MatchError("header write failed"))
+		})
+	})
+
+	When("SendHeader fails on SubscribePageCancellations", func() {
+		var (
+			stream *mockCancellationStreamServer
+			err    error
+		)
+
+		BeforeEach(func() {
+			stream = newMockCancellationStreamServer()
+			stream.sendHeaderErr = headerErr
+			err = testSrv.SubscribePageCancellations(&apiv1.SubscribePageCancellationsRequest{Page: "home"}, stream)
+		})
+
+		It("should invoke SendHeader", func() {
+			Expect(stream.sendHeaderCalled).To(BeTrue())
+		})
+
+		It("should return the SendHeader error", func() {
+			Expect(err).To(MatchError("header write failed"))
+		})
+	})
+
+	When("SendHeader fails on SubscribePageChatMessages", func() {
+		var (
+			stream *mockChatMessagesStreamServer
+			err    error
+		)
+
+		BeforeEach(func() {
+			stream = &mockChatMessagesStreamServer{sendHeaderErr: headerErr}
+			err = testSrv.SubscribePageChatMessages(&apiv1.SubscribePageChatMessagesRequest{Page: "home"}, stream)
+		})
+
+		It("should invoke SendHeader", func() {
+			Expect(stream.sendHeaderCalled).To(BeTrue())
+		})
+
+		It("should return the SendHeader error", func() {
+			Expect(err).To(MatchError("header write failed"))
+		})
+	})
+
+	When("SendHeader fails on SubscribeChat", func() {
+		var (
+			stream *mockChatStreamServer
+			err    error
+		)
+
+		BeforeEach(func() {
+			stream = &mockChatStreamServer{sendHeaderErr: headerErr}
+			err = testSrv.SubscribeChat(&apiv1.SubscribeChatRequest{Page: "home"}, stream)
+		})
+
+		It("should invoke SendHeader", func() {
+			Expect(stream.sendHeaderCalled).To(BeTrue())
+		})
+
+		It("should return the SendHeader error", func() {
+			Expect(err).To(MatchError("header write failed"))
+		})
+	})
+})

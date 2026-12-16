@@ -277,19 +277,22 @@ func (d *poolDaemon) runScheduledTurnLoop(ctx context.Context) {
 		}
 
 		start := time.Now()
-		err := d.subscribeScheduledTurns(ctx)
+		established, err := d.subscribeScheduledTurnsOnce(ctx)
 		if err == nil {
 			return
 		}
 
-		delayMs, nextMs := computeBackoffAfterFailure(backoffMs, time.Since(start))
+		healthyDuration := time.Duration(0)
+		if established {
+			healthyDuration = time.Since(start)
+		}
+		baseDelayMs, nextMs := computeBackoffAfterFailure(backoffMs, healthyDuration)
+		delayMs := applyEqualJitterMs(baseDelayMs, d.nextReconnectJitter())
 		slog.Warn("scheduled-turn subscription error, reconnecting",
-			logKeyError, err, "delay_ms", delayMs, logKeyAction, "reconnect")
+			logKeyError, err, "established", established, "delay_ms", delayMs, logKeyAction, "reconnect")
 
-		select {
-		case <-ctx.Done():
+		if sleepErr := sleepWithTimer(ctx, time.Duration(delayMs)*time.Millisecond); sleepErr != nil {
 			return
-		case <-time.After(time.Duration(delayMs) * time.Millisecond):
 		}
 		backoffMs = nextMs
 	}
@@ -299,17 +302,31 @@ func (d *poolDaemon) runScheduledTurnLoop(ctx context.Context) {
 // each ScheduledTurnRequest to its own goroutine. Returns the underlying
 // stream error if the connection drops.
 func (d *poolDaemon) subscribeScheduledTurns(ctx context.Context) error {
-	httpClient := newAgentAwareHTTPClient(nil)
+	_, err := d.subscribeScheduledTurnsOnce(ctx)
+	return err
+}
+
+func (d *poolDaemon) subscribeScheduledTurnsOnce(ctx context.Context) (bool, error) {
+	baseClient, tracker := newStreamHTTPClient(d.subscribeResponseHeaderTimeout)
+	defer tracker.CloseIdleConnections()
+	httpClient := newAgentAwareHTTPClient(baseClient)
 	client := apiv1connect.NewScheduledTurnServiceClient(newConnectClient(httpClient, d.wikiURL))
 
 	stream, err := client.SubscribeScheduledTurns(ctx, &apiv1.SubscribeScheduledTurnsRequest{})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("subscribe scheduled turns: %w", err)
+		return false, fmt.Errorf("subscribe scheduled turns: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
+
+	if estErr := tracker.establishmentErr(); estErr != nil {
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("subscribe scheduled turns: %w", estErr)
+	}
 
 	slog.Info("connected to wiki for scheduled turns", logKeyAction, "scheduled_turns_connected")
 
@@ -320,17 +337,17 @@ func (d *poolDaemon) subscribeScheduledTurns(ctx context.Context) error {
 		}
 		if recvErr != nil {
 			if ctx.Err() != nil {
-				return nil
+				return true, nil
 			}
-			return fmt.Errorf("scheduled-turn stream error: %w", recvErr)
+			return true, fmt.Errorf("scheduled-turn stream error: %w", recvErr)
 		}
 		d.startScheduledTurn(ctx, client, req)
 	}
 
 	if ctx.Err() != nil {
-		return nil
+		return true, nil
 	}
-	return errors.New("scheduled-turn stream closed by server")
+	return true, errors.New("scheduled-turn stream closed by server")
 }
 
 func (d *poolDaemon) startScheduledTurn(ctx context.Context, completer apiv1connect.ScheduledTurnServiceClient, req *apiv1.ScheduledTurnRequest) {
