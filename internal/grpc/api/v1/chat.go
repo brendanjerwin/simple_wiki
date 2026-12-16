@@ -174,6 +174,12 @@ func (s *Server) SubscribeChat(req *apiv1.SubscribeChatRequest, stream apiv1.Cha
 	existingMessages, eventChan, unsubscribe := s.chatBufferManager.SubscribeToPageWithReplay(req.Page)
 	defer unsubscribe()
 
+	// Flush HTTP response headers immediately so Connect/HTTP clients establish
+	// the stream promptly even when the page buffer has no messages to replay.
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
+
 	if err := replayExistingMessages(existingMessages, stream); err != nil {
 		return err
 	}
@@ -669,6 +675,12 @@ func (s *Server) SubscribePageChatMessages(req *apiv1.SubscribePageChatMessagesR
 	existingMessages, msgChan, unsubscribe := s.chatBufferManager.SubscribeToPageChannelWithReplay(req.Page)
 	defer unsubscribe()
 
+	// Flush HTTP response headers immediately so Connect/HTTP clients establish
+	// the stream promptly even when no replayable user message is buffered.
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
+
 	// Replay only the last user message — this is the one that triggered the
 	// instance spawn. Replaying all messages would cause the agent to re-process
 	// the entire conversation history from the buffer.
@@ -741,6 +753,13 @@ func (s *Server) SubscribeInstanceRequests(_ *apiv1.SubscribeInstanceRequestsReq
 	defer unsubscribe()
 	defer s.agentInventoryPoolDisconnected()
 
+	// Flush HTTP response headers immediately so Connect/HTTP clients (whose
+	// CallServerStream blocks synchronously in http.Client.Do until headers
+	// arrive) establish the stream promptly instead of hanging while idle.
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
+
 	for {
 		select {
 		case page, ok := <-pageChan:
@@ -787,6 +806,12 @@ func (s *Server) SubscribePageCancellations(req *apiv1.SubscribePageCancellation
 
 	cancelChan, unsubscribe := s.chatBufferManager.SubscribeToCancellation(req.Page)
 	defer func() { unsubscribe() }()
+
+	// Flush HTTP response headers immediately so Connect/HTTP clients establish
+	// the stream promptly while waiting for cancellation signals.
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
 
 	for {
 		select {

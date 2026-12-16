@@ -218,8 +218,9 @@ multiplayer room hub protected by the same Tailscale identity middleware as
 - **`GET /api/agui/threads/{page}/status`**: Returns JSON status for `{page}`
   (`connected`, `running`, bound `agentId`, `messageCount`,
   `pendingInterruptCount`; append `?probe=1` to run a live `/healthz` check).
-- **Agent-agnostic**: Works identically whether the page is bound to the local
-  `wiki-cli acp-adapter` or any native AG-UI host (such as `agent-host-ag-ui`).
+- **Agent-agnostic**: Works identically whether the page is bound to the wiki
+  pool daemon, the local `wiki-cli acp-adapter`, or any native AG-UI host (such
+  as `agent-host-ag-ui`).
 - **Browser client**: The page chat panel (`<page-chat-panel>`) and page-app
   `@ToAssistant` actions speak AG-UI directly to these endpoints (no gRPC
   `ChatService` dependency). Pressing an `@ToAssistant` button opens the chat

@@ -513,10 +513,6 @@ func buildAGUIHandler(
 	if site.AgentChatContextStore != nil {
 		chatCtxReader = site.AgentChatContextStore
 	}
-	legacyEndpoint, err := internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create legacy AG-UI endpoint: %w", err)
-	}
 
 	var binder internalagui.PageAgentBinder
 	if site.AgentPageBindingStore != nil {
@@ -527,8 +523,9 @@ func buildAGUIHandler(
 		attachments = site.ChatAttachmentStore
 	}
 	harness := internalagui.NewTurnHarness(grpcAPIServer, chatCtxReader, attachments)
-	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, internalagui.NewOutboundClient(nil), harness)
-	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub, legacyEndpoint)
+	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, internalagui.NewOutboundClient(nil), harness).
+		WithPoolBridge(chatBufferMgr)
+	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create AG-UI room endpoints: %w", err)
 	}

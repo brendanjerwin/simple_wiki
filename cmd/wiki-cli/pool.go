@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net/http"
 	"os"
 	"os/exec"
@@ -291,6 +292,16 @@ type poolDaemon struct {
 	// hand-off to a different agent. Guarded by attachedMu.
 	attachedMu     sync.Mutex
 	attachedAgents map[string]string
+
+	// subscribeResponseHeaderTimeout bounds how long stream subscription
+	// establishment waits for HTTP response headers before failing so the
+	// reconnect loop engages. Zero uses subscribeResponseHeaderTimeoutSeconds.
+	subscribeResponseHeaderTimeout time.Duration
+
+	// reconnectJitterFn and reconnectSleepFn are injectable seams for
+	// deterministic backoff/jitter testing. nil uses math/rand/v2 and time.NewTimer.
+	reconnectJitterFn func() float64
+	reconnectSleepFn  func(context.Context, time.Duration) error
 }
 
 // defaultPoolAgentID mirrors server.LocalACPAgentID (the pool cannot import
@@ -814,21 +825,53 @@ func (d *poolDaemon) run(ctx context.Context) error {
 		}
 
 		start := time.Now()
-		err := d.subscribeAndHandle(ctx)
+		established, err := d.subscribeAndHandleOnce(ctx)
 		if err == nil {
 			return d.finishShutdown()
 		}
 
-		delayMs, nextMs := computeBackoffAfterFailure(backoffMs, time.Since(start))
-		slog.Warn("instance request subscription error, reconnecting", logKeyError, err, "delay_ms", delayMs, logKeyAction, "reconnect")
+		healthyDuration := time.Duration(0)
+		if established {
+			healthyDuration = time.Since(start)
+		}
+		baseDelayMs, nextMs := computeBackoffAfterFailure(backoffMs, healthyDuration)
+		delayMs := applyEqualJitterMs(baseDelayMs, d.nextReconnectJitter())
+		slog.Warn("instance request subscription error, reconnecting",
+			logKeyError, err,
+			"established", established,
+			"delay_ms", delayMs,
+			logKeyAction, "reconnect")
 
-		select {
-		case <-ctx.Done():
+		if sleepErr := d.sleepReconnect(ctx, time.Duration(delayMs)*time.Millisecond); sleepErr != nil {
 			return d.finishShutdown()
-		case <-time.After(time.Duration(delayMs) * time.Millisecond):
 		}
 
 		backoffMs = nextMs
+	}
+}
+
+func (d *poolDaemon) nextReconnectJitter() float64 {
+	if d.reconnectJitterFn != nil {
+		return d.reconnectJitterFn()
+	}
+	return mathrand.Float64()
+}
+
+func (d *poolDaemon) sleepReconnect(ctx context.Context, delay time.Duration) error {
+	if d.reconnectSleepFn != nil {
+		return d.reconnectSleepFn(ctx, delay)
+	}
+	return sleepWithTimer(ctx, delay)
+}
+
+func sleepWithTimer(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
@@ -881,25 +924,44 @@ func (d *poolDaemon) watchVersion(ctx context.Context, cancel context.CancelFunc
 
 // subscribeAndHandle subscribes to instance requests and handles them.
 func (d *poolDaemon) subscribeAndHandle(ctx context.Context) error {
-	httpClient := &http.Client{}
-	client := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
+	_, err := d.subscribeAndHandleOnce(ctx)
+	return err
+}
 
-	// Register (idempotent upsert) this pool's agent descriptor with the
-	// server inventory on every successful connect so availability tracks
-	// pool connectivity. Best-effort: failures are logged inside.
-	d.registerPoolAgent(ctx)
-	d.registerAGUIAgentsWithInventory(ctx)
+// subscribeAndHandleOnce opens one instance-request subscription attempt and
+// reports whether the stream established (HTTP 200 response headers received)
+// before any failure.
+func (d *poolDaemon) subscribeAndHandleOnce(ctx context.Context) (bool, error) {
+	httpClient, tracker := newStreamHTTPClient(d.subscribeResponseHeaderTimeout)
+	defer tracker.CloseIdleConnections()
+	client := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
 
 	stream, err := client.SubscribeInstanceRequests(ctx, &apiv1.SubscribeInstanceRequestsRequest{})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("failed to subscribe to instance requests: %w", err)
+		return false, fmt.Errorf("failed to subscribe to instance requests: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
 
+	if estErr := tracker.establishmentErr(); estErr != nil {
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to subscribe to instance requests: %w", estErr)
+	}
+
 	slog.Info("connected to wiki, listening for instance requests", logKeyAction, "connected")
+
+	// Register (idempotent upsert) this pool's agent descriptor with the
+	// server inventory on every successful connect so availability tracks
+	// pool connectivity. Best-effort with bounded deadline: failures are
+	// logged inside so the established stream continues serving pages.
+	regCtx, regCancel := context.WithTimeout(ctx, registerRPCDeadlineSeconds*time.Second)
+	d.registerPoolAgent(regCtx)
+	d.registerAGUIAgentsWithInventory(regCtx)
+	regCancel()
 
 	for {
 		req, recvErr := stream.Receive()
@@ -908,18 +970,18 @@ func (d *poolDaemon) subscribeAndHandle(ctx context.Context) error {
 		}
 		if recvErr != nil {
 			if ctx.Err() != nil {
-				return nil
+				return true, nil
 			}
-			return fmt.Errorf("stream error: %w", recvErr)
+			return true, fmt.Errorf("stream error: %w", recvErr)
 		}
 		slog.Info("instance requested", logKeyPage, req.Page, logKeyAction, "instance_requested")
 		d.ensureInstance(ctx, req.Page)
 	}
 
 	if ctx.Err() != nil {
-		return nil
+		return true, nil
 	}
-	return errors.New("stream closed by server")
+	return true, errors.New("stream closed by server")
 }
 
 // ensureInstance spawns an agent instance for a page if one doesn't already exist.
@@ -2140,9 +2202,6 @@ func (d *poolDaemon) runMessageBridge(ctx context.Context, entry *instanceEntry,
 	slog.Info("bridge: page context fetched, subscribing to messages", logKeyPage, page)
 
 	// Subscribe to page messages FIRST — this ensures we don't miss the triggering message
-	httpClient := &http.Client{}
-	wikiClient := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
-
 	backoffMs := initialBackoffMs
 	for {
 		select {
@@ -2151,19 +2210,34 @@ func (d *poolDaemon) runMessageBridge(ctx context.Context, entry *instanceEntry,
 		default:
 		}
 
+		httpClient, msgTracker := newStreamHTTPClient(d.subscribeResponseHeaderTimeout)
+		wikiClient := apiv1connect.NewChatServiceClient(newConnectClient(httpClient, d.wikiURL))
+		cancelHTTPClient, cancelTracker := newStreamHTTPClient(d.subscribeResponseHeaderTimeout)
+		cancelClient := apiv1connect.NewChatServiceClient(newConnectClient(cancelHTTPClient, d.wikiURL))
+
 		start := time.Now()
-		err := d.bridgeMessages(ctx, entry, wikiClient, chatClient)
+		established, err := d.bridgeMessagesOnce(ctx, entry, wikiClient, msgTracker, cancelClient, cancelTracker, chatClient)
+		msgTracker.CloseIdleConnections()
+		cancelTracker.CloseIdleConnections()
 		if err == nil {
 			return
 		}
 
-		delayMs, nextMs := computeBackoffAfterFailure(backoffMs, time.Since(start))
-		slog.Warn("message bridge error, reconnecting", logKeyPage, page, logKeyError, err, "delay_ms", delayMs, logKeyAction, "reconnect")
+		healthyDuration := time.Duration(0)
+		if established {
+			healthyDuration = time.Since(start)
+		}
+		baseDelayMs, nextMs := computeBackoffAfterFailure(backoffMs, healthyDuration)
+		delayMs := applyEqualJitterMs(baseDelayMs, d.nextReconnectJitter())
+		slog.Warn("message bridge error, reconnecting",
+			logKeyPage, page,
+			logKeyError, err,
+			"established", established,
+			"delay_ms", delayMs,
+			logKeyAction, "reconnect")
 
-		select {
-		case <-ctx.Done():
+		if sleepErr := d.sleepReconnect(ctx, time.Duration(delayMs)*time.Millisecond); sleepErr != nil {
 			return
-		case <-time.After(time.Duration(delayMs) * time.Millisecond):
 		}
 
 		backoffMs = nextMs
@@ -2174,20 +2248,44 @@ func (d *poolDaemon) runMessageBridge(ctx context.Context, entry *instanceEntry,
 // It also subscribes to cancellation signals so the frontend "Stop" button can
 // cancel an in-progress prompt.
 func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, wikiClient pageMessageSource, chatClient *wikiChatClient) error {
+	_, err := d.bridgeMessagesOnce(ctx, entry, wikiClient, nil, wikiClient, nil, chatClient)
+	return err
+}
+
+func (d *poolDaemon) bridgeMessagesOnce(
+	ctx context.Context,
+	entry *instanceEntry,
+	wikiClient pageMessageSource,
+	msgTracker *establishmentTrackingTransport,
+	cancelClient pageMessageSource,
+	cancelTracker *establishmentTrackingTransport,
+	chatClient *wikiChatClient,
+) (bool, error) {
 	stream, err := wikiClient.SubscribePageChatMessages(ctx, &apiv1.SubscribePageChatMessagesRequest{
 		Page: entry.page,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("failed to subscribe to page messages: %w", err)
+		return false, fmt.Errorf("failed to subscribe to page messages: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
 
+	if msgTracker != nil {
+		if estErr := msgTracker.establishmentErr(); estErr != nil {
+			if ctx.Err() != nil {
+				return false, nil
+			}
+			return false, fmt.Errorf("failed to subscribe to page messages: %w", estErr)
+		}
+	}
+
 	slog.Info("bridge: message stream connected, setting up cancellation", logKeyPage, entry.page)
 
-	cancelChan := subscribeCancellations(ctx, wikiClient, entry.page)
+	cancelCtx, cancelSub := context.WithCancel(ctx)
+	defer cancelSub()
+	cancelChan := subscribeCancellationsWithTracker(cancelCtx, cancelClient, cancelTracker, entry.page)
 
 	slog.Info("message bridge connected", logKeyPage, entry.page, logKeyAction, "connected")
 
@@ -2202,9 +2300,9 @@ func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, w
 		}
 		if recvErr != nil {
 			if ctx.Err() != nil {
-				return nil
+				return true, nil
 			}
-			return fmt.Errorf("stream error: %w", recvErr)
+			return true, fmt.Errorf("stream error: %w", recvErr)
 		}
 
 		// Only forward user messages
@@ -2223,21 +2321,30 @@ func (d *poolDaemon) bridgeMessages(ctx context.Context, entry *instanceEntry, w
 			slog.Info("bridge: agent binding changed, stopping instance so the next message routes to the new agent",
 				logKeyPage, entry.page, "old_agent", entry.agentID, logKeyError, err, logKeyAction, "agent_switch")
 			d.requestStop(entry.page)
-			return nil
+			return true, nil
 		}
 
 		forwardUserMessage(ctx, entry, chatClient, cancelChan, msg)
 	}
 
 	if ctx.Err() != nil {
-		return nil
+		return true, nil
 	}
-	return errors.New("stream closed by server")
+	return true, errors.New("stream closed by server")
 }
 
 // subscribeCancellations starts a background goroutine that listens for cancellation
 // signals on the given page and forwards them to the returned channel.
 func subscribeCancellations(ctx context.Context, wikiClient pageMessageSource, page string) <-chan struct{} {
+	return subscribeCancellationsWithTracker(ctx, wikiClient, nil, page)
+}
+
+func subscribeCancellationsWithTracker(
+	ctx context.Context,
+	wikiClient pageMessageSource,
+	tracker *establishmentTrackingTransport,
+	page string,
+) <-chan struct{} {
 	cancelChan := make(chan struct{}, 1)
 	go func() {
 		cancelStream, cancelErr := wikiClient.SubscribePageCancellations(ctx, &apiv1.SubscribePageCancellationsRequest{
@@ -2248,6 +2355,12 @@ func subscribeCancellations(ctx context.Context, wikiClient pageMessageSource, p
 			return
 		}
 		defer func() { _ = cancelStream.Close() }()
+		if tracker != nil {
+			if estErr := tracker.establishmentErr(); estErr != nil {
+				slog.Warn("failed to subscribe to cancellations", logKeyPage, page, logKeyError, estErr)
+				return
+			}
+		}
 		for {
 			if _, recvErr := cancelStream.Receive(); recvErr != nil {
 				return

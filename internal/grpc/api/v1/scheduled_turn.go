@@ -20,6 +20,12 @@ func (s *Server) SubscribeScheduledTurns(_ *apiv1.SubscribeScheduledTurnsRequest
 	requests, unsubscribe := s.scheduledTurnDispatcher.Subscribe()
 	defer unsubscribe()
 
+	// Flush HTTP response headers immediately so Connect/HTTP clients establish
+	// the stream promptly instead of blocking until the first scheduled turn fires.
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
+
 	for {
 		select {
 		case req, ok := <-requests:
