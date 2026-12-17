@@ -788,6 +788,31 @@ describe('ChatToolCallDialog', () => {
       });
     });
 
+    describe('when a queued close event for a previous session arrives while reopened', () => {
+      let dialogOpenAfter: boolean;
+
+      beforeEach(async () => {
+        const dialog = el.shadowRoot!.querySelector('dialog')!;
+        el.shadowRoot!.querySelector<HTMLButtonElement>('.dialog-close-btn')!.click();
+        await el.updateComplete;
+        // Reopen before the queued close event for the previous session is dispatched.
+        el.open = true;
+        await el.updateComplete;
+        dialog.dispatchEvent(new Event('close'));
+        await el.updateComplete;
+        dialogOpenAfter = dialog.open;
+      });
+
+      it('should keep the dialog open', () => {
+        expect(el.open).to.equal(true);
+        expect(dialogOpenAfter).to.equal(true);
+      });
+
+      it('should not dispatch an extra dialog-close for the stale event', () => {
+        expect(closeEventCount).to.equal(1);
+      });
+    });
+
     describe('when opened without prior focus on returnFocusTarget (e.g., mobile tap)', () => {
       let priorInput: HTMLTextAreaElement;
       let unfocusedChip: HTMLButtonElement;
