@@ -246,10 +246,136 @@ describe('ChatMessageBubble', () => {
     });
   });
 
+  describe('assistant turn section order and default collapsed state', () => {
+    let el: ChatMessageBubble;
+    let memoriesEl: HTMLDetailsElement | null;
+    let reasoningEl: HTMLDetailsElement | null;
+    let toolsEl: HTMLDetailsElement | null;
+    let contentEl: Element | null;
+    let memoriesBeforeReasoning: boolean;
+    let reasoningBeforeTools: boolean;
+    let toolsBeforeContent: boolean;
+
+    beforeEach(async () => {
+      const nowMs = Date.now();
+      const injectedMemories: InjectedMemoriesState = {
+        query: 'batteries',
+        indexReady: true,
+        isError: false,
+        error: '',
+        chunks: [
+          {
+            rank: 1,
+            identifier: 'household_batteries',
+            title: 'Household Batteries',
+            score: 12.5,
+            chunkText: 'Kitchen junk drawer.',
+            headingPath: ['Storage'],
+            headingSlug: 'storage',
+            chunkOrdinal: 0,
+            chunkCount: 1,
+          },
+        ],
+      };
+      const toolCalls: ToolCallState[] = [
+        {
+          toolCallId: 'tc-ord-1',
+          title: 'ReadPage',
+          status: 'completed',
+          kind: 'read',
+          detail: 'household_batteries',
+          startedAtMs: nowMs - 500,
+          completedAtMs: nowMs,
+        },
+      ];
+      el = await fixture(html`
+        <chat-message-bubble
+          message-id="msg-order"
+          .sender=${'assistant'}
+          .injectedMemories=${injectedMemories}
+          .reasoning=${'Checking the storage notes.'}
+          .toolCalls=${toolCalls}
+          .renderedHtml=${'<p>They are in the kitchen junk drawer.</p>'}
+        ></chat-message-bubble>
+      `);
+      memoriesEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
+      reasoningEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.reasoning-channel');
+      toolsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.tools-disclosure');
+      contentEl = el.shadowRoot!.querySelector('.content');
+      memoriesBeforeReasoning = Boolean(
+        memoriesEl && reasoningEl && (memoriesEl.compareDocumentPosition(reasoningEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+      );
+      reasoningBeforeTools = Boolean(
+        reasoningEl && toolsEl && (reasoningEl.compareDocumentPosition(toolsEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+      );
+      toolsBeforeContent = Boolean(
+        toolsEl && contentEl && (toolsEl.compareDocumentPosition(contentEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+      );
+    });
+
+    it('should render Memories before Thinking/Reasoning', () => {
+      expect(memoriesBeforeReasoning).to.equal(true);
+    });
+
+    it('should render Thinking/Reasoning before Tools', () => {
+      expect(reasoningBeforeTools).to.equal(true);
+    });
+
+    it('should render Tools before response content', () => {
+      expect(toolsBeforeContent).to.equal(true);
+    });
+
+    it('should start Memories collapsed by default', () => {
+      expect(memoriesEl).to.exist;
+      expect(memoriesEl!.open).to.equal(false);
+    });
+
+    it('should start Thinking/Reasoning collapsed by default', () => {
+      expect(reasoningEl).to.exist;
+      expect(reasoningEl!.open).to.equal(false);
+    });
+
+    it('should start Tools collapsed by default', () => {
+      expect(toolsEl).to.exist;
+      expect(toolsEl!.open).to.equal(false);
+    });
+
+    describe('when messageId changes on a reused bubble element', () => {
+      let openCountAfterChange: number;
+      let inspectorAfterChange: Element | null;
+
+      beforeEach(async () => {
+        memoriesEl!.open = true;
+        reasoningEl!.open = true;
+        toolsEl!.open = true;
+        const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable');
+        chip?.click();
+        await el.updateComplete;
+
+        el.messageId = 'msg-order-2';
+        await el.updateComplete;
+
+        const detailsList = Array.from(el.shadowRoot!.querySelectorAll<HTMLDetailsElement>('details'));
+        openCountAfterChange = detailsList.filter((d) => d.open).length;
+        inspectorAfterChange = el.shadowRoot!.querySelector('.tool-call-inspector');
+      });
+
+      it('should collapse all section disclosures', () => {
+        expect(openCountAfterChange).to.equal(0);
+      });
+
+      it('should clear any open tool-call inspector', () => {
+        expect(inspectorAfterChange).to.not.exist;
+      });
+    });
+  });
+
   describe('tool call rendering', () => {
 
     describe('when toolCalls is empty', () => {
       let el: ChatMessageBubble;
+      let toolsDisclosure: Element | null;
+      let toolCalls: Element | null;
 
       beforeEach(async () => {
         el = await fixture(html`
@@ -260,16 +386,28 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[]}
           ></chat-message-bubble>
         `);
+        toolsDisclosure = el.shadowRoot!.querySelector('.tools-disclosure');
+        toolCalls = el.shadowRoot!.querySelector('.tool-calls');
+      });
+
+      it('should not render the tools disclosure section', () => {
+        expect(toolsDisclosure).to.not.exist;
       });
 
       it('should not render the tool-calls container', () => {
-        const toolCalls = el.shadowRoot!.querySelector('.tool-calls');
         expect(toolCalls).to.not.exist;
       });
     });
 
     describe('when a tool call has in_progress status (live)', () => {
       let el: ChatMessageBubble;
+      let disclosure: HTMLDetailsElement | null;
+      let summaryText: string;
+      let chip: Element | null;
+      let nameText: string;
+      let elapsedText: string;
+      let statusIconText: string;
+      let kindGlyphText: string;
       const startedAtMs = Date.now() - 3500;
       const inProgressToolCall: ToolCallState = {
         toolCallId: 'tc-live',
@@ -289,44 +427,74 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[inProgressToolCall]}
           ></chat-message-bubble>
         `);
+        disclosure = el.shadowRoot!.querySelector<HTMLDetailsElement>('.tools-disclosure');
+        summaryText = disclosure?.querySelector('.tools-summary')?.textContent?.trim() ?? '';
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.live');
+        nameText = chip?.querySelector('.tool-call-name')?.textContent?.trim() ?? '';
+        elapsedText = chip?.querySelector('.tool-call-elapsed')?.textContent?.trim() ?? '';
+        statusIconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
+        kindGlyphText = chip?.querySelector('.kind-glyph')?.textContent?.trim() ?? '';
       });
 
-      it('should render the live tool-call row', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live');
-        expect(live).to.not.be.null;
+      it('should start the tools section collapsed', () => {
+        expect(disclosure).to.exist;
+        expect(disclosure!.open).to.equal(false);
       });
 
-      it('should display the tool call title in the live row', () => {
-        const title = el.shadowRoot!.querySelector('.tool-call-live-title');
-        expect(title).to.not.be.null;
-        expect(title!.textContent).to.equal('Reading a file');
+      it('should show the tool count in the section summary', () => {
+        expect(summaryText).to.contain('Tools (1)');
       });
 
-      it('should display the detail text', () => {
-        const detail = el.shadowRoot!.querySelector('.tool-call-detail');
-        expect(detail).to.not.be.null;
-        expect(detail!.textContent).to.contain('/some/path/to/file.ts');
+      it('should show the running status in the section summary', () => {
+        expect(summaryText).to.contain('1 running');
       });
 
-      it('should display an elapsed time', () => {
-        const elapsed = el.shadowRoot!.querySelector('.tool-call-elapsed');
-        expect(elapsed).to.not.be.null;
-        expect(elapsed!.textContent!.trim().length).to.be.greaterThan(0);
+      it('should render a compact live chip inside the tools section', () => {
+        expect(chip).to.exist;
+      });
+
+      it('should display the tool call name in the chip', () => {
+        expect(nameText).to.equal('Reading a file');
+      });
+
+      it('should display an elapsed time in the chip', () => {
+        expect(elapsedText.length).to.be.greaterThan(0);
       });
 
       it('should show the hourglass icon for in_progress', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-live .status-icon');
-        expect(icon!.textContent).to.equal('⏳');
+        expect(statusIconText).to.equal('⏳');
       });
 
-      it('should NOT render as a compact pill', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.exist;
+      it('should show the read kind glyph', () => {
+        expect(kindGlyphText).to.equal('📄');
+      });
+
+      describe('when the live chip is clicked to inspect its detail', () => {
+        let inspector: Element | null;
+        let detailText: string;
+
+        beforeEach(async () => {
+          (chip as HTMLElement).click();
+          await el.updateComplete;
+          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
+        });
+
+        it('should reveal the tool-call inspector', () => {
+          expect(inspector).to.exist;
+        });
+
+        it('should display the detail path inside the inspector', () => {
+          expect(detailText).to.contain('/some/path/to/file.ts');
+        });
       });
     });
 
     describe('when a tool call has pending status (live)', () => {
       let el: ChatMessageBubble;
+      let chip: Element | null;
+      let iconText: string;
+      let summaryText: string;
       const pendingToolCall: ToolCallState = {
         toolCallId: 'tc-pending',
         title: 'Searching',
@@ -345,28 +513,42 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[pendingToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.live');
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
+        summaryText = el.shadowRoot!.querySelector('.tools-summary')?.textContent?.trim() ?? '';
       });
 
-      it('should render the live tool-call row', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live');
-        expect(live).to.not.be.null;
+      it('should render a compact live chip', () => {
+        expect(chip).to.exist;
       });
 
       it('should show the bullet dot icon for pending', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-live .status-icon');
-        expect(icon!.textContent).to.equal('•');
+        expect(iconText).to.equal('•');
+      });
+
+      it('should count pending as running in the tools summary', () => {
+        expect(summaryText).to.contain('Tools (1)');
+        expect(summaryText).to.contain('1 running');
       });
     });
 
-    describe('when a tool call has completed status', () => {
+    describe('when a tool call has completed status with completion timestamp', () => {
       let el: ChatMessageBubble;
+      let chip: Element | null;
+      let iconText: string;
+      let glyphText: string;
+      let nameText: string;
+      let elapsedText: string;
+      let titleAttr: string;
+      const nowMs = Date.now();
       const completedToolCall: ToolCallState = {
         toolCallId: 'tc-done',
         title: 'Read File',
         status: 'completed',
         kind: 'read',
         detail: '/path/file.ts',
-        completedAtMs: null, startedAtMs: Date.now() - 2000,
+        startedAtMs: nowMs - 2000,
+        completedAtMs: nowMs,
       };
 
       beforeEach(async () => {
@@ -378,51 +560,78 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip');
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
+        glyphText = chip?.querySelector('.kind-glyph')?.textContent?.trim() ?? '';
+        nameText = chip?.querySelector('.tool-call-name')?.textContent?.trim() ?? '';
+        elapsedText = chip?.querySelector('.tool-call-elapsed')?.textContent?.trim() ?? '';
+        titleAttr = chip?.getAttribute('title') ?? '';
       });
 
-      it('should render as a compact pill', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.be.null;
+      it('should render as a compact chip', () => {
+        expect(chip).to.exist;
       });
 
       it('should show the check mark icon for completed', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-pill .status-icon');
-        expect(icon!.textContent).to.equal('✅');
+        expect(iconText).to.equal('✅');
       });
 
-      it('should render the kind glyph as the primary mark', () => {
-        const glyph = el.shadowRoot!.querySelector('.tool-call-pill .kind-glyph');
-        expect(glyph!.textContent).to.equal('📄');
+      it('should render the kind glyph', () => {
+        expect(glyphText).to.equal('📄');
       });
 
-      it('should collapse to icons only (no label text)', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill!.textContent).to.not.contain('Read File');
+      it('should visibly display the tool name inside the chip', () => {
+        expect(nameText).to.equal('Read File');
+      });
+
+      it('should display the completed duration', () => {
+        expect(elapsedText).to.equal('2s');
       });
 
       it('should expose the title in the hover title attribute', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill!.getAttribute('title')).to.contain('Read File');
+        expect(titleAttr).to.contain('Read File');
       });
 
       it('should expose the detail in the hover title attribute', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill!.getAttribute('title')).to.contain('/path/file.ts');
+        expect(titleAttr).to.contain('/path/file.ts');
+      });
+    });
+
+    describe('when a completed tool call finishes in under one second', () => {
+      let el: ChatMessageBubble;
+      let elapsedText: string;
+
+      beforeEach(async () => {
+        const nowMs = Date.now();
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-tc-subsec"
+            .sender=${'assistant'}
+            content="Fast"
+            .toolCalls=${[{
+              toolCallId: 'tc-fast',
+              title: 'GetFrontmatter',
+              status: 'completed',
+              kind: 'read',
+              detail: '',
+              startedAtMs: nowMs - 420,
+              completedAtMs: nowMs,
+            }]}
+          ></chat-message-bubble>
+        `);
+        elapsedText = el.shadowRoot!.querySelector('.tool-call-chip .tool-call-elapsed')?.textContent?.trim() ?? '';
       });
 
-      it('should NOT render the expanded live row', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live');
-        expect(live).to.not.exist;
-      });
-
-      it('should NOT render the detail element', () => {
-        const detail = el.shadowRoot!.querySelector('.tool-call-detail');
-        expect(detail).to.not.exist;
+      it('should format sub-second duration in milliseconds', () => {
+        expect(elapsedText).to.equal('420ms');
       });
     });
 
     describe('when a tool call has failed status', () => {
       let el: ChatMessageBubble;
+      let chip: Element | null;
+      let iconText: string;
+      let summaryText: string;
       const failedToolCall: ToolCallState = {
         toolCallId: 'tc-fail',
         title: 'Execute Shell',
@@ -441,30 +650,36 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[failedToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.failed');
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
+        summaryText = el.shadowRoot!.querySelector('.tools-summary')?.textContent?.trim() ?? '';
       });
 
-      it('should render as a compact pill', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.be.null;
+      it('should render as a failed chip', () => {
+        expect(chip).to.exist;
       });
 
       it('should show the cross mark icon for failed', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-pill .status-icon');
-        expect(icon!.textContent).to.equal('❌');
+        expect(iconText).to.equal('❌');
       });
 
-      it('should NOT render the expanded live row', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live');
-        expect(live).to.not.exist;
+      it('should show the failed count in the tools summary', () => {
+        expect(summaryText).to.contain('Tools (1)');
+        expect(summaryText).to.contain('1 failed');
       });
     });
 
     describe('when toolCalls has entries with mixed statuses', () => {
       let el: ChatMessageBubble;
+      let container: Element | null;
+      let chipCount: number;
+      let liveCount: number;
+      let failedCount: number;
+      let summaryText: string;
       const toolCalls: ToolCallState[] = [
-        { toolCallId: 'tc-1', title: 'Read File', status: 'completed', kind: 'read', detail: '', completedAtMs: null, startedAtMs: Date.now() - 5000 },
+        { toolCallId: 'tc-1', title: 'Read File', status: 'completed', kind: 'read', detail: '', completedAtMs: Date.now() - 3000, startedAtMs: Date.now() - 5000 },
         { toolCallId: 'tc-2', title: 'Execute Shell', status: 'in_progress', kind: 'execute', detail: 'running...', completedAtMs: null, startedAtMs: Date.now() - 1000 },
-        { toolCallId: 'tc-3', title: 'Failed Op', status: 'failed', kind: 'other', detail: '', completedAtMs: null, startedAtMs: Date.now() - 500 },
+        { toolCallId: 'tc-3', title: 'Failed Op', status: 'failed', kind: 'other', detail: '', completedAtMs: Date.now() - 200, startedAtMs: Date.now() - 500 },
       ];
 
       beforeEach(async () => {
@@ -476,26 +691,47 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
         `);
+        container = el.shadowRoot!.querySelector('.tool-calls');
+        chipCount = el.shadowRoot!.querySelectorAll('.tool-call-chip').length;
+        liveCount = el.shadowRoot!.querySelectorAll('.tool-call-chip.live').length;
+        failedCount = el.shadowRoot!.querySelectorAll('.tool-call-chip.failed').length;
+        summaryText = el.shadowRoot!.querySelector('.tools-summary')?.textContent?.trim() ?? '';
       });
 
       it('should render the tool-calls container', () => {
-        const container = el.shadowRoot!.querySelector('.tool-calls');
-        expect(container).to.not.be.null;
+        expect(container).to.exist;
       });
 
-      it('should render one pill for the completed tool call', () => {
-        const pills = el.shadowRoot!.querySelectorAll('.tool-call-pill');
-        expect(pills).to.have.lengthOf(2);
+      it('should render a compact chip for every tool call', () => {
+        expect(chipCount).to.equal(3);
       });
 
-      it('should render one live row for the in_progress tool call', () => {
-        const liveRows = el.shadowRoot!.querySelectorAll('.tool-call-live');
-        expect(liveRows).to.have.lengthOf(1);
+      it('should mark one chip as live', () => {
+        expect(liveCount).to.equal(1);
+      });
+
+      it('should mark one chip as failed', () => {
+        expect(failedCount).to.equal(1);
+      });
+
+      it('should show the total count in the section header', () => {
+        expect(summaryText).to.contain('Tools (3)');
+      });
+
+      it('should show the running count in the section header', () => {
+        expect(summaryText).to.contain('1 running');
+      });
+
+      it('should show the failed count in the section header', () => {
+        expect(summaryText).to.contain('1 failed');
       });
     });
 
     describe('when toolCalls has an entry with unknown status', () => {
       let el: ChatMessageBubble;
+      let chip: Element | null;
+      let isLive: boolean;
+      let iconText: string;
 
       beforeEach(async () => {
         el = await fixture(html`
@@ -506,17 +742,18 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[{ toolCallId: 'tc-x', title: 'Mystery', status: 'unknown_status', kind: '', detail: '', completedAtMs: null, startedAtMs: Date.now() }]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip');
+        isLive = chip?.classList.contains('live') ?? false;
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
       });
 
-      it('should render as a compact pill (not live) for unknown status', () => {
-        // Unknown status is not pending/in_progress, so it renders as a compact pill
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.be.null;
+      it('should render as a non-live compact chip for unknown status', () => {
+        expect(chip).to.exist;
+        expect(isLive).to.equal(false);
       });
 
       it('should show bullet icon for unknown status', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-pill .status-icon');
-        expect(icon!.textContent).to.equal('•');
+        expect(iconText).to.equal('•');
       });
     });
   });
@@ -524,7 +761,10 @@ describe('ChatMessageBubble', () => {
   describe('long-running tool call rendering', () => {
     describe('when a tool call has been in_progress for over 30 seconds', () => {
       let el: ChatMessageBubble;
-      const startedAtMs = Date.now() - 45_000; // 45s elapsed
+      let chip: Element | null;
+      let nameText: string;
+      let elapsedText: string;
+      const startedAtMs = Date.now() - 45_000;
       const longRunningToolCall: ToolCallState = {
         toolCallId: 'tc-long-live',
         title: 'A2A Agent Call: Cluster Health Investigation',
@@ -543,45 +783,53 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[longRunningToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.live.long-running');
+        nameText = chip?.querySelector('.tool-call-name')?.textContent?.trim() ?? '';
+        elapsedText = chip?.querySelector('.tool-call-elapsed')?.textContent?.trim() ?? '';
       });
 
-      it('should render the live tool-call row with long-running class', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live.long-running');
-        expect(live).to.not.be.null;
+      it('should render a live chip with long-running class', () => {
+        expect(chip).to.exist;
       });
 
-      it('should display the tool call title', () => {
-        const title = el.shadowRoot!.querySelector('.tool-call-live-title');
-        expect(title!.textContent).to.equal('A2A Agent Call: Cluster Health Investigation');
-      });
-
-      it('should display the detail text with queue position', () => {
-        const detail = el.shadowRoot!.querySelector('.tool-call-detail');
-        expect(detail!.textContent).to.contain('Queued: position 2 of 3');
+      it('should display the tool call name', () => {
+        expect(nameText).to.equal('A2A Agent Call: Cluster Health Investigation');
       });
 
       it('should display an elapsed time', () => {
-        const elapsed = el.shadowRoot!.querySelector('.tool-call-elapsed');
-        expect(elapsed).to.not.be.null;
-        expect(elapsed!.textContent!.trim().length).to.be.greaterThan(0);
+        expect(elapsedText.length).to.be.greaterThan(0);
       });
 
-      it('should NOT render as a compact pill', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.exist;
+      describe('when inspected by clicking the chip', () => {
+        let detailText: string;
+
+        beforeEach(async () => {
+          (chip as HTMLElement).click();
+          await el.updateComplete;
+          detailText = el.shadowRoot!.querySelector('.tool-call-inspector .tool-call-detail')?.textContent ?? '';
+        });
+
+        it('should display the queue position detail', () => {
+          expect(detailText).to.contain('Queued: position 2 of 3');
+        });
       });
     });
 
-    describe('when a long-running tool call has just completed', () => {
+    describe('when a long-running tool call completes with timestamps', () => {
       let el: ChatMessageBubble;
-      const startedAtMs = Date.now() - 185_000;
+      let chip: Element | null;
+      let nameText: string;
+      let elapsedText: string;
+      let iconText: string;
+      const nowMs = Date.now();
       const completedToolCall: ToolCallState = {
         toolCallId: 'tc-long-done',
         title: 'A2A Agent Call: Cluster Health Investigation',
         status: 'completed',
         kind: 'other',
         detail: 'All nodes ready. No issues found.',
-        startedAtMs, completedAtMs: null,
+        startedAtMs: nowMs - 185_000,
+        completedAtMs: nowMs,
       };
 
       beforeEach(async () => {
@@ -593,51 +841,57 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[completedToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip');
+        nameText = chip?.querySelector('.tool-call-name')?.textContent?.trim() ?? '';
+        elapsedText = chip?.querySelector('.tool-call-elapsed')?.textContent?.trim() ?? '';
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
       });
 
-      it('should render an expanded result card (not a pill)', () => {
-        const result = el.shadowRoot!.querySelector('.tool-call-result');
-        expect(result).to.not.be.null;
+      it('should render as a compact chip', () => {
+        expect(chip).to.exist;
       });
 
-      it('should NOT render as a compact pill', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.exist;
+      it('should display the tool call name in the chip', () => {
+        expect(nameText).to.equal('A2A Agent Call: Cluster Health Investigation');
       });
 
-      it('should display the tool call title in the result card', () => {
-        const title = el.shadowRoot!.querySelector('.tool-call-result-title');
-        expect(title!.textContent).to.equal('A2A Agent Call: Cluster Health Investigation');
-      });
-
-      it('should display the duration in the result card', () => {
-        const elapsed = el.shadowRoot!.querySelector('.tool-call-result-elapsed');
-        expect(elapsed).to.not.be.null;
-        expect(elapsed!.textContent!.trim().length).to.be.greaterThan(0);
-      });
-
-      it('should display the detail text in the result card', () => {
-        const detail = el.shadowRoot!.querySelector('.tool-call-result-detail');
-        expect(detail).to.not.be.null;
-        expect(detail!.textContent).to.contain('All nodes ready');
+      it('should display the formatted duration in minutes and seconds', () => {
+        expect(elapsedText).to.equal('3m5s');
       });
 
       it('should show the check mark icon for completed', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-result .status-icon');
-        expect(icon!.textContent).to.equal('✅');
+        expect(iconText).to.equal('✅');
+      });
+
+      describe('when inspected by clicking the chip', () => {
+        let detailText: string;
+
+        beforeEach(async () => {
+          (chip as HTMLElement).click();
+          await el.updateComplete;
+          detailText = el.shadowRoot!.querySelector('.tool-call-inspector .tool-call-detail')?.textContent ?? '';
+        });
+
+        it('should display the completion detail text in the inspector', () => {
+          expect(detailText).to.contain('All nodes ready');
+        });
       });
     });
 
     describe('when a long-running tool call has failed', () => {
       let el: ChatMessageBubble;
-      const startedAtMs = Date.now() - 95_000;
+      let chip: Element | null;
+      let iconText: string;
+      let elapsedText: string;
+      const nowMs = Date.now();
       const failedToolCall: ToolCallState = {
         toolCallId: 'tc-long-fail',
         title: 'A2A Agent Call: Host Remediation',
         status: 'failed',
         kind: 'other',
         detail: 'Error: SSH connection timed out',
-        startedAtMs, completedAtMs: null,
+        startedAtMs: nowMs - 95_000,
+        completedAtMs: nowMs,
       };
 
       beforeEach(async () => {
@@ -649,64 +903,61 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[failedToolCall]}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.failed');
+        iconText = chip?.querySelector('.status-icon')?.textContent?.trim() ?? '';
+        elapsedText = chip?.querySelector('.tool-call-elapsed')?.textContent?.trim() ?? '';
       });
 
-      it('should render an expanded result card with failed class', () => {
-        const result = el.shadowRoot!.querySelector('.tool-call-result.failed');
-        expect(result).to.not.be.null;
+      it('should render a compact failed chip', () => {
+        expect(chip).to.exist;
       });
 
       it('should show the cross mark icon for failed', () => {
-        const icon = el.shadowRoot!.querySelector('.tool-call-result .status-icon');
-        expect(icon!.textContent).to.equal('❌');
+        expect(iconText).to.equal('❌');
       });
 
-      it('should display the error detail in the result card', () => {
-        const detail = el.shadowRoot!.querySelector('.tool-call-result-detail');
-        expect(detail!.textContent).to.contain('SSH connection timed out');
+      it('should format the elapsed duration', () => {
+        expect(elapsedText).to.equal('1m35s');
+      });
+
+      describe('when inspected by clicking the failed chip', () => {
+        let inspector: Element | null;
+        let detailText: string;
+
+        beforeEach(async () => {
+          (chip as HTMLElement).click();
+          await el.updateComplete;
+          inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
+          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
+        });
+
+        it('should apply failed styling to the inspector', () => {
+          expect(inspector).to.exist;
+        });
+
+        it('should display the error detail text', () => {
+          expect(detailText).to.contain('SSH connection timed out');
+        });
       });
     });
 
-    describe('when a short tool call completes (under 30s)', () => {
+    describe('when a short-completed task has a sibling live tool call keeping the timer ticking', () => {
       let el: ChatMessageBubble;
-      const completedToolCall: ToolCallState = {
-        toolCallId: 'tc-short-done',
-        title: 'Read File',
-        status: 'completed',
-        kind: 'read',
-        detail: '/path/file.ts',
-        completedAtMs: null, startedAtMs: Date.now() - 2000,
-      };
+      let clock: SinonFakeTimers;
+      let completedElapsedBefore: string;
+      let completedElapsedAfter: string;
+      let liveElapsedAfter: string;
 
       beforeEach(async () => {
-        el = await fixture(html`
-          <chat-message-bubble
-            message-id="msg-tc-short-done"
-            .sender=${'assistant'}
-            content="Done"
-            .toolCalls=${[completedToolCall]}
-          ></chat-message-bubble>
-        `);
-      });
-
-      describe('when a short-completed task has a sibling live tool call keeping the timer ticking', () => {
-        let el: ChatMessageBubble;
-        let clock: SinonFakeTimers;
-
-        beforeEach(() => {
-          clock = useFakeTimers();
-        });
-
-        afterEach(() => {
-          clock.restore();
-        });
+        clock = useFakeTimers({ now: 1_700_000_000_000 });
         const shortCompleted: ToolCallState = {
           toolCallId: 'tc-short',
           title: 'Quick Read',
           status: 'completed',
           kind: 'read',
           detail: '/path/file.ts',
-          completedAtMs: Date.now() - 2000, startedAtMs: Date.now() - 2000,
+          startedAtMs: Date.now() - 2000,
+          completedAtMs: Date.now(),
         };
         const liveInProgress: ToolCallState = {
           toolCallId: 'tc-live',
@@ -714,11 +965,10 @@ describe('ChatMessageBubble', () => {
           status: 'in_progress',
           kind: 'search',
           detail: 'query: test',
-          completedAtMs: null, startedAtMs: Date.now(),
+          startedAtMs: Date.now(),
+          completedAtMs: null,
         };
-
-        beforeEach(async () => {
-          el = await fixture(html`
+        el = await fixture(html`
           <chat-message-bubble
             message-id="msg-tc-sibling"
             .sender=${'assistant'}
@@ -726,37 +976,53 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${[shortCompleted, liveInProgress]}
           ></chat-message-bubble>
         `);
-          // Advance the clock past the 30s threshold — the live tool call keeps
-          // the elapsed timer ticking, which used to cause the short-completed
-          // task's duration to grow and trigger the long-running result card.
-          await clock.tickAsync(35000);
-          await el.updateComplete;
-        });
-
-        it('should NOT render an expanded result card for the short-completed task', () => {
-          const result = el.shadowRoot!.querySelector('.tool-call-result');
-          expect(result).to.not.exist;
-        });
-
-        it('should render the short-completed task as a compact pill', () => {
-          const pills = el.shadowRoot!.querySelectorAll('.tool-call-pill');
-          expect(pills).to.have.lengthOf(1);
-        });
-
-        it('should still render the live tool call as a live row', () => {
-          const live = el.shadowRoot!.querySelector('.tool-call-live');
-          expect(live).to.not.be.null;
-        });
+        completedElapsedBefore = el.shadowRoot!.querySelector('.tool-call-chip[data-tool-call-id="tc-short"] .tool-call-elapsed')?.textContent?.trim() ?? '';
+        await clock.tickAsync(35_000);
+        await el.updateComplete;
+        completedElapsedAfter = el.shadowRoot!.querySelector('.tool-call-chip[data-tool-call-id="tc-short"] .tool-call-elapsed')?.textContent?.trim() ?? '';
+        liveElapsedAfter = el.shadowRoot!.querySelector('.tool-call-chip[data-tool-call-id="tc-live"] .tool-call-elapsed')?.textContent?.trim() ?? '';
       });
 
-      it('should collapse to a compact pill (not an expanded result card)', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill');
-        expect(pill).to.not.be.null;
+      afterEach(() => {
+        clock.restore();
       });
 
-      it('should NOT render an expanded result card', () => {
-        const result = el.shadowRoot!.querySelector('.tool-call-result');
-        expect(result).to.not.exist;
+      it('should keep the completed tool call duration frozen', () => {
+        expect(completedElapsedBefore).to.equal('2s');
+        expect(completedElapsedAfter).to.equal('2s');
+      });
+
+      it('should advance the live tool call elapsed time', () => {
+        expect(liveElapsedAfter).to.equal('35s');
+      });
+    });
+
+    describe('when a completed tool call has no completion timestamp', () => {
+      let el: ChatMessageBubble;
+      let elapsedEl: Element | null;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-tc-no-completed-at"
+            .sender=${'assistant'}
+            content="Done"
+            .toolCalls=${[{
+              toolCallId: 'tc-no-end',
+              title: 'Historical Read',
+              status: 'completed',
+              kind: 'read',
+              detail: '',
+              startedAtMs: Date.now() - 5000,
+              completedAtMs: null,
+            }]}
+          ></chat-message-bubble>
+        `);
+        elapsedEl = el.shadowRoot!.querySelector('.tool-call-chip .tool-call-elapsed');
+      });
+
+      it('should omit the duration indicator', () => {
+        expect(elapsedEl).to.not.exist;
       });
     });
   });
@@ -811,20 +1077,24 @@ describe('ChatMessageBubble', () => {
       });
 
       describe('when the tool call completes (status changes)', () => {
+        let liveChip: Element | null;
+
         beforeEach(async () => {
           el.toolCalls = [{ ...liveToolCall, status: 'completed' }];
           await el.updateComplete;
+          liveChip = el.shadowRoot!.querySelector('.tool-call-chip.live');
         });
 
-        it('should not render the live row anymore', () => {
-          const live = el.shadowRoot!.querySelector('.tool-call-live');
-          expect(live).to.not.exist;
+        it('should no longer mark the chip as live', () => {
+          expect(liveChip).to.not.exist;
         });
       });
     });
 
     describe('when a live tool call has no startedAtMs (historical, not replayed with a timestamp)', () => {
       let el: ChatMessageBubble;
+      let chip: Element | null;
+      let elapsedEl: Element | null;
 
       beforeEach(async () => {
         const toolCallWithoutStart = {
@@ -844,19 +1114,22 @@ describe('ChatMessageBubble', () => {
           ></chat-message-bubble>
         `);
         await el.updateComplete;
+        chip = el.shadowRoot!.querySelector('.tool-call-chip.live');
+        elapsedEl = el.shadowRoot!.querySelector('.tool-call-elapsed');
       });
 
-      it('should still render the live row', () => {
-        expect(el.shadowRoot!.querySelector('.tool-call-live')).to.not.be.null;
+      it('should still render the live chip', () => {
+        expect(chip).to.exist;
       });
 
       it('should not render an elapsed indicator (avoids "NaNs")', () => {
-        expect(el.shadowRoot!.querySelector('.tool-call-elapsed')).to.not.exist;
+        expect(elapsedEl).to.not.exist;
       });
     });
 
     describe('when connected with only completed tool calls', () => {
       let el: ChatMessageBubble;
+      let liveChip: Element | null;
       const completedToolCall: ToolCallState = {
         toolCallId: 'tc-done',
         title: 'Done',
@@ -876,11 +1149,11 @@ describe('ChatMessageBubble', () => {
           ></chat-message-bubble>
         `);
         await el.updateComplete;
+        liveChip = el.shadowRoot!.querySelector('.tool-call-chip.live');
       });
 
-      it('should not show a live row', () => {
-        const live = el.shadowRoot!.querySelector('.tool-call-live');
-        expect(live).to.not.exist;
+      it('should not show a live chip', () => {
+        expect(liveChip).to.not.exist;
       });
     });
   });
@@ -990,9 +1263,11 @@ describe('ChatMessageBubble', () => {
   describe('expandable tool-call inspector', () => {
     describe('when a completed tool call carries JSON arguments and result', () => {
       let el: ChatMessageBubble;
+      let chip: HTMLElement | null;
+      let inspectorBefore: Element | null;
 
       beforeEach(async () => {
-        const now = Date.now();
+        const nowMs = Date.now();
         const toolCalls: ToolCallState[] = [
           {
             toolCallId: 'tc-inspect-1',
@@ -1002,8 +1277,8 @@ describe('ChatMessageBubble', () => {
             detail: 'home',
             arguments: '{"page":"home","includeFrontmatter":true}',
             result: '{"title":"Home Page"}',
-            startedAtMs: now - 500,
-            completedAtMs: now,
+            startedAtMs: nowMs - 500,
+            completedAtMs: nowMs,
           },
         ];
         el = await fixture(html`
@@ -1014,72 +1289,204 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
         `);
+        chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable');
+        inspectorBefore = el.shadowRoot!.querySelector('.tool-call-inspector');
       });
 
-      it('should render a compact expandable pill by default', () => {
-        const pill = el.shadowRoot!.querySelector('.tool-call-pill.expandable');
-        expect(pill).to.exist;
+      it('should render a compact expandable chip by default', () => {
+        expect(chip).to.exist;
+        expect(chip!.getAttribute('aria-expanded')).to.equal('false');
       });
 
       it('should not show the inspector before clicking', () => {
-        const inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
-        expect(inspector).to.not.exist;
+        expect(inspectorBefore).to.not.exist;
       });
 
-      describe('when the pill is clicked', () => {
+      describe('when the chip is clicked', () => {
+        let inspector: Element | null;
+        let argsText: string;
+        let outputText: string;
+        let detailText: string;
+        let ariaExpanded: string | null;
+
         beforeEach(async () => {
-          const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
-          pill.click();
+          chip!.click();
           await el.updateComplete;
+          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          argsText = inspector?.querySelector('.tool-call-arguments')?.textContent ?? '';
+          outputText = inspector?.querySelector('.tool-call-output')?.textContent ?? '';
+          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
+          ariaExpanded = el.shadowRoot!.querySelector('.tool-call-chip.expandable')?.getAttribute('aria-expanded') ?? null;
         });
 
         it('should expand the inspector card', () => {
-          const inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
           expect(inspector).to.exist;
         });
 
+        it('should mark the chip aria-expanded="true"', () => {
+          expect(ariaExpanded).to.equal('true');
+        });
+
         it('should pretty-print JSON arguments', () => {
-          const args = el.shadowRoot!.querySelector('.tool-call-arguments');
-          expect(args!.textContent).to.contain('"page": "home"');
+          expect(argsText).to.contain('"page": "home"');
         });
 
         it('should display the tool result', () => {
-          const out = el.shadowRoot!.querySelector('.tool-call-output');
-          expect(out!.textContent).to.contain('"title": "Home Page"');
+          expect(outputText).to.contain('"title": "Home Page"');
+        });
+
+        it('should preserve distinct tool detail in the inspector', () => {
+          expect(detailText).to.equal('home');
         });
 
         describe('when the collapse button is clicked', () => {
+          let inspectorAfterCollapse: Element | null;
+          let chipAfterCollapse: Element | null;
+
           beforeEach(async () => {
             const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-collapse-btn')!;
             btn.click();
             await el.updateComplete;
+            inspectorAfterCollapse = el.shadowRoot!.querySelector('.tool-call-inspector');
+            chipAfterCollapse = el.shadowRoot!.querySelector('.tool-call-chip.expandable');
           });
 
-          it('should return to the compact pill', () => {
-            expect(el.shadowRoot!.querySelector('.tool-call-inspector')).to.not.exist;
-            expect(el.shadowRoot!.querySelector('.tool-call-pill.expandable')).to.exist;
+          it('should hide the inspector', () => {
+            expect(inspectorAfterCollapse).to.not.exist;
+          });
+
+          it('should restore the collapsed chip', () => {
+            expect(chipAfterCollapse).to.exist;
+            expect(chipAfterCollapse!.getAttribute('aria-expanded')).to.equal('false');
+          });
+        });
+
+        describe('when the chip is clicked a second time', () => {
+          let inspectorAfterToggle: Element | null;
+
+          beforeEach(async () => {
+            const expandedChip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
+            expandedChip.click();
+            await el.updateComplete;
+            inspectorAfterToggle = el.shadowRoot!.querySelector('.tool-call-inspector');
+          });
+
+          it('should close the inspector', () => {
+            expect(inspectorAfterToggle).to.not.exist;
           });
         });
       });
 
-      describe('when Enter is pressed on the pill', () => {
+      describe('when Enter is pressed on the chip', () => {
+        let inspector: Element | null;
+
         beforeEach(async () => {
-          const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
-          pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          chip!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
           await el.updateComplete;
+          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
         });
 
         it('should expand the inspector card', () => {
-          expect(el.shadowRoot!.querySelector('.tool-call-inspector')).to.exist;
+          expect(inspector).to.exist;
         });
+      });
+
+      describe('when Space is pressed on the chip', () => {
+        let inspector: Element | null;
+
+        beforeEach(async () => {
+          chip!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+          await el.updateComplete;
+          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+        });
+
+        it('should expand the inspector card', () => {
+          expect(inspector).to.exist;
+        });
+      });
+    });
+
+    describe('when a tool call has whitespace-only payload fields', () => {
+      let el: ChatMessageBubble;
+      let expandableChip: Element | null;
+      let plainChip: Element | null;
+
+      beforeEach(async () => {
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-ws-payload"
+            .sender=${'assistant'}
+            content="Done."
+            .toolCalls=${[{
+              toolCallId: 'tc-ws',
+              title: 'noop',
+              status: 'completed',
+              kind: 'other',
+              detail: '   \n  ',
+              arguments: '  ',
+              result: '\t',
+              startedAtMs: 0,
+              completedAtMs: null,
+            }]}
+          ></chat-message-bubble>
+        `);
+        expandableChip = el.shadowRoot!.querySelector('.tool-call-chip.expandable');
+        plainChip = el.shadowRoot!.querySelector('.tool-call-chip');
+      });
+
+      it('should render a non-expandable chip', () => {
+        expect(plainChip).to.exist;
+        expect(expandableChip).to.not.exist;
+      });
+    });
+
+    describe('when an expandable tool call has undefined detail at runtime', () => {
+      let el: ChatMessageBubble;
+      let inspector: Element | null;
+      let detailSection: Element | null;
+
+      beforeEach(async () => {
+        const toolCall = {
+          toolCallId: 'tc-undef-detail',
+          title: 'read_page',
+          status: 'completed',
+          kind: 'read',
+          detail: undefined as unknown as string,
+          arguments: '{"page":"home"}',
+          startedAtMs: 0,
+          completedAtMs: null,
+        };
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-undef-detail"
+            .sender=${'assistant'}
+            content="Done."
+            .toolCalls=${[toolCall]}
+          ></chat-message-bubble>
+        `);
+        const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
+        chip.click();
+        await el.updateComplete;
+        inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+        detailSection = inspector?.querySelector('.tool-call-detail') ?? null;
+      });
+
+      it('should open the inspector without throwing', () => {
+        expect(inspector).to.exist;
+      });
+
+      it('should omit the detail section', () => {
+        expect(detailSection).to.not.exist;
       });
     });
 
     describe('when a failed tool call carries an error message', () => {
       let el: ChatMessageBubble;
+      let inspector: Element | null;
+      let errText: string;
 
       beforeEach(async () => {
-        const now = Date.now();
+        const nowMs = Date.now();
         const toolCalls: ToolCallState[] = [
           {
             toolCallId: 'tc-err-1',
@@ -1089,8 +1496,8 @@ describe('ChatMessageBubble', () => {
             detail: '',
             arguments: '{"page":"secret"}',
             errorMessage: 'permission denied',
-            startedAtMs: now - 300,
-            completedAtMs: now,
+            startedAtMs: nowMs - 300,
+            completedAtMs: nowMs,
           },
         ];
         el = await fixture(html`
@@ -1101,19 +1508,19 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
         `);
-        const pill = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-pill.expandable')!;
-        pill.click();
+        const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
+        chip.click();
         await el.updateComplete;
+        inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
+        errText = el.shadowRoot!.querySelector('.tool-call-error')?.textContent ?? '';
       });
 
       it('should apply failed styling to the inspector', () => {
-        const inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
         expect(inspector).to.exist;
       });
 
       it('should render the error message section', () => {
-        const err = el.shadowRoot!.querySelector('.tool-call-error');
-        expect(err!.textContent).to.equal('permission denied');
+        expect(errText).to.equal('permission denied');
       });
     });
   });
@@ -1173,6 +1580,9 @@ describe('ChatMessageBubble', () => {
 
     describe('when reasoning is streaming before any body text arrives', () => {
       let el: ChatMessageBubble;
+      let channel: HTMLDetailsElement | null;
+      let summaryText: string;
+      let contentEl: Element | null;
 
       beforeEach(async () => {
         el = await fixture(html`
@@ -1182,22 +1592,26 @@ describe('ChatMessageBubble', () => {
             .reasoning=${'Checking pantry frontmatter'}
           ></chat-message-bubble>
         `);
+        channel = el.shadowRoot!.querySelector<HTMLDetailsElement>('.reasoning-channel');
+        summaryText = channel?.querySelector('.reasoning-summary')?.textContent?.trim() ?? '';
+        contentEl = el.shadowRoot!.querySelector('.content');
       });
 
-      it('should open the reasoning channel live with a Thinking summary', () => {
-        const channel = el.shadowRoot!.querySelector<HTMLDetailsElement>('.reasoning-channel');
+      it('should start collapsed even while streaming with a Thinking summary', () => {
         expect(channel).to.exist;
-        expect(channel!.open).to.be.true;
-        expect(channel!.querySelector('.reasoning-summary')?.textContent?.trim()).to.equal('💭 Thinking…');
+        expect(channel!.open).to.equal(false);
+        expect(summaryText).to.equal('💭 Thinking…');
       });
 
       it('should not render an empty .content node', () => {
-        expect(el.shadowRoot!.querySelector('.content')).to.be.null;
+        expect(contentEl).to.be.null;
       });
     });
 
     describe('when message holds only a placeholder for pre-text tool calls', () => {
       let el: ChatMessageBubble;
+      let contentEl: Element | null;
+      let chipName: string;
 
       beforeEach(async () => {
         el = await fixture(html`
@@ -1216,11 +1630,13 @@ describe('ChatMessageBubble', () => {
             }]}
           ></chat-message-bubble>
         `);
+        contentEl = el.shadowRoot!.querySelector('.content');
+        chipName = el.shadowRoot!.querySelector('.tool-call-chip .tool-call-name')?.textContent?.trim() ?? '';
       });
 
-      it('should render the live tool call without an empty .content container', () => {
-        expect(el.shadowRoot!.querySelector('.content')).to.be.null;
-        expect(el.shadowRoot!.querySelector('.tool-call-live-title')?.textContent?.trim()).to.equal('GetFrontmatter');
+      it('should render the live tool call inside the tools section without an empty .content container', () => {
+        expect(contentEl).to.be.null;
+        expect(chipName).to.equal('GetFrontmatter');
       });
     });
   });
@@ -1249,7 +1665,7 @@ describe('ChatMessageBubble', () => {
       let el: ChatMessageBubble;
       let longChunk: string;
       let detailsEl: HTMLDetailsElement | null;
-      let pills: NodeListOf<Element>;
+      let chips: NodeListOf<Element>;
 
       beforeEach(async () => {
         longChunk = 'AA and AAA batteries live in the kitchen junk drawer. '.repeat(25);
@@ -1313,7 +1729,7 @@ describe('ChatMessageBubble', () => {
           ></chat-message-bubble>
         `);
         detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.memories-disclosure');
-        pills = el.shadowRoot!.querySelectorAll('.tool-call-pill');
+        chips = el.shadowRoot!.querySelectorAll('.tool-call-chip');
       });
 
       it('should render the memories disclosure collapsed by default', () => {
@@ -1327,10 +1743,10 @@ describe('ChatMessageBubble', () => {
         expect(detailsEl!.querySelector('.memories-preview')?.textContent).to.contain('Household Batteries');
       });
 
-      it('should keep model-initiated SemanticSearch tool calls visible as ordinary tool pills', () => {
-        expect(pills).to.have.lengthOf(2);
-        expect(pills[0]?.getAttribute('title')).to.contain('SemanticSearch');
-        expect(pills[1]?.getAttribute('title')).to.contain('ReadPage');
+      it('should keep model-initiated SemanticSearch tool calls as ordinary tool chips in the tools section', () => {
+        expect(chips).to.have.lengthOf(2);
+        expect(chips[0]?.getAttribute('title')).to.contain('SemanticSearch');
+        expect(chips[1]?.getAttribute('title')).to.contain('ReadPage');
       });
 
       describe('when expanded by the user', () => {

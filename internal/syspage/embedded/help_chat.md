@@ -55,12 +55,15 @@ labeled with the agent that produced it, so replies made while a switch is in
 flight are never mislabeled.
 
 Only agents registered in the server's inventory appear in the list; each entry
-shows its availability (green dot = reachable, grey = not connected). The local
-agent appears when the pool daemon has registered itself with the server; remote
-agents (AG-UI endpoints, see [[help_agent_inventory]]) appear as configured by
-the server operator, marked unavailable until their routing is brought online.
-You can bind an agent that is currently unavailable — the binding sticks, and
-routing starts when the agent becomes reachable.
+shows its availability (green dot = reachable, grey = not connected). The active
+agent's availability indicator in the selector derives from the same live thread
+status (`GET /api/agui/threads/{page}/status`) that drives the composer and
+connection status banner, so the panel never shows conflicting availability
+states. The local agent appears when the pool daemon has registered itself with
+the server; remote agents (AG-UI endpoints, see [[help_agent_inventory]]) appear
+as configured by the server operator, marked unavailable until their routing is
+brought online. You can bind an agent that is currently unavailable — the
+binding sticks, and routing starts when the agent becomes reachable.
 
 While the assistant works a turn, the
 panel shows **live activity** so you can see what it is actually doing instead of
@@ -71,42 +74,47 @@ A **Stop** button is shown for the whole active turn — while thinking, using
 tools, and streaming — not just while waiting for the first token. It cancels
 the active run via `POST /api/agui/threads/{page}/cancel`.
 
-## Live tool-use progress
+## Assistant turn sections and live tool-use progress
 
-As the assistant invokes tools, each one appears in the message it belongs to:
+Sections inside each assistant turn render in the order they happen —
+**🧠 Memories**, **💭 Thinking / Reasoning**, **🔧 Tools**, and finally the
+**response text**. All three collapsible sections start **collapsed by default**
+with their summary headers visible so long multi-tool turns stay compact on both
+desktop and mobile:
 
-- **While a tool is running** (`pending` or `in_progress`) it shows an expanded
-  row: a status indicator, a glyph for the tool kind (read, edit, execute,
-  search, think, fetch, …), the tool title, the elapsed time, and a detail line
-  (for example the file `path:line` it is touching). The detail area is
-  height-bounded and scrolls, so a chatty tool can't blow out the layout.
-- **When a tool finishes** (`completed` or `failed`) the row collapses to a
-  compact pill. Click any tool pill (or press `Enter`/`Space`) to expand a
-  structured inspector showing pretty-printed JSON **Arguments**, **Result**,
-  and distinct **Error** styling when a tool fails.
-
-## Collapsible reasoning, memories disclosure, and run outcomes
-
-- **Reasoning channel** — when an agent streams thinking/reasoning blocks, they
-  are surfaced in a dedicated collapsible **💭 Reasoning** section above the
-  final answer instead of cluttering the main message body.
-- **Memories disclosure** — before each interactive chat turn is sent
+- **🧠 Memories disclosure** — before each interactive chat turn is sent
   to the agent, the pool harness automatically runs a pre-inference
   `SearchService.SemanticSearch` against the wiki using the user's message (top
   5 chunks, max 2 per page, no score cutoff) and inserts any matching chunks
   into the prompt as a delimited `## Injected Wiki Memories` block. Those
   inserted chunks — and only those chunks — are the turn's **memories**. A
-  collapsed-by-default **🧠 Memories** disclosure appears above the answer
+  collapsed-by-default **🧠 Memories** section appears first in the turn,
   showing the exact payload inserted into that turn — search query, injected
   chunk count, and every injected chunk's rank, page title/link, page
   identifier, heading path, similarity score, and full untruncated chunk text
   (never re-queried). When the pre-inference search returns zero results,
-  nothing is injected and the disclosure shows **Memories (0 results)** so you
+  nothing is injected and the header shows **Memories (0 results)** so you
   can tell a zero-hit search apart from a turn with no injection; when the
   search errors or times out, the turn still proceeds without a memory block and
-  the disclosure shows **Memories (error)**. Any `SemanticSearch` tool calls the
-  agent chooses to invoke itself are ordinary searches rendered in the tool-call
-  row — never memories.
+  the header shows **Memories (error)**. Any `SemanticSearch` tool calls the
+  agent chooses to invoke itself are ordinary searches rendered in the Tools
+  section — never memories.
+- **💭 Thinking / Reasoning channel** — when an agent streams thinking/reasoning
+  blocks, they appear in a collapsed-by-default collapsible section right below
+  Memories (**💭 Thinking…** while streaming before answer text arrives, then
+  **💭 Reasoning**). Expand the header whenever you want to read the thought
+  stream.
+- **🔧 Tools section** — all tool calls for the turn are grouped into a single
+  collapsed-by-default **🔧 Tools (N)** section placed directly above the
+  response text. The summary header shows the total tool-call count at a glance
+  along with live running or failed counts (`· 1 running`, `· 1 failed`) when
+  applicable. Expanding the section reveals all tool entries in a compact
+  wrapping chip flow showing each call's status (`•` pending, `⏳` running, `✅`
+  completed, `❌` failed), kind glyph (when known), tool name, and duration
+  (ticking live while running, final duration once finished). Tap any chip with
+  inspectable payload (or press `Enter`/`Space`) to open its structured detail
+  inspector below the chip flow with pretty-printed JSON **Arguments**,
+  **Result**, **Detail**, and distinct **Error** styling when a tool fails.
 - **Page continuity notes & schedules** — durable page-level `agent.chat_context`
   notes, schedules, and background activity live in one place: **Tools → Agent
   Details** (no duplicate `State` pill in the chat drawer header).

@@ -113,7 +113,7 @@ export const LiveToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A tool call in the in_progress state renders as a live expanded row showing the title, detail path, and elapsed time. The elapsed timer ticks every second.',
+        story: 'A tool call in the in_progress state renders inside the collapsed-by-default Tools section (showing "1 running" in the header). Expand Tools to see the compact live chip with title and ticking elapsed time; tap the chip to inspect its detail.',
       },
     },
   },
@@ -143,7 +143,7 @@ export const PendingToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A pending tool call also renders in the live expanded view (not yet started but queued).',
+        story: 'A pending tool call renders inside the collapsed-by-default Tools section as a live compact chip.',
       },
     },
   },
@@ -151,6 +151,7 @@ export const PendingToolCall: Story = {
 
 export const CompletedToolCall: Story = {
   render: () => {
+    const nowMs = Date.now();
     const toolCalls: ToolCallState[] = [
       {
         toolCallId: 'tc-done-1',
@@ -158,7 +159,8 @@ export const CompletedToolCall: Story = {
         status: 'completed',
         kind: 'read',
         detail: '/wiki/InventoryPage',
-        completedAtMs: null, startedAtMs: Date.now() - 3000,
+        startedAtMs: nowMs - 3000,
+        completedAtMs: nowMs - 1200,
       },
       {
         toolCallId: 'tc-done-2',
@@ -166,7 +168,8 @@ export const CompletedToolCall: Story = {
         status: 'completed',
         kind: 'search',
         detail: 'query: hammer',
-        completedAtMs: null, startedAtMs: Date.now() - 1500,
+        startedAtMs: nowMs - 1500,
+        completedAtMs: nowMs - 800,
       },
     ];
     return html`
@@ -181,7 +184,7 @@ export const CompletedToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Completed tool calls collapse to compact single-line pills showing only the status icon and title.',
+        story: 'Completed tool calls live inside the collapsible Tools section before the response text and flow as compact chips showing status, kind glyph, tool name, and duration.',
       },
     },
   },
@@ -211,7 +214,7 @@ export const FailedToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A failed tool call renders as a compact pill with the ❌ icon.',
+        story: 'A failed tool call highlights "1 failed" in the Tools header and renders as a failed compact chip with the ❌ icon.',
       },
     },
   },
@@ -219,6 +222,7 @@ export const FailedToolCall: Story = {
 
 export const MixedToolCalls: Story = {
   render: () => {
+    const nowMs = Date.now();
     const toolCalls: ToolCallState[] = [
       {
         toolCallId: 'tc-mix-1',
@@ -226,7 +230,8 @@ export const MixedToolCalls: Story = {
         status: 'completed',
         kind: 'read',
         detail: '/wiki/InventoryPage',
-        completedAtMs: null, startedAtMs: Date.now() - 8000,
+        startedAtMs: nowMs - 8000,
+        completedAtMs: nowMs - 6500,
       },
       {
         toolCallId: 'tc-mix-2',
@@ -234,7 +239,8 @@ export const MixedToolCalls: Story = {
         status: 'completed',
         kind: 'search',
         detail: 'query: hammer',
-        completedAtMs: null, startedAtMs: Date.now() - 6000,
+        startedAtMs: nowMs - 6000,
+        completedAtMs: nowMs - 5300,
       },
       {
         toolCallId: 'tc-mix-3',
@@ -242,7 +248,7 @@ export const MixedToolCalls: Story = {
         status: 'in_progress',
         kind: 'edit',
         detail: 'wiki/InventoryPage — setting quantity: 5',
-        completedAtMs: null, startedAtMs: Date.now() - 1200,
+        completedAtMs: null, startedAtMs: nowMs - 1200,
       },
     ];
     return html`
@@ -257,7 +263,7 @@ export const MixedToolCalls: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Mixed tool calls: completed ones collapse to pills, in-progress ones expand with detail and elapsed time.',
+        story: 'Mixed tool calls flow side-by-side inside the single collapsible Tools section, each showing its name, status, and duration.',
       },
     },
   },
@@ -358,7 +364,7 @@ export const LongRunningToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A long-running tool call (elapsed > 30s) escalates to a prominent card with a pulsing status icon, accent border, and more visible elapsed time. The detail line shows queue position from the A2A server.',
+        story: 'A long-running tool call (elapsed > 30s) renders as a live chip with a pulsing status icon and elapsed time inside the Tools section; tap it to inspect its detail line.',
       },
     },
   },
@@ -388,7 +394,7 @@ export const LongRunningToolCallCompleted: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'When a long-running tool call completes, it shows an expanded result card with the title, duration, and detail — not a collapsed pill. This gives the user immediate visibility into what happened.',
+        story: 'When a long-running tool call completes, its compact chip shows the total duration (e.g. 3m5s) and opens its full detail inspector on click.',
       },
     },
   },
@@ -418,7 +424,7 @@ export const LongRunningToolCallFailed: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A failed long-running task shows the expanded result card with a red-tinted border, making the failure visible without requiring hover.',
+        story: 'A failed long-running tool call shows a red-tinted compact chip with duration and opens the error inspector on click.',
       },
     },
   },
@@ -463,7 +469,7 @@ export const ExpandableToolCalls: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Completed and failed tool-call pills expand on click (or Enter/Space) to show pretty-printed JSON arguments, result output, and distinct error styling.',
+        story: 'Expand the Tools section and click (or press Enter/Space on) any tool chip to open its structured inspector showing pretty-printed JSON arguments, result output, detail, and distinct error styling.',
       },
     },
   },
@@ -614,6 +620,60 @@ export const WithIndexBackfilling: Story = {
     docs: {
       description: {
         story: 'Disclosure showing the index backfilling warning badge when the pre-inference search reports indexReady=false.',
+      },
+    },
+  },
+};
+
+export const MultiToolTurn: Story = {
+  render: () => {
+    const nowMs = Date.now();
+    const injectedMemories: InjectedMemoriesState = {
+      query: 'where are spare batteries stored',
+      indexReady: true,
+      isError: false,
+      error: '',
+      chunks: [
+        {
+          rank: 1,
+          identifier: 'household_batteries',
+          title: 'Household Batteries',
+          score: 14.874,
+          chunkText: 'AA and AAA alkaline batteries are kept in the kitchen junk drawer next to the flashlight.',
+          headingPath: ['Storage', 'Batteries'],
+          headingSlug: 'batteries',
+          chunkOrdinal: 0,
+          chunkCount: 2,
+        },
+      ],
+    };
+    const toolCalls: ToolCallState[] = [
+      { toolCallId: 'tc-1', title: 'ReadPage', status: 'completed', kind: 'read', detail: 'household_batteries', arguments: '{"identifier":"household_batteries"}', result: '{"ok":true}', startedAtMs: nowMs - 5000, completedAtMs: nowMs - 4860 },
+      { toolCallId: 'tc-2', title: 'SemanticSearch', status: 'completed', kind: 'search', detail: 'bin B3 batteries', arguments: '{"query":"bin B3 batteries"}', result: '{"hits":2}', startedAtMs: nowMs - 4800, completedAtMs: nowMs - 4480 },
+      { toolCallId: 'tc-3', title: 'GetFrontmatter', status: 'completed', kind: 'read', detail: 'garage_organizer', arguments: '{"identifier":"garage_organizer"}', result: '{"bin_b3_count":6}', startedAtMs: nowMs - 4400, completedAtMs: nowMs - 4315 },
+      { toolCallId: 'tc-4', title: 'ListInventory', status: 'completed', kind: 'read', detail: 'garage_west_shelf', arguments: '{"container":"garage_west_shelf"}', result: '{"items":2}', startedAtMs: nowMs - 4200, completedAtMs: nowMs - 3990 },
+      { toolCallId: 'tc-5', title: 'EditFrontmatter', status: 'failed', kind: 'edit', detail: 'garage_organizer', arguments: '{"identifier":"garage_organizer"}', errorMessage: 'permission denied', startedAtMs: nowMs - 3900, completedAtMs: nowMs - 3720 },
+      { toolCallId: 'tc-6', title: 'VerifyStock', status: 'in_progress', kind: 'execute', detail: 'checking pantry log', startedAtMs: nowMs - 2500, completedAtMs: null },
+    ];
+    return html`
+      <div style="max-width: 350px;">
+        <chat-message-bubble
+          message-id="msg-multi-tool-turn"
+          .sender=${'assistant'}
+          sender-name="Assistant"
+          agent-display-name="Local Agent"
+          .injectedMemories=${injectedMemories}
+          .reasoning=${'Checking injected memories and verifying inventory counts before replying.'}
+          .toolCalls=${toolCalls}
+          .renderedHtml=${'<p>AA and AAA batteries are in the <strong>kitchen junk drawer</strong>, and spare 9V / CR2032 cells are in <strong>bin B3 on the west garage shelf</strong>.</p>'}
+        ></chat-message-bubble>
+      </div>
+    `;
+  },
+  parameters: {
+    docs: {
+      description: {
+        story: 'Full multi-tool turn at mobile drawer width (350px): renders Memories → Reasoning → Tools (6) → Response text, all three sections collapsed by default. Expand Tools to see the compact wrapping chip layout and tap any chip to inspect its payload.',
       },
     },
   },

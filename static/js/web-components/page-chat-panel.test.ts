@@ -2725,9 +2725,13 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
   describe('pollChatStatus()', () => {
 
     describe('when getThreadStatus returns connected=true', () => {
+      let refreshSpy: SinonSpy;
 
       beforeEach(async () => {
         el.page = 'test-page';
+        el.agentConnected = false;
+        const selector = el.shadowRoot!.querySelector<HTMLElement & { refresh: () => void }>('agent-selector')!;
+        refreshSpy = spy(selector, 'refresh');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
         (el as any).aguiClient = {
           getThreadStatus: stub().resolves({
@@ -2756,13 +2760,20 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       it('should store the effective agent display name', () => {
         expect(el.effectiveAgentDisplayName).to.equal('Helper Agent');
       });
+
+      it('should refresh the agent-selector on availability transition', () => {
+        expect(refreshSpy.calledOnce).to.equal(true);
+      });
     });
 
     describe('when getThreadStatus returns connected=false', () => {
+      let refreshSpy: SinonSpy;
 
       beforeEach(async () => {
         el.page = 'test-page';
         el.agentConnected = true;
+        const selector = el.shadowRoot!.querySelector<HTMLElement & { refresh: () => void }>('agent-selector')!;
+        refreshSpy = spy(selector, 'refresh');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
         (el as any).aguiClient = {
           getThreadStatus: stub().resolves({
@@ -2781,13 +2792,20 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
       it('should set agentConnected to false', () => {
         expect(el.agentConnected).to.equal(false);
       });
+
+      it('should refresh the agent-selector on disconnect transition', () => {
+        expect(refreshSpy.calledOnce).to.equal(true);
+      });
     });
 
     describe('when getThreadStatus throws', () => {
+      let refreshSpy: SinonSpy;
 
       beforeEach(async () => {
         el.page = 'test-page';
         el.agentConnected = true;
+        const selector = el.shadowRoot!.querySelector<HTMLElement & { refresh: () => void }>('agent-selector')!;
+        refreshSpy = spy(selector, 'refresh');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- replacing private aguiClient for testing
         (el as any).aguiClient = {
           getThreadStatus: stub().rejects(new Error('network error')),
@@ -2799,6 +2817,10 @@ describe('PageChatPanel pollChatStatus and sendMessage', () => {
 
       it('should set agentConnected to false', () => {
         expect(el.agentConnected).to.equal(false);
+      });
+
+      it('should refresh the agent-selector when the error flips availability', () => {
+        expect(refreshSpy.calledOnce).to.equal(true);
       });
     });
 
@@ -3819,14 +3841,20 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
     });
 
     describe('when agent-selector reports registered agents', () => {
+      let selectorEl: HTMLElement & { agentConnected: boolean | null };
+      let selectorHidden: boolean;
+      let selectorConnected: boolean | null;
+
       beforeEach(async () => {
-        const selector = el.shadowRoot!.querySelector('agent-selector')!;
-        selector.dispatchEvent(new CustomEvent('agents-loaded', {
+        selectorEl = el.shadowRoot!.querySelector<HTMLElement & { agentConnected: boolean | null }>('agent-selector')!;
+        selectorEl.dispatchEvent(new CustomEvent('agents-loaded', {
           detail: { count: 1 },
           bubbles: true,
           composed: true,
         }));
         await el.updateComplete;
+        selectorHidden = Boolean(selectorEl.hidden);
+        selectorConnected = selectorEl.agentConnected;
       });
 
       it('should hide the duplicate panel-title so the agent name is shown once', () => {
@@ -3834,8 +3862,41 @@ describe('PageChatPanel visual viewport sizing (issue #1445)', () => {
       });
 
       it('should reveal the agent-selector', () => {
-        const selector = el.shadowRoot!.querySelector<HTMLElement>('agent-selector');
-        expect(selector?.hidden).to.equal(false);
+        expect(selectorHidden).to.equal(false);
+      });
+
+      it('should pass live agentConnected state to the agent-selector', () => {
+        expect(selectorConnected).to.equal(true);
+      });
+
+      describe('when agent-selector dispatches agent-selected', () => {
+        beforeEach(async () => {
+          pollChatStatusStub.resetHistory();
+          selectorEl.dispatchEvent(new CustomEvent('agent-selected', {
+            detail: { agentId: 'offline-agent' },
+            bubbles: true,
+            composed: true,
+          }));
+          await el.updateComplete;
+        });
+
+        it('should immediately poll thread status', () => {
+          expect(pollChatStatusStub.calledOnce).to.equal(true);
+        });
+      });
+
+      describe('when live agentConnected transitions to false', () => {
+        let updatedSelectorConnected: boolean | null;
+
+        beforeEach(async () => {
+          el.agentConnected = false;
+          await el.updateComplete;
+          updatedSelectorConnected = selectorEl.agentConnected;
+        });
+
+        it('should propagate the updated availability to the selector', () => {
+          expect(updatedSelectorConnected).to.equal(false);
+        });
       });
     });
 

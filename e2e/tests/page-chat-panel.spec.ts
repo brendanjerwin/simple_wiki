@@ -438,14 +438,22 @@ test.describe('Chat Panel', () => {
       await expect(disclosure1).not.toHaveAttribute('open', '');
       await expect(disclosure1.locator('.memories-label')).toContainText('Memories (2 injected)');
 
-      // Reasoning channel renders from AG-UI REASONING_MESSAGE_CONTENT directly (no <details> HTML hack).
-      await expect(bubble1.locator('.reasoning-channel')).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      // Reasoning channel renders collapsed by default from AG-UI REASONING_MESSAGE_CONTENT directly.
+      const reasoning1 = bubble1.locator('.reasoning-channel');
+      await expect(reasoning1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(reasoning1).not.toHaveAttribute('open', '');
       await expect(bubble1.locator('.reasoning-body')).toContainText('Checking household storage notes.');
 
-      // Model-initiated SemanticSearch stays visible as an ordinary tool pill alongside ReadPage.
-      await expect(bubble1.locator('.tool-call-pill')).toHaveCount(2);
-      await expect(bubble1.locator('.tool-call-pill').nth(0)).toHaveAttribute('title', /SemanticSearch/);
-      await expect(bubble1.locator('.tool-call-pill').nth(1)).toHaveAttribute('title', /ReadPage/);
+      // Tools section starts collapsed with count and reveals model-initiated SemanticSearch alongside ReadPage.
+      const tools1 = bubble1.locator('.tools-disclosure');
+      await expect(tools1).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(tools1).not.toHaveAttribute('open', '');
+      await expect(tools1.locator('.tools-label')).toContainText('Tools (2)');
+      await tools1.locator('.tools-summary').click();
+      await expect(tools1).toHaveAttribute('open', '');
+      await expect(tools1.locator('.tool-call-chip')).toHaveCount(2);
+      await expect(tools1.locator('.tool-call-chip').nth(0)).toHaveAttribute('title', /SemanticSearch/);
+      await expect(tools1.locator('.tool-call-chip').nth(1)).toHaveAttribute('title', /ReadPage/);
 
       // Turn 2 zero-hit disclosure renders collapsed with 0 results and query preview.
       const disclosure2 = bubble2.locator('.memories-disclosure');
@@ -482,6 +490,225 @@ test.describe('Chat Panel', () => {
       await expect(replayedDisclosure2.locator('.memories-label')).toContainText('Memories (0 results)');
 
       await expect(page.locator(`page-chat-panel chat-message-bubble[message-id="${msg3Id}"] .memories-disclosure`)).toHaveCount(0);
+    });
+  });
+
+  test.describe('Turn sections order, collapsed defaults, flowed tools, and availability truth', () => {
+    const testPage = 'home';
+    const encodeSSE = (events: unknown[]): string =>
+      events.map((evt) => `data: ${JSON.stringify(evt)}\n\n`).join('');
+
+    test.beforeEach(async ({ page }) => {
+      await page.request.delete(`/api/agui/threads/${testPage}`);
+      await navigateAndWait(page);
+    });
+
+    test.afterEach(async ({ page }) => {
+      await page.request.delete(`/api/agui/threads/${testPage}`);
+    });
+
+    test('should render Memories -> Thinking -> Tools -> Response in order, all collapsed on first render, with flowed wrapping tool chips and detail inspector', async ({ page }) => {
+      const nowMs = Date.now();
+      const msgId = 'turn-order-msg';
+      const streamingMsgId = 'turn-streaming-msg';
+
+      const memoriesPayload = {
+        query: 'where are spare batteries stored',
+        indexReady: true,
+        isError: false,
+        error: '',
+        chunks: [
+          {
+            rank: 1,
+            identifier: 'household_batteries',
+            title: 'Household Batteries',
+            score: 14.874,
+            chunkText: 'AA and AAA alkaline batteries live in the kitchen junk drawer.',
+            headingPath: ['Storage', 'Batteries'],
+            headingSlug: 'batteries',
+            chunkOrdinal: 0,
+            chunkCount: 1,
+          },
+        ],
+      };
+
+      const sseBody = encodeSSE([
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            {
+              id: msgId,
+              role: 'assistant',
+              content: 'AA and AAA batteries are in the **kitchen junk drawer**.',
+              reasoning: 'Reviewing injected memory and verifying counts with tools.',
+              toolCalls: [
+                { id: 'tc-1', type: 'function', function: { name: 'ReadPage', arguments: '{"page":"batteries"}' }, status: 'completed', kind: 'read', detail: 'batteries', result: '{"ok":true}', startedAtMs: nowMs - 5000, completedAtMs: nowMs - 4860 },
+                { id: 'tc-2', type: 'function', function: { name: 'Search', arguments: '{"q":"9V"}' }, status: 'completed', kind: 'search', detail: '9V', result: '{"hits":1}', startedAtMs: nowMs - 4800, completedAtMs: nowMs - 4500 },
+                { id: 'tc-3', type: 'function', function: { name: 'ListPages', arguments: '{}' }, status: 'completed', kind: 'read', detail: '', result: '[]', startedAtMs: nowMs - 4400, completedAtMs: nowMs - 4250 },
+                { id: 'tc-4', type: 'function', function: { name: 'GetMeta', arguments: '{}' }, status: 'completed', kind: 'read', detail: '', result: '{}', startedAtMs: nowMs - 4200, completedAtMs: nowMs - 4120 },
+                { id: 'tc-5', type: 'function', function: { name: 'EditPage', arguments: '{"page":"garage"}' }, status: 'failed', kind: 'edit', detail: 'garage', errorMessage: 'permission denied', startedAtMs: nowMs - 4000, completedAtMs: nowMs - 3850 },
+                { id: 'tc-6', type: 'function', function: { name: 'Verify', arguments: '{}' }, status: 'in_progress', kind: 'execute', detail: 'checking log', startedAtMs: nowMs - 2500 },
+              ],
+            },
+            {
+              id: streamingMsgId,
+              role: 'assistant',
+              content: '',
+              reasoning: 'Still reasoning before emitting any response text.',
+            },
+          ],
+        },
+        { type: 'ACTIVITY_SNAPSHOT', messageId: msgId, activityType: 'memories_injected', replace: true, content: memoriesPayload },
+      ]);
+
+      await page.route(`**/api/agui/threads/${testPage}/events`, (route) => {
+        void route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+          body: sseBody,
+        });
+      });
+
+      await openChatPanel(page);
+
+      const bubble = page.locator(`page-chat-panel chat-message-bubble[message-id="${msgId}"]`);
+      const streamingBubble = page.locator(`page-chat-panel chat-message-bubble[message-id="${streamingMsgId}"]`);
+      await expect(bubble).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(streamingBubble).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+
+      const memories = bubble.locator('.memories-disclosure');
+      const reasoning = bubble.locator('.reasoning-channel');
+      const tools = bubble.locator('.tools-disclosure');
+      const content = bubble.locator('.content');
+
+      // 1. All three sections start collapsed on first render (including streaming reasoning-only!).
+      await expect(memories).not.toHaveAttribute('open', '');
+      await expect(reasoning).not.toHaveAttribute('open', '');
+      await expect(tools).not.toHaveAttribute('open', '');
+      await expect(tools.locator('.tools-summary')).toContainText('Tools (6)');
+      await expect(tools.locator('.tools-summary')).toContainText('1 running');
+      await expect(tools.locator('.tools-summary')).toContainText('1 failed');
+
+      const streamingReasoning = streamingBubble.locator('.reasoning-channel');
+      await expect(streamingReasoning).not.toHaveAttribute('open', '');
+      await expect(streamingReasoning.locator('.reasoning-summary')).toContainText('Thinking…');
+
+      // 2. Visual top-to-bottom order matches actual turn execution: Memories < Thinking < Tools < Response.
+      const [memBox, reasonBox, toolsBox, contentBox] = await Promise.all([
+        memories.boundingBox(),
+        reasoning.boundingBox(),
+        tools.boundingBox(),
+        content.boundingBox(),
+      ]);
+      expect(memBox).not.toBeNull();
+      expect(reasonBox).not.toBeNull();
+      expect(toolsBox).not.toBeNull();
+      expect(contentBox).not.toBeNull();
+      expect(memBox!.y).toBeLessThan(reasonBox!.y);
+      expect(reasonBox!.y).toBeLessThan(toolsBox!.y);
+      expect(toolsBox!.y).toBeLessThan(contentBox!.y);
+
+      // 3. Expanding Tools reveals compact flowing/wrapping chips (multiple chips per row, wrapping across rows).
+      await tools.locator('.tools-summary').click();
+      await expect(tools).toHaveAttribute('open', '');
+
+      const chips = tools.locator('.tool-call-chip');
+      await expect(chips).toHaveCount(6);
+      await expect(chips.nth(0).locator('.tool-call-name')).toHaveText('ReadPage');
+      await expect(chips.nth(0).locator('.tool-call-elapsed')).toHaveText('140ms');
+      await expect(chips.nth(4).locator('.tool-call-name')).toHaveText('EditPage');
+      await expect(chips.nth(5).locator('.tool-call-name')).toHaveText('Verify');
+
+      const chipBoxes = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => chips.nth(i).boundingBox()),
+      );
+      for (const b of chipBoxes) {
+        expect(b).not.toBeNull();
+      }
+      // At least two chips share the first row horizontally (flowing, not stacked full-width bars).
+      expect(Math.abs(chipBoxes[0]!.y - chipBoxes[1]!.y)).toBeLessThan(6);
+      expect(chipBoxes[1]!.x).toBeGreaterThan(chipBoxes[0]!.x);
+      // Across 6 chips inside the 350px chat drawer, chips wrap onto subsequent rows.
+      expect(chipBoxes[5]!.y).toBeGreaterThan(chipBoxes[0]!.y);
+
+      // 4. Tapping an expandable chip reveals its detail inspector.
+      await chips.nth(4).click();
+      const inspector = tools.locator('.tool-call-inspector.failed');
+      await expect(inspector).toBeVisible();
+      await expect(inspector.locator('.tool-call-error')).toContainText('permission denied');
+      await expect(inspector.locator('.tool-call-arguments')).toContainText('"page": "garage"');
+    });
+
+    test('should derive agent selector availability from live thread status with no bound agent unavailable note', async ({ page }) => {
+      await page.route(`**/api/agui/threads/${testPage}/status`, (route) => {
+        void route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            threadId: testPage,
+            connected: true,
+            running: false,
+            agentId: 'local-acp',
+            agentDisplayName: 'Local Agent',
+            messageCount: 0,
+            pendingInterruptCount: 0,
+          }),
+        });
+      });
+
+      await page.goto('/home/view');
+      await expect(page.locator('#rendered')).toBeAttached({ timeout: COMPONENT_LOAD_TIMEOUT_MS });
+      await openChatPanel(page);
+
+      // Wait for live thread status poll and any transition-triggered agent-selector load to settle.
+      await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect
+        .poll(
+          () => page.evaluate(() => {
+            const panel = document.querySelector('page-chat-panel');
+            const selector = panel?.shadowRoot?.querySelector('agent-selector') as (HTMLElement & Record<string, unknown>) | null;
+            return selector ? !selector['_loading'] : false;
+          }),
+          { timeout: PANEL_INTERACTION_TIMEOUT_MS },
+        )
+        .toBe(true);
+
+      // Stub agent-selector's gRPC client test seam so inventory reports stale available=false
+      // while live thread status reports connected=true, then refresh through the real _loadData() path.
+      await page.evaluate(() => {
+        const panel = document.querySelector('page-chat-panel');
+        const selector = panel?.shadowRoot?.querySelector('agent-selector') as (HTMLElement & {
+          client: {
+            listAgents: () => Promise<{ agents: Array<{ id: string; displayName: string; description: string; available: boolean }> }>;
+            getPageAgent: () => Promise<{ agent: { id: string; displayName: string; description: string; available: boolean }; updatedAt: string; explicitlySet: boolean }>;
+          };
+          refresh: () => void;
+        }) | null;
+        if (selector) {
+          const staleAgent = {
+            id: 'local-acp',
+            displayName: 'Local Agent',
+            description: 'Local ACP pool',
+            available: false,
+          };
+          selector.client = {
+            listAgents: () => Promise.resolve({ agents: [staleAgent] }),
+            getPageAgent: () => Promise.resolve({ agent: staleAgent, updatedAt: '', explicitlySet: true }),
+          };
+          selector.refresh();
+        }
+      });
+
+      await expect(page.locator('page-chat-panel .composer-input')).toBeEnabled({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel .status-banner.disconnected')).toHaveCount(0);
+      await expect(page.locator('page-chat-panel agent-selector')).toBeVisible({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel agent-selector .desired-unavailable-hint')).toHaveCount(0);
+      await expect(page.locator('page-chat-panel agent-selector .current-agent .availability-dot.available')).toHaveCount(1, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+
+      // Opening the dropdown also reflects live availability for the active agent (no "Not connected").
+      await page.locator('page-chat-panel agent-selector .current-agent').click();
+      await expect(page.locator('page-chat-panel agent-selector .agent-option .availability-dot.available')).toHaveCount(1, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel agent-selector .agent-option-unavailable')).toHaveCount(0);
     });
   });
 });
