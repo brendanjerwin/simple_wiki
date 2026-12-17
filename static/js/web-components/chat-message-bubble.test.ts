@@ -2,7 +2,16 @@ import { expect, fixture, html } from '@open-wc/testing';
 import { useFakeTimers, type SinonFakeTimers } from 'sinon';
 import './chat-message-bubble.js';
 import type { ChatMessageBubble, ScrollToMessageEventDetail } from './chat-message-bubble.js';
+import type { ChatToolCallDialog } from './chat-tool-call-dialog.js';
 import type { ToolCallState, PlanEntryState, InjectedMemoriesState } from './page-chat-panel.js';
+
+function getToolModal(el: ChatMessageBubble): ChatToolCallDialog | null {
+  return el.shadowRoot!.querySelector<ChatToolCallDialog>('chat-tool-call-dialog');
+}
+
+function getToolModalDialog(el: ChatMessageBubble): HTMLDialogElement | null {
+  return getToolModal(el)?.shadowRoot?.querySelector<HTMLDialogElement>('dialog') ?? null;
+}
 
 describe('ChatMessageBubble', () => {
   describe('when rendering a user message', () => {
@@ -342,7 +351,8 @@ describe('ChatMessageBubble', () => {
 
     describe('when messageId changes on a reused bubble element', () => {
       let openCountAfterChange: number;
-      let inspectorAfterChange: Element | null;
+      let modalOpenAfterChange: boolean;
+      let inlineInspectorAfterChange: Element | null;
 
       beforeEach(async () => {
         memoriesEl!.open = true;
@@ -351,21 +361,28 @@ describe('ChatMessageBubble', () => {
         const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable');
         chip?.click();
         await el.updateComplete;
+        await getToolModal(el)?.updateComplete;
 
         el.messageId = 'msg-order-2';
         await el.updateComplete;
+        await getToolModal(el)?.updateComplete;
 
         const detailsList = Array.from(el.shadowRoot!.querySelectorAll<HTMLDetailsElement>('details'));
         openCountAfterChange = detailsList.filter((d) => d.open).length;
-        inspectorAfterChange = el.shadowRoot!.querySelector('.tool-call-inspector');
+        modalOpenAfterChange = getToolModalDialog(el)?.open ?? false;
+        inlineInspectorAfterChange = el.shadowRoot!.querySelector('.tool-call-inspector');
       });
 
       it('should collapse all section disclosures', () => {
         expect(openCountAfterChange).to.equal(0);
       });
 
-      it('should clear any open tool-call inspector', () => {
-        expect(inspectorAfterChange).to.not.exist;
+      it('should close any open tool-call modal', () => {
+        expect(modalOpenAfterChange).to.equal(false);
+      });
+
+      it('should not render an inline tool-call inspector', () => {
+        expect(inlineInspectorAfterChange).to.not.exist;
       });
     });
   });
@@ -470,21 +487,30 @@ describe('ChatMessageBubble', () => {
       });
 
       describe('when the live chip is clicked to inspect its detail', () => {
-        let inspector: Element | null;
+        let dialogOpen: boolean;
         let detailText: string;
+        let inlineInspector: Element | null;
 
         beforeEach(async () => {
           (chip as HTMLElement).click();
           await el.updateComplete;
-          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
-          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          const dialog = getToolModalDialog(el);
+          dialogOpen = dialog?.open ?? false;
+          detailText = modal?.shadowRoot?.querySelector('.tool-call-detail')?.textContent ?? '';
+          inlineInspector = el.shadowRoot!.querySelector('.tool-call-inspector');
         });
 
-        it('should reveal the tool-call inspector', () => {
-          expect(inspector).to.exist;
+        it('should open the tool-call modal dialog', () => {
+          expect(dialogOpen).to.equal(true);
         });
 
-        it('should display the detail path inside the inspector', () => {
+        it('should not render an inline inspector', () => {
+          expect(inlineInspector).to.not.exist;
+        });
+
+        it('should display the detail path inside the modal', () => {
           expect(detailText).to.contain('/some/path/to/file.ts');
         });
       });
@@ -806,7 +832,9 @@ describe('ChatMessageBubble', () => {
         beforeEach(async () => {
           (chip as HTMLElement).click();
           await el.updateComplete;
-          detailText = el.shadowRoot!.querySelector('.tool-call-inspector .tool-call-detail')?.textContent ?? '';
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          detailText = modal?.shadowRoot?.querySelector('.tool-call-detail')?.textContent ?? '';
         });
 
         it('should display the queue position detail', () => {
@@ -869,10 +897,12 @@ describe('ChatMessageBubble', () => {
         beforeEach(async () => {
           (chip as HTMLElement).click();
           await el.updateComplete;
-          detailText = el.shadowRoot!.querySelector('.tool-call-inspector .tool-call-detail')?.textContent ?? '';
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          detailText = modal?.shadowRoot?.querySelector('.tool-call-detail')?.textContent ?? '';
         });
 
-        it('should display the completion detail text in the inspector', () => {
+        it('should display the completion detail text in the modal', () => {
           expect(detailText).to.contain('All nodes ready');
         });
       });
@@ -921,18 +951,21 @@ describe('ChatMessageBubble', () => {
       });
 
       describe('when inspected by clicking the failed chip', () => {
-        let inspector: Element | null;
+        let dialogFailed: boolean;
         let detailText: string;
 
         beforeEach(async () => {
           (chip as HTMLElement).click();
           await el.updateComplete;
-          inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
-          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          const dialog = getToolModalDialog(el);
+          dialogFailed = Boolean(dialog?.open && dialog.classList.contains('failed'));
+          detailText = modal?.shadowRoot?.querySelector('.tool-call-detail')?.textContent ?? '';
         });
 
-        it('should apply failed styling to the inspector', () => {
-          expect(inspector).to.exist;
+        it('should apply failed styling to the modal dialog', () => {
+          expect(dialogFailed).to.equal(true);
         });
 
         it('should display the error detail text', () => {
@@ -1260,14 +1293,18 @@ describe('ChatMessageBubble', () => {
     });
   });
 
-  describe('expandable tool-call inspector', () => {
-    describe('when a completed tool call carries JSON arguments and result', () => {
+  describe('per-call tool detail modal', () => {
+    describe('when multiple completed tool calls carry JSON arguments and results', () => {
       let el: ChatMessageBubble;
-      let chip: HTMLElement | null;
-      let inspectorBefore: Element | null;
+      let detailsEl: HTMLDetailsElement;
+      let firstChip: HTMLButtonElement;
+      let secondChip: HTMLButtonElement;
+      let modalOpenBefore: boolean;
+      let inlineInspectorBefore: Element | null;
+      let firstChipHasPopup: string | null;
 
       beforeEach(async () => {
-        const nowMs = Date.now();
+        const nowMs = 1_700_000_005_000;
         const toolCalls: ToolCallState[] = [
           {
             toolCallId: 'tc-inspect-1',
@@ -1280,6 +1317,17 @@ describe('ChatMessageBubble', () => {
             startedAtMs: nowMs - 500,
             completedAtMs: nowMs,
           },
+          {
+            toolCallId: 'tc-inspect-2',
+            title: 'search_wiki',
+            status: 'completed',
+            kind: 'search',
+            detail: 'batteries',
+            arguments: '{"query":"batteries"}',
+            result: '{"hits":4}',
+            startedAtMs: nowMs - 200,
+            completedAtMs: nowMs,
+          },
         ];
         el = await fixture(html`
           <chat-message-bubble
@@ -1289,42 +1337,92 @@ describe('ChatMessageBubble', () => {
             .toolCalls=${toolCalls}
           ></chat-message-bubble>
         `);
-        chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable');
-        inspectorBefore = el.shadowRoot!.querySelector('.tool-call-inspector');
+        detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.tools-disclosure')!;
+        detailsEl.open = true;
+        await el.updateComplete;
+        firstChip = el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-chip.expandable[data-tool-call-id="tc-inspect-1"]')!;
+        secondChip = el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-chip.expandable[data-tool-call-id="tc-inspect-2"]')!;
+        modalOpenBefore = getToolModalDialog(el)?.open ?? false;
+        inlineInspectorBefore = el.shadowRoot!.querySelector('.tool-call-inspector');
+        firstChipHasPopup = firstChip.getAttribute('aria-haspopup');
       });
 
-      it('should render a compact expandable chip by default', () => {
-        expect(chip).to.exist;
-        expect(chip!.getAttribute('aria-expanded')).to.equal('false');
+      it('should mark expandable chips with aria-haspopup="dialog"', () => {
+        expect(firstChipHasPopup).to.equal('dialog');
       });
 
-      it('should not show the inspector before clicking', () => {
-        expect(inspectorBefore).to.not.exist;
+      it('should keep the modal closed before activation', () => {
+        expect(modalOpenBefore).to.equal(false);
       });
 
-      describe('when the chip is clicked', () => {
-        let inspector: Element | null;
+      it('should never render an inline tool-call inspector', () => {
+        expect(inlineInspectorBefore).to.not.exist;
+      });
+
+      describe('when the first chip is clicked', () => {
+        let dialogOpen: boolean;
+        let inlineInspector: Element | null;
+        let modalTitle: string;
+        let modalGlyph: string;
+        let modalStatus: string;
+        let modalStartAttr: string | null;
+        let modalDuration: string;
         let argsText: string;
         let outputText: string;
         let detailText: string;
-        let ariaExpanded: string | null;
+        let modalText: string;
+        let focusMovedIntoModal: boolean;
 
         beforeEach(async () => {
-          chip!.click();
+          firstChip.focus();
+          firstChip.click();
           await el.updateComplete;
-          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
-          argsText = inspector?.querySelector('.tool-call-arguments')?.textContent ?? '';
-          outputText = inspector?.querySelector('.tool-call-output')?.textContent ?? '';
-          detailText = inspector?.querySelector('.tool-call-detail')?.textContent ?? '';
-          ariaExpanded = el.shadowRoot!.querySelector('.tool-call-chip.expandable')?.getAttribute('aria-expanded') ?? null;
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          const dialog = getToolModalDialog(el);
+          dialogOpen = dialog?.open ?? false;
+          inlineInspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          modalTitle = modal?.shadowRoot?.querySelector('.dialog-title')?.textContent?.trim() ?? '';
+          modalGlyph = modal?.shadowRoot?.querySelector('.kind-glyph')?.textContent?.trim() ?? '';
+          modalStatus = modal?.shadowRoot?.querySelector('.status-badge')?.textContent?.trim() ?? '';
+          modalStartAttr = modal?.shadowRoot?.querySelector('.tool-call-start-time')?.getAttribute('datetime') ?? null;
+          modalDuration = modal?.shadowRoot?.querySelector('.tool-call-timing-duration')?.textContent?.trim() ?? '';
+          argsText = modal?.shadowRoot?.querySelector('.tool-call-arguments')?.textContent ?? '';
+          outputText = modal?.shadowRoot?.querySelector('.tool-call-output')?.textContent ?? '';
+          detailText = modal?.shadowRoot?.querySelector('.tool-call-detail')?.textContent ?? '';
+          modalText = dialog?.textContent ?? '';
+          focusMovedIntoModal = Boolean(
+            dialog && modal?.shadowRoot?.activeElement && dialog.contains(modal.shadowRoot.activeElement),
+          );
         });
 
-        it('should expand the inspector card', () => {
-          expect(inspector).to.exist;
+        it('should open the modal dialog', () => {
+          expect(dialogOpen).to.equal(true);
         });
 
-        it('should mark the chip aria-expanded="true"', () => {
-          expect(ariaExpanded).to.equal('true');
+        it('should not render an inline inspector', () => {
+          expect(inlineInspector).to.not.exist;
+        });
+
+        it('should move focus into the modal dialog', () => {
+          expect(focusMovedIntoModal).to.equal(true);
+        });
+
+        it('should display the selected call title', () => {
+          expect(modalTitle).to.equal('read_page');
+        });
+
+        it('should display the selected call kind glyph', () => {
+          expect(modalGlyph).to.equal('📄');
+        });
+
+        it('should display the call status', () => {
+          expect(modalStatus).to.contain('Completed');
+        });
+
+        it('should display the call timing', () => {
+          expect(modalStartAttr).to.equal(new Date(1_700_000_004_500).toISOString());
+          expect(modalDuration).to.equal('500ms');
         });
 
         it('should pretty-print JSON arguments', () => {
@@ -1335,81 +1433,353 @@ describe('ChatMessageBubble', () => {
           expect(outputText).to.contain('"title": "Home Page"');
         });
 
-        it('should preserve distinct tool detail in the inspector', () => {
+        it('should preserve distinct tool detail in the modal', () => {
           expect(detailText).to.equal('home');
         });
 
-        describe('when the collapse button is clicked', () => {
-          let inspectorAfterCollapse: Element | null;
-          let chipAfterCollapse: Element | null;
+        it('should exclude sibling call payloads', () => {
+          expect(modalText).to.not.contain('search_wiki');
+          expect(modalText).to.not.contain('"query": "batteries"');
+        });
+
+        describe('when the header close button is clicked', () => {
+          let dialogOpenAfter: boolean;
+          let activeElAfter: Element | null;
 
           beforeEach(async () => {
-            const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-collapse-btn')!;
-            btn.click();
+            const modal = getToolModal(el)!;
+            modal.shadowRoot!.querySelector<HTMLButtonElement>('.dialog-close-btn')!.click();
+            await modal.updateComplete;
             await el.updateComplete;
-            inspectorAfterCollapse = el.shadowRoot!.querySelector('.tool-call-inspector');
-            chipAfterCollapse = el.shadowRoot!.querySelector('.tool-call-chip.expandable');
+            dialogOpenAfter = getToolModalDialog(el)?.open ?? false;
+            activeElAfter = el.shadowRoot!.activeElement;
           });
 
-          it('should hide the inspector', () => {
-            expect(inspectorAfterCollapse).to.not.exist;
+          it('should close the modal dialog', () => {
+            expect(dialogOpenAfter).to.equal(false);
           });
 
-          it('should restore the collapsed chip', () => {
-            expect(chipAfterCollapse).to.exist;
-            expect(chipAfterCollapse!.getAttribute('aria-expanded')).to.equal('false');
+          it('should return focus to the originating chip', () => {
+            expect(activeElAfter).to.equal(firstChip);
           });
         });
 
-        describe('when the chip is clicked a second time', () => {
-          let inspectorAfterToggle: Element | null;
+        describe('when the footer close button is clicked', () => {
+          let dialogOpenAfter: boolean;
+          let activeElAfter: Element | null;
 
           beforeEach(async () => {
-            const expandedChip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
-            expandedChip.click();
+            const modal = getToolModal(el)!;
+            modal.shadowRoot!.querySelector<HTMLButtonElement>('.dialog-footer-close-btn')!.click();
+            await modal.updateComplete;
             await el.updateComplete;
-            inspectorAfterToggle = el.shadowRoot!.querySelector('.tool-call-inspector');
+            dialogOpenAfter = getToolModalDialog(el)?.open ?? false;
+            activeElAfter = el.shadowRoot!.activeElement;
           });
 
-          it('should close the inspector', () => {
-            expect(inspectorAfterToggle).to.not.exist;
+          it('should close the modal dialog', () => {
+            expect(dialogOpenAfter).to.equal(false);
+          });
+
+          it('should return focus to the originating chip', () => {
+            expect(activeElAfter).to.equal(firstChip);
+          });
+        });
+
+        describe('when the backdrop is clicked', () => {
+          let dialogOpenAfter: boolean;
+          let activeElAfter: Element | null;
+
+          beforeEach(async () => {
+            const modal = getToolModal(el)!;
+            const dialog = getToolModalDialog(el)!;
+            dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            dialog.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await modal.updateComplete;
+            await el.updateComplete;
+            dialogOpenAfter = dialog.open;
+            activeElAfter = el.shadowRoot!.activeElement;
+          });
+
+          it('should close the modal dialog', () => {
+            expect(dialogOpenAfter).to.equal(false);
+          });
+
+          it('should return focus to the originating chip', () => {
+            expect(activeElAfter).to.equal(firstChip);
+          });
+        });
+
+        describe('when Escape is pressed', () => {
+          let dialogOpenAfter: boolean;
+          let activeElAfter: Element | null;
+
+          beforeEach(async () => {
+            const modal = getToolModal(el)!;
+            const dialog = getToolModalDialog(el)!;
+            dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            await modal.updateComplete;
+            await el.updateComplete;
+            dialogOpenAfter = dialog.open;
+            activeElAfter = el.shadowRoot!.activeElement;
+          });
+
+          it('should close the modal dialog', () => {
+            expect(dialogOpenAfter).to.equal(false);
+          });
+
+          it('should return focus to the originating chip', () => {
+            expect(activeElAfter).to.equal(firstChip);
+          });
+        });
+
+        describe('when native dialog cancel event fires', () => {
+          let dialogOpenAfter: boolean;
+          let activeElAfter: Element | null;
+
+          beforeEach(async () => {
+            const modal = getToolModal(el)!;
+            const dialog = getToolModalDialog(el)!;
+            dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+            await modal.updateComplete;
+            await el.updateComplete;
+            dialogOpenAfter = dialog.open;
+            activeElAfter = el.shadowRoot!.activeElement;
+          });
+
+          it('should close the modal dialog', () => {
+            expect(dialogOpenAfter).to.equal(false);
+          });
+
+          it('should return focus to the originating chip', () => {
+            expect(activeElAfter).to.equal(firstChip);
           });
         });
       });
 
-      describe('when Enter is pressed on the chip', () => {
-        let inspector: Element | null;
+      describe('when the second chip is clicked', () => {
+        let modalTitle: string;
+        let argsText: string;
+        let modalText: string;
 
         beforeEach(async () => {
-          chip!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          secondChip.click();
           await el.updateComplete;
-          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          modalTitle = modal?.shadowRoot?.querySelector('.dialog-title')?.textContent?.trim() ?? '';
+          argsText = modal?.shadowRoot?.querySelector('.tool-call-arguments')?.textContent ?? '';
+          modalText = getToolModalDialog(el)?.textContent ?? '';
         });
 
-        it('should expand the inspector card', () => {
-          expect(inspector).to.exist;
+        it('should display the second call only', () => {
+          expect(modalTitle).to.equal('search_wiki');
+          expect(argsText).to.contain('"query": "batteries"');
+          expect(modalText).to.not.contain('read_page');
         });
       });
 
-      describe('when Space is pressed on the chip', () => {
-        let inspector: Element | null;
+      describe('when Enter is pressed on a focused chip', () => {
+        let dialogOpen: boolean;
+        let modalTitle: string;
 
         beforeEach(async () => {
-          chip!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+          firstChip.focus();
+          firstChip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
           await el.updateComplete;
-          inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          dialogOpen = getToolModalDialog(el)?.open ?? false;
+          modalTitle = modal?.shadowRoot?.querySelector('.dialog-title')?.textContent?.trim() ?? '';
         });
 
-        it('should expand the inspector card', () => {
-          expect(inspector).to.exist;
+        it('should open the modal for that tool call', () => {
+          expect(dialogOpen).to.equal(true);
+          expect(modalTitle).to.equal('read_page');
         });
+      });
+
+      describe('when Space is pressed on a focused chip', () => {
+        let dialogOpen: boolean;
+        let modalTitle: string;
+
+        beforeEach(async () => {
+          secondChip.focus();
+          secondChip.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+          await el.updateComplete;
+          const modal = getToolModal(el);
+          await modal?.updateComplete;
+          dialogOpen = getToolModalDialog(el)?.open ?? false;
+          modalTitle = modal?.shadowRoot?.querySelector('.dialog-title')?.textContent?.trim() ?? '';
+        });
+
+        it('should open the modal for that tool call', () => {
+          expect(dialogOpen).to.equal(true);
+          expect(modalTitle).to.equal('search_wiki');
+        });
+      });
+    });
+
+    describe('when a live tool call updates while its modal is open', () => {
+      let el: ChatMessageBubble;
+      let clock: SinonFakeTimers;
+      let statusInitial: string;
+      let elapsedAfterTick: string;
+      let statusFinal: string;
+      let argsFinal: string;
+      let resultFinal: string;
+      let durationFinal: string;
+      let stillOpen: boolean;
+
+      beforeEach(async () => {
+        clock = useFakeTimers({ now: 1_700_000_000_000 });
+        try {
+          const runningCall: ToolCallState = {
+            toolCallId: 'tc-live-stream',
+            title: 'SemanticSearch',
+            status: 'in_progress',
+            kind: 'search',
+            detail: 'querying index',
+            arguments: '{"query":"bat',
+            startedAtMs: 1_700_000_000_000,
+            completedAtMs: null,
+          };
+          el = await fixture(html`
+            <chat-message-bubble
+              message-id="msg-live-modal"
+              .sender=${'assistant'}
+              content=""
+              .toolCalls=${[runningCall]}
+            ></chat-message-bubble>
+          `);
+          const detailsEl = el.shadowRoot!.querySelector<HTMLDetailsElement>('.tools-disclosure')!;
+          detailsEl.open = true;
+          await el.updateComplete;
+          el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-chip.expandable')!.click();
+          await el.updateComplete;
+          const modal = getToolModal(el);
+          if (!modal) {
+            throw new Error('Expected chat-tool-call-dialog to exist');
+          }
+          await modal.updateComplete;
+
+          statusInitial = modal.shadowRoot!.querySelector('.status-badge')?.textContent?.trim() ?? '';
+
+          await clock.tickAsync(3000);
+          await el.updateComplete;
+          await modal.updateComplete;
+          elapsedAfterTick = modal.shadowRoot!.querySelector('.tool-call-timing-duration')?.textContent?.trim() ?? '';
+
+          // Simulate page-chat-panel mutating the existing object in place and cloning the array
+          runningCall.arguments = '{"query":"batteries"}';
+          runningCall.status = 'completed';
+          runningCall.result = '{"hits":3}';
+          runningCall.completedAtMs = 1_700_000_003_200;
+          el.toolCalls = [...el.toolCalls];
+          await el.updateComplete;
+          await modal.updateComplete;
+
+          stillOpen = getToolModalDialog(el)?.open ?? false;
+          statusFinal = modal.shadowRoot!.querySelector('.status-badge')?.textContent?.trim() ?? '';
+          argsFinal = modal.shadowRoot!.querySelector('.tool-call-arguments')?.textContent ?? '';
+          resultFinal = modal.shadowRoot!.querySelector('.tool-call-output')?.textContent ?? '';
+          durationFinal = modal.shadowRoot!.querySelector('.tool-call-timing-duration')?.textContent?.trim() ?? '';
+        } finally {
+          clock.restore();
+        }
+      });
+
+      it('should initially show running status', () => {
+        expect(statusInitial).to.contain('Running');
+      });
+
+      it('should tick elapsed time live inside the open modal', () => {
+        expect(elapsedAfterTick).to.equal('3s');
+      });
+
+      it('should keep the modal open after completion arrives', () => {
+        expect(stillOpen).to.equal(true);
+      });
+
+      it('should reflect streamed completion status', () => {
+        expect(statusFinal).to.contain('Completed');
+      });
+
+      it('should reflect streamed arguments', () => {
+        expect(argsFinal).to.contain('"query": "batteries"');
+      });
+
+      it('should reflect streamed result', () => {
+        expect(resultFinal).to.contain('"hits": 3');
+      });
+
+      it('should reflect final completed duration', () => {
+        expect(durationFinal).to.equal('3s');
+      });
+    });
+
+    describe('when the inspected tool call disappears from toolCalls while open', () => {
+      let el: ChatMessageBubble;
+      let dialogOpenAfterRemoval: boolean;
+      let dialogOpenAfterReappear: boolean;
+
+      beforeEach(async () => {
+        const goneCall: ToolCallState = {
+          toolCallId: 'tc-gone',
+          title: 'ReadPage',
+          status: 'completed',
+          kind: 'read',
+          detail: 'home',
+          arguments: '{"page":"home"}',
+          startedAtMs: 1_700_000_000_000,
+          completedAtMs: 1_700_000_000_200,
+        };
+        el = await fixture(html`
+          <chat-message-bubble
+            message-id="msg-disappear"
+            .sender=${'assistant'}
+            content=""
+            .toolCalls=${[goneCall]}
+          ></chat-message-bubble>
+        `);
+        el.shadowRoot!.querySelector<HTMLButtonElement>('.tool-call-chip.expandable')!.click();
+        await el.updateComplete;
+        await getToolModal(el)?.updateComplete;
+
+        el.toolCalls = [{
+          toolCallId: 'tc-other',
+          title: 'Other',
+          status: 'completed',
+          kind: 'read',
+          detail: 'other',
+          startedAtMs: 1_700_000_000_000,
+          completedAtMs: 1_700_000_000_300,
+        }];
+        await el.updateComplete;
+        await getToolModal(el)?.updateComplete;
+        dialogOpenAfterRemoval = getToolModalDialog(el)?.open ?? false;
+
+        // Re-introducing the same toolCallId (e.g., snapshot replay) must not
+        // spontaneously re-open the previously dismissed modal.
+        el.toolCalls = [goneCall];
+        await el.updateComplete;
+        await getToolModal(el)?.updateComplete;
+        dialogOpenAfterReappear = getToolModalDialog(el)?.open ?? false;
+      });
+
+      it('should close the modal cleanly', () => {
+        expect(dialogOpenAfterRemoval).to.equal(false);
+      });
+
+      it('should not spontaneously reopen if the toolCallId later reappears', () => {
+        expect(dialogOpenAfterReappear).to.equal(false);
       });
     });
 
     describe('when a tool call has whitespace-only payload fields', () => {
       let el: ChatMessageBubble;
       let expandableChip: Element | null;
-      let plainChip: Element | null;
+      let plainChip: HTMLElement | null;
 
       beforeEach(async () => {
         el = await fixture(html`
@@ -1431,18 +1801,33 @@ describe('ChatMessageBubble', () => {
           ></chat-message-bubble>
         `);
         expandableChip = el.shadowRoot!.querySelector('.tool-call-chip.expandable');
-        plainChip = el.shadowRoot!.querySelector('.tool-call-chip');
+        plainChip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip');
       });
 
-      it('should render a non-expandable chip', () => {
+      it('should render a non-activatable span chip', () => {
         expect(plainChip).to.exist;
+        expect(plainChip!.tagName.toLowerCase()).to.equal('span');
         expect(expandableChip).to.not.exist;
+      });
+
+      describe('when the non-activatable chip is clicked', () => {
+        let modalOpenAfterClick: boolean;
+
+        beforeEach(async () => {
+          plainChip?.click();
+          await el.updateComplete;
+          modalOpenAfterClick = getToolModalDialog(el)?.open ?? false;
+        });
+
+        it('should keep the modal closed', () => {
+          expect(modalOpenAfterClick).to.equal(false);
+        });
       });
     });
 
     describe('when an expandable tool call has undefined detail at runtime', () => {
       let el: ChatMessageBubble;
-      let inspector: Element | null;
+      let dialogOpen: boolean;
       let detailSection: Element | null;
 
       beforeEach(async () => {
@@ -1467,12 +1852,14 @@ describe('ChatMessageBubble', () => {
         const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
         chip.click();
         await el.updateComplete;
-        inspector = el.shadowRoot!.querySelector('.tool-call-inspector');
-        detailSection = inspector?.querySelector('.tool-call-detail') ?? null;
+        const modal = getToolModal(el);
+        await modal?.updateComplete;
+        dialogOpen = getToolModalDialog(el)?.open ?? false;
+        detailSection = modal?.shadowRoot?.querySelector('.tool-call-detail') ?? null;
       });
 
-      it('should open the inspector without throwing', () => {
-        expect(inspector).to.exist;
+      it('should open the modal without throwing', () => {
+        expect(dialogOpen).to.equal(true);
       });
 
       it('should omit the detail section', () => {
@@ -1482,7 +1869,7 @@ describe('ChatMessageBubble', () => {
 
     describe('when a failed tool call carries an error message', () => {
       let el: ChatMessageBubble;
-      let inspector: Element | null;
+      let dialogFailed: boolean;
       let errText: string;
 
       beforeEach(async () => {
@@ -1511,12 +1898,15 @@ describe('ChatMessageBubble', () => {
         const chip = el.shadowRoot!.querySelector<HTMLElement>('.tool-call-chip.expandable')!;
         chip.click();
         await el.updateComplete;
-        inspector = el.shadowRoot!.querySelector('.tool-call-inspector.failed');
-        errText = el.shadowRoot!.querySelector('.tool-call-error')?.textContent ?? '';
+        const modal = getToolModal(el);
+        await modal?.updateComplete;
+        const dialog = getToolModalDialog(el);
+        dialogFailed = Boolean(dialog?.open && dialog.classList.contains('failed'));
+        errText = modal?.shadowRoot?.querySelector('.tool-call-error')?.textContent ?? '';
       });
 
-      it('should apply failed styling to the inspector', () => {
-        expect(inspector).to.exist;
+      it('should apply failed styling to the modal dialog', () => {
+        expect(dialogFailed).to.equal(true);
       });
 
       it('should render the error message section', () => {

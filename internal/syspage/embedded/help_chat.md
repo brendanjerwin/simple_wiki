@@ -112,9 +112,14 @@ desktop and mobile:
   wrapping chip flow showing each call's status (`•` pending, `⏳` running, `✅`
   completed, `❌` failed), kind glyph (when known), tool name, and duration
   (ticking live while running, final duration once finished). Tap any chip with
-  inspectable payload (or press `Enter`/`Space`) to open its structured detail
-  inspector below the chip flow with pretty-printed JSON **Arguments**,
-  **Result**, **Detail**, and distinct **Error** styling when a tool fails.
+  inspectable payload (or press `Enter`/`Space` when focused) to open a
+  dedicated per-call modal dialog (a near-full-screen sheet on mobile, centered
+  panel on desktop) showing the tool name, kind glyph, status, start time and
+  duration, and the full scrollable, selectable payload — pretty-printed JSON
+  **Arguments** and **Result**, plain-text **Detail**, and distinct **Error**
+  styling when a tool fails. If the call is still running, the open modal
+  updates live as new state arrives. Close it via the close button, clicking the
+  backdrop, or pressing `Escape`; focus returns to the originating chip.
 - **Page continuity notes & schedules** — durable page-level `agent.chat_context`
   notes, schedules, and background activity live in one place: **Tools → Agent
   Details** (no duplicate `State` pill in the chat drawer header).

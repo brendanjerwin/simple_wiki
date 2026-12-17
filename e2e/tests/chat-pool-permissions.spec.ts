@@ -500,8 +500,11 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
       await page.locator('page-chat-panel chat-message-bubble .tool-call-chip.expandable').click();
 
-      const detail = page.locator('page-chat-panel chat-message-bubble .tool-call-inspector .tool-call-detail');
+      const modalDialog = page.locator('page-chat-panel chat-message-bubble chat-tool-call-dialog dialog');
+      await expect(modalDialog).toBeVisible({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      const detail = modalDialog.locator('.tool-call-detail');
       await expect(detail).toContainText('searching internal/', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(page.locator('page-chat-panel chat-message-bubble .tool-call-inspector')).toHaveCount(0);
     });
 
     test('should display the tool call name and title attribute on the completed chip', async ({ page }) => {

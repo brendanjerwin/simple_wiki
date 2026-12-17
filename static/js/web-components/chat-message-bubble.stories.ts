@@ -113,7 +113,7 @@ export const LiveToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A tool call in the in_progress state renders inside the collapsed-by-default Tools section (showing "1 running" in the header). Expand Tools to see the compact live chip with title and ticking elapsed time; tap the chip to inspect its detail.',
+        story: 'A tool call in the in_progress state renders inside the collapsed-by-default Tools section (showing "1 running" in the header). Expand Tools to see the compact live chip with title and ticking elapsed time; tap the chip to open its per-call detail modal.',
       },
     },
   },
@@ -364,7 +364,7 @@ export const LongRunningToolCall: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A long-running tool call (elapsed > 30s) renders as a live chip with a pulsing status icon and elapsed time inside the Tools section; tap it to inspect its detail line.',
+        story: 'A long-running tool call (elapsed > 30s) renders as a live chip with a pulsing status icon and elapsed time inside the Tools section; tap it to open its per-call detail modal.',
       },
     },
   },
@@ -394,7 +394,7 @@ export const LongRunningToolCallCompleted: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'When a long-running tool call completes, its compact chip shows the total duration (e.g. 3m5s) and opens its full detail inspector on click.',
+        story: 'When a long-running tool call completes, its compact chip shows the total duration (e.g. 3m5s) and opens its per-call detail modal on click.',
       },
     },
   },
@@ -424,7 +424,7 @@ export const LongRunningToolCallFailed: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'A failed long-running tool call shows a red-tinted compact chip with duration and opens the error inspector on click.',
+        story: 'A failed long-running tool call shows a red-tinted compact chip with duration and opens the per-call error modal on click.',
       },
     },
   },
@@ -432,36 +432,57 @@ export const LongRunningToolCallFailed: Story = {
 
 export const ExpandableToolCalls: Story = {
   render: () => {
-    const now = Date.now();
+    const nowMs = Date.now();
+    const longGroceryResult = JSON.stringify({
+      identifier: 'grocery_list',
+      title: 'Grocery List',
+      frontmatter: {
+        category: 'household',
+        owner: 'family',
+        updated: '2026-12-17',
+      },
+      sections: [
+        { name: 'Produce', items: ['Apples (Honeycrisp, 6)', 'Spinach (organic bag)', 'Avocados (3)', 'Lemons (4)', 'Carrots (2 lb)'] },
+        { name: 'Dairy & Cold', items: ['Whole milk (1 gal)', 'Plain Greek yogurt', 'Sharp cheddar block', 'Unsalted butter', 'Eggs (18 ct)'] },
+        { name: 'Pantry', items: ['Rolled oats', 'Extra virgin olive oil', 'San Marzano tomatoes (2 cans)', 'Black beans (2 cans)', 'Pasta (rigatoni)'] },
+        { name: 'Household', items: ['AA alkaline batteries (8-pack)', 'Dishwasher pods', 'Paper towels'] },
+      ],
+      totalItems: 18,
+    });
     const toolCalls: ToolCallState[] = [
       {
         toolCallId: 'tc-exp-1',
         title: 'ReadPage',
         status: 'completed',
         kind: 'read',
-        detail: 'grocery_list',
-        arguments: '{"identifier":"grocery_list","includeFrontmatter":true}',
-        result: '{"title":"Grocery List","items":12}',
-        startedAtMs: now - 400,
-        completedAtMs: now,
+        detail: 'Read grocery_list with frontmatter and 4 checklist sections',
+        arguments: JSON.stringify({
+          identifier: 'grocery_list',
+          includeFrontmatter: true,
+          includeBacklinks: false,
+          maxDepth: 2,
+        }),
+        result: longGroceryResult,
+        startedAtMs: nowMs - 400,
+        completedAtMs: nowMs,
       },
       {
         toolCallId: 'tc-exp-2',
         title: 'EditFrontmatter',
         status: 'failed',
         kind: 'edit',
-        detail: 'system_page',
-        arguments: '{"identifier":"help_chat"}',
-        errorMessage: 'system pages are read-only',
-        startedAtMs: now - 200,
-        completedAtMs: now,
+        detail: 'Attempted to patch wiki.system metadata on help_chat',
+        arguments: '{"identifier":"help_chat","patch":{"wiki":{"system":false}}}',
+        errorMessage: 'permission denied: system pages are read-only and cannot be modified via tool calls',
+        startedAtMs: nowMs - 200,
+        completedAtMs: nowMs,
       },
     ];
     return html`
       <chat-message-bubble
         message-id="msg-expandable-tools"
         .sender=${'assistant'}
-        .renderedHtml=${'<p>I read the grocery list and attempted to update a system page. Click either tool pill below to inspect its JSON arguments, result, or error.</p>'}
+        .renderedHtml=${'<p>I read the grocery list and attempted to update a system page. Click either tool chip above to open its per-call modal with scrollable, pretty-printed JSON arguments, result, detail, or error.</p>'}
         .toolCalls=${toolCalls}
       ></chat-message-bubble>
     `;
@@ -469,7 +490,7 @@ export const ExpandableToolCalls: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Expand the Tools section and click (or press Enter/Space on) any tool chip to open its structured inspector showing pretty-printed JSON arguments, result output, detail, and distinct error styling.',
+        story: 'Expand the Tools section and click (or press Enter/Space on) any tool chip to open its dedicated per-call modal dialog showing tool metadata, timing, pretty-printed JSON arguments, result output, detail, and distinct error styling. Close via close button, backdrop click, or Escape.',
       },
     },
   },
@@ -673,7 +694,7 @@ export const MultiToolTurn: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Full multi-tool turn at mobile drawer width (350px): renders Memories → Reasoning → Tools (6) → Response text, all three sections collapsed by default. Expand Tools to see the compact wrapping chip layout and tap any chip to inspect its payload.',
+        story: 'Full multi-tool turn at mobile drawer width (350px): renders Memories → Reasoning → Tools (6) → Response text, all three sections collapsed by default. Expand Tools to see the compact wrapping chip layout and tap any chip to open its per-call detail modal.',
       },
     },
   },
