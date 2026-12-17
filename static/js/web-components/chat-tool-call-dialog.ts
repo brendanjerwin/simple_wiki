@@ -549,6 +549,13 @@ export class ChatToolCallDialog extends NativeDialogMixin(LitElement) {
   };
 
   private readonly _handleNativeClose = (): void => {
+    // A close event is queued as a task, so a fast reopen (close, then
+    // immediately re-activate a chip) can finish before the event for the
+    // previous session is dispatched. The native dialog is open again by then;
+    // treating that stale event as a dismissal would close the modal the user
+    // just opened. Only mirror a native close that actually left it closed.
+    const nativeDialog = this.shadowRoot?.querySelector('dialog');
+    if (nativeDialog?.open) return;
     if (!this.open) return;
     const restoreTarget = findRestoreFocusTarget(this._savedReturnFocusTarget);
     this._savedReturnFocusTarget = null;
