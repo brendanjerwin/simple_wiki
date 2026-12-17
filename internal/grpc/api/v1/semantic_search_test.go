@@ -2,6 +2,7 @@
 package v1_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,11 +15,18 @@ import (
 	"github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
+	"github.com/jcelliott/lumber"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
+
+type bufferWriteCloser struct {
+	bytes.Buffer
+}
+
+func (*bufferWriteCloser) Close() error { return nil }
 
 // stubSemanticSearcher is a controllable test double for v1.SemanticSearcher.
 type stubSemanticSearcher struct {
@@ -657,6 +665,51 @@ var _ = Describe("SemanticSearch RPC", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.GetResults()).To(HaveLen(1))
 				Expect(resp.GetResults()[0].GetIdentifier()).To(Equal("allowed_first"))
+			})
+		})
+
+		When("the vector store search duration exceeds the slow-query warning threshold", func() {
+			var (
+				logOutput string
+				err       error
+			)
+
+			BeforeEach(func() {
+				logBuf := &bufferWriteCloser{}
+				logger := lumber.NewBasicLogger(logBuf, lumber.WARN)
+				mock := &MockPageReaderMutator{
+					FrontmatterByID: map[string]map[string]any{
+						"slow_page": {"identifier": "slow_page", "title": "Slow Page"},
+					},
+				}
+				stub := &stubSemanticSearcher{
+					ready: true,
+					results: []semantic.SearchResult{
+						{
+							Hits:             []semantic.SearchHit{{PageID: "slow_page", Text: "hit", Score: 0.9}},
+							IndexReady:       true,
+							EmbedDurationMs:  80,
+							SearchDurationMs: 1850,
+						},
+					},
+				}
+				fmIdx := frontmatter.NewIndex(mock)
+				Expect(fmIdx.AddPageToIndex("slow_page")).To(Succeed())
+
+				srv, createErr := v1.NewServer(
+					v1.BuildInfo{Commit: "test"}, mock, noOpBleveIndexQueryer{}, fmIdx, logger, noOpChatBufferManager{}, noOpPageOpener{},
+				)
+				Expect(createErr).NotTo(HaveOccurred())
+				srv.WithSemanticSearcher(stub)
+
+				_, err = srv.SemanticSearch(ctx, &apiv1.SemanticSearchRequest{Query: "slow query", Limit: 5})
+				logOutput = logBuf.String()
+			})
+
+			It("should succeed and log a slow-query warning with latency breakdown", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(logOutput).To(ContainSubstring("SemanticSearch slow query"))
+				Expect(logOutput).To(ContainSubstring("search_duration_ms=1850"))
 			})
 		})
 	})

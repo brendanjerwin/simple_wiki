@@ -129,6 +129,41 @@ func CosineSimilarity(a, b []float32) float32 {
 	return float32(dot / denom)
 }
 
+// MeanPoolNormalize computes the L2-normalized element-wise mean of a multi-vector
+// token matrix, yielding a compact dense vector suitable for first-stage HNSW prefetch.
+func MeanPoolNormalize(tokens [][]float32) []float32 {
+	if len(tokens) == 0 || len(tokens[0]) == 0 {
+		return nil
+	}
+	dim := len(tokens[0])
+	sum := make([]float64, dim)
+	count := 0
+	for _, tok := range tokens {
+		if len(tok) != dim {
+			continue
+		}
+		for j, v := range tok {
+			sum[j] += float64(v)
+		}
+		count++
+	}
+	invCount := 1.0 / float64(count)
+	var normSq float64
+	for j := range sum {
+		sum[j] *= invCount
+		normSq += sum[j] * sum[j]
+	}
+	invNorm := 1.0
+	if normSq > 0 {
+		invNorm = 1.0 / math.Sqrt(normSq)
+	}
+	out := make([]float32, dim)
+	for j, v := range sum {
+		out[j] = float32(v * invNorm)
+	}
+	return out
+}
+
 // Chunk represents a single section-aware chunk produced from a wiki page.
 type Chunk struct {
 	PointID       string
@@ -200,4 +235,11 @@ type VectorStore interface {
 	DeletePage(ctx context.Context, pageID string) error
 	QueryGroups(ctx context.Context, query VectorQuery) ([]SearchHit, error)
 	Close() error
+}
+
+// CollectionLayoutEnsurer is an optional VectorStore capability invoked during startup
+// reconciliation to verify or upgrade an existing collection's indexing layout (such as
+// migrating a legacy direct-HNSW multivector collection to two-stage dense prefetch).
+type CollectionLayoutEnsurer interface {
+	EnsureCollectionLayout(ctx context.Context, mode EmbeddingMode) error
 }

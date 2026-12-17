@@ -156,6 +156,17 @@ func (e *conceptEmbedder) CallCount() int {
 	return e.calls
 }
 
+type layoutTrackingStore struct {
+	*semantic.FakeVectorStore
+	layoutCalls int
+	layoutErr   error
+}
+
+func (s *layoutTrackingStore) EnsureCollectionLayout(_ context.Context, _ semantic.EmbeddingMode) error {
+	s.layoutCalls++
+	return s.layoutErr
+}
+
 type scrollOnlyErrorStore struct {
 	*semantic.FakeVectorStore
 	scrollAllErr error
@@ -279,6 +290,43 @@ var _ = Describe("SemanticIndex", func() {
 			It("should not embed or store the opted-out page", func() {
 				Expect(pointsAfter).To(Equal(0))
 				Expect(callsAfter).To(Equal(0))
+			})
+		})
+
+		When("an opted-out or skipped page is saved repeatedly and later re-enabled", func() {
+			var (
+				deletesAfterFirstSave  int
+				deletesAfterRepeatSave int
+				pointsAfterReEnable    int
+			)
+
+			BeforeEach(func() {
+				reader.setPage("churn_page", wikipage.FrontMatter{
+					"title": "Churn Page",
+					"wiki":  map[string]any{"semantic": map[string]any{"opt_out": true}},
+				}, "# Churn\n\nTick 1.")
+				Expect(idx.AddPageToIndex("churn_page")).To(Succeed())
+				deletesAfterFirstSave = store.DeleteCalls
+
+				reader.setPage("churn_page", wikipage.FrontMatter{
+					"title": "Churn Page",
+					"wiki":  map[string]any{"semantic": map[string]any{"opt_out": true}},
+				}, "# Churn\n\nTick 2.")
+				Expect(idx.AddPageToIndex("churn_page")).To(Succeed())
+				Expect(idx.AddPageToIndex("churn_page")).To(Succeed())
+				deletesAfterRepeatSave = store.DeleteCalls
+
+				reader.setPage("churn_page", wikipage.FrontMatter{
+					"title": "Churn Page",
+				}, "# Churn\n\nOpt-out removed.")
+				Expect(idx.AddPageToIndex("churn_page")).To(Succeed())
+				pointsAfterReEnable = store.PointCount()
+			})
+
+			It("should issue DeletePage only once while skipped and re-index when opt-out is removed", func() {
+				Expect(deletesAfterFirstSave).To(Equal(1))
+				Expect(deletesAfterRepeatSave).To(Equal(1))
+				Expect(pointsAfterReEnable).To(Equal(1))
 			})
 		})
 
@@ -418,6 +466,56 @@ var _ = Describe("SemanticIndex", func() {
 				Expect(stats.SkippedInvalidIdentifiers).To(ConsistOf(wikipage.PageIdentifier(""), wikipage.PageIdentifier("-")))
 				Expect(stats.PageReadErrors).To(Equal(0))
 				Expect(stats.PagesToIndex).To(ConsistOf(wikipage.PageIdentifier("keep")))
+			})
+		})
+
+		When("store implements CollectionLayoutEnsurer during PlanBackfill", func() {
+			var (
+				trackingStore *layoutTrackingStore
+				err           error
+				layoutErr     error
+			)
+
+			BeforeEach(func() {
+				trackingStore = &layoutTrackingStore{FakeVectorStore: semantic.NewFakeVectorStore()}
+				chunker, createErr := semantic.NewChunker(semantic.DefaultChunkTargetChars, semantic.DefaultChunkOverlapChars)
+				Expect(createErr).NotTo(HaveOccurred())
+				trackIdx, createErr := semantic.NewIndex(reader, chunker, embedder, trackingStore, nil)
+				Expect(createErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(trackIdx.Close()).To(Succeed()) })
+
+				reader.setPage("p1", wikipage.FrontMatter{"title": "P1"}, "# P1\n\nBody")
+				_, err = trackIdx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"p1"})
+
+				trackingStore.layoutErr = semantic.ErrSchemaMismatch
+				_, layoutErr = trackIdx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"p1"})
+			})
+
+			It("should verify or upgrade collection layout before checking collection points and propagate errors", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(trackingStore.layoutCalls).To(Equal(2))
+				Expect(layoutErr).To(MatchError(semantic.ErrSchemaMismatch))
+			})
+		})
+
+		When("PlanBackfill reconciles an existing collection alongside observability_metrics with no stored points", func() {
+			var deletesAfterSave int
+
+			BeforeEach(func() {
+				reader.setPage("keep", wikipage.FrontMatter{"title": "Keep"}, "# Keep\n\nBody")
+				reader.setPage("observability_metrics", wikipage.FrontMatter{"title": "Metrics"}, "# Metrics\n\nTick.")
+				Expect(idx.AddPageToIndex("keep")).To(Succeed())
+
+				_, err := idx.PlanBackfill(context.Background(), []wikipage.PageIdentifier{"keep", "observability_metrics"})
+				Expect(err).NotTo(HaveOccurred())
+
+				deletesBefore := store.DeleteCalls
+				Expect(idx.AddPageToIndex("observability_metrics")).To(Succeed())
+				deletesAfterSave = store.DeleteCalls - deletesBefore
+			})
+
+			It("should warm the skipped sentinel so subsequent saves issue zero DeletePage calls", func() {
+				Expect(deletesAfterSave).To(Equal(0))
 			})
 		})
 
