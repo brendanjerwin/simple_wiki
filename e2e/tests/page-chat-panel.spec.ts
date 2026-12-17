@@ -631,12 +631,239 @@ test.describe('Chat Panel', () => {
       // Across 6 chips inside the 350px chat drawer, chips wrap onto subsequent rows.
       expect(chipBoxes[5]!.y).toBeGreaterThan(chipBoxes[0]!.y);
 
-      // 4. Tapping an expandable chip reveals its detail inspector.
+      // 4. Tapping an expandable chip opens the per-call modal dialog (never an inline inspector).
       await chips.nth(4).click();
-      const inspector = tools.locator('.tool-call-inspector.failed');
-      await expect(inspector).toBeVisible();
-      await expect(inspector.locator('.tool-call-error')).toContainText('permission denied');
-      await expect(inspector.locator('.tool-call-arguments')).toContainText('"page": "garage"');
+      await expect(bubble.locator('.tool-call-inspector')).toHaveCount(0);
+      const modal = bubble.locator('chat-tool-call-dialog dialog');
+      await expect(modal).toBeVisible();
+      await expect(modal).toHaveClass(/failed/);
+      await expect(modal.locator('.dialog-title')).toHaveText('EditPage');
+      await expect(modal.locator('.tool-call-error')).toContainText('permission denied');
+      await expect(modal.locator('.tool-call-arguments')).toContainText('"page": "garage"');
+      // Only the selected call's payload is shown (not sibling ReadPage payload).
+      await expect(modal).not.toContainText('"page": "batteries"');
+
+      // Closing via Escape closes the modal and returns focus to the originating chip.
+      await page.keyboard.press('Escape');
+      await expect(modal).not.toBeVisible();
+      await expect
+        .poll(
+          () => page.evaluate((id) => {
+            const panel = document.querySelector('page-chat-panel');
+            const msgBubble = panel?.shadowRoot?.querySelector(`chat-message-bubble[message-id="${id}"]`);
+            const active = msgBubble?.shadowRoot?.activeElement;
+            return active?.getAttribute('data-tool-call-id') ?? null;
+          }, msgId),
+          { timeout: PANEL_INTERACTION_TIMEOUT_MS },
+        )
+        .toBe('tc-5');
+    });
+
+    test('should open per-call tool detail modal via click and keyboard, update live while open, and close via button, backdrop, and Escape', async ({ page }) => {
+      const nowMs = Date.now();
+      const msgId = 'tool-modal-msg';
+
+      const sseBody = encodeSSE([
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            {
+              id: msgId,
+              role: 'assistant',
+              content: 'Checked the page and running verification.',
+              toolCalls: [
+                {
+                  id: 'tc-read',
+                  type: 'function',
+                  function: { name: 'ReadPage', arguments: '{"identifier":"household_batteries","includeFrontmatter":true}' },
+                  status: 'completed',
+                  kind: 'read',
+                  detail: 'household_batteries',
+                  result: '{"title":"Household Batteries","chunks":2}',
+                  startedAtMs: nowMs - 4000,
+                  completedAtMs: nowMs - 3650,
+                },
+                {
+                  id: 'tc-live',
+                  type: 'function',
+                  function: { name: 'VerifyStock', arguments: '{"location":"pantry"}' },
+                  status: 'in_progress',
+                  kind: 'execute',
+                  detail: 'checking pantry log',
+                  startedAtMs: nowMs - 2000,
+                },
+                {
+                  id: 'tc-empty',
+                  type: 'function',
+                  function: { name: 'NoPayloadOp', arguments: '' },
+                  status: 'completed',
+                  kind: 'other',
+                  detail: '',
+                  startedAtMs: nowMs - 1000,
+                  completedAtMs: nowMs - 900,
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+
+      await page.route(`**/api/agui/threads/${testPage}/events`, (route) => {
+        void route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+          body: sseBody,
+        });
+      });
+
+      await openChatPanel(page);
+
+      const bubble = page.locator(`page-chat-panel chat-message-bubble[message-id="${msgId}"]`);
+      const tools = bubble.locator('.tools-disclosure');
+      await expect(tools).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await tools.locator('.tools-summary').click();
+      await expect(tools).toHaveAttribute('open', '');
+
+      const readChip = tools.locator('.tool-call-chip[data-tool-call-id="tc-read"]');
+      const liveChip = tools.locator('.tool-call-chip[data-tool-call-id="tc-live"]');
+      const emptyChip = tools.locator('.tool-call-chip[data-tool-call-id="tc-empty"]');
+      const modal = bubble.locator('chat-tool-call-dialog dialog');
+
+      // Payload-less chip stays non-activatable (span, does not open modal).
+      await expect(emptyChip).not.toHaveClass(/expandable/);
+      await emptyChip.click();
+      await expect(modal).not.toBeVisible();
+
+      // 1. Click ReadPage chip -> modal opens with full payload and closes via Close button with focus return.
+      await readChip.click();
+      await expect(modal).toBeVisible();
+      await expect(bubble.locator('.tool-call-inspector')).toHaveCount(0);
+      await expect(modal.locator('.dialog-title')).toHaveText('ReadPage');
+      await expect(modal.locator('.kind-glyph')).toHaveText('📄');
+      await expect(modal.locator('.status-badge')).toContainText('Completed');
+      await expect(modal.locator('.tool-call-timing-duration')).toHaveText('350ms');
+      await expect(modal.locator('.tool-call-arguments')).toContainText('"identifier": "household_batteries"');
+      await expect(modal.locator('.tool-call-output')).toContainText('"chunks": 2');
+      await expect(modal.locator('.tool-call-detail')).toHaveText('household_batteries');
+      await expect(modal).not.toContainText('VerifyStock');
+
+      await modal.locator('.dialog-close-btn').click();
+      await expect(modal).not.toBeVisible();
+      await expect
+        .poll(
+          () => page.evaluate((id) => {
+            const panel = document.querySelector('page-chat-panel');
+            const msgBubble = panel?.shadowRoot?.querySelector(`chat-message-bubble[message-id="${id}"]`);
+            return msgBubble?.shadowRoot?.activeElement?.getAttribute('data-tool-call-id') ?? null;
+          }, msgId),
+          { timeout: PANEL_INTERACTION_TIMEOUT_MS },
+        )
+        .toBe('tc-read');
+
+      // 2. Open via Enter on focused chip -> close via backdrop click.
+      await page.keyboard.press('Enter');
+      await expect(modal).toBeVisible();
+      // Click top-left corner of the viewport (outside centered desktop dialog -> backdrop).
+      await page.mouse.click(5, 5);
+      await expect(modal).not.toBeVisible();
+
+      // 3. Open live tool call via Space -> verify modal reflects live state updates while open.
+      await liveChip.focus();
+      await page.keyboard.press('Space');
+      await expect(modal).toBeVisible();
+      await expect(modal.locator('.dialog-title')).toHaveText('VerifyStock');
+      await expect(modal.locator('.status-badge')).toContainText('Running');
+
+      // Push live completion update to the running tool call while modal stays open.
+      await page.evaluate((id) => {
+        const panel = document.querySelector('page-chat-panel') as (HTMLElement & {
+          messages: Array<{ id: string; toolCalls: Array<Record<string, unknown>> }>;
+        }) | null;
+        if (!panel) return;
+        const targetMsg = panel.messages.find((m) => m.id === id);
+        const targetTc = targetMsg?.toolCalls.find((tc) => tc['toolCallId'] === 'tc-live');
+        if (targetMsg && targetTc) {
+          targetTc['status'] = 'completed';
+          targetTc['result'] = '{"verified":true,"remaining":4}';
+          targetTc['completedAtMs'] = Date.now();
+          targetMsg.toolCalls = [...targetMsg.toolCalls];
+          panel.messages = [...panel.messages];
+        }
+      }, msgId);
+
+      await expect(modal).toBeVisible();
+      await expect(modal.locator('.status-badge')).toContainText('Completed', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(modal.locator('.tool-call-output')).toContainText('"verified": true');
+      await expect(modal.locator('.tool-call-output')).toContainText('"remaining": 4');
+
+      // Close via footer Close button.
+      await modal.locator('.dialog-footer-close-btn').click();
+      await expect(modal).not.toBeVisible();
+    });
+
+    test('should render the tool detail modal as a near-full-screen sheet on mobile viewports', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const nowMs = Date.now();
+      const msgId = 'tool-modal-mobile-msg';
+
+      const sseBody = encodeSSE([
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            {
+              id: msgId,
+              role: 'assistant',
+              content: 'Read the page.',
+              toolCalls: [
+                {
+                  id: 'tc-mobile',
+                  type: 'function',
+                  function: { name: 'ReadPage', arguments: '{"identifier":"home"}' },
+                  status: 'completed',
+                  kind: 'read',
+                  detail: 'home',
+                  result: '{"ok":true}',
+                  startedAtMs: nowMs - 1000,
+                  completedAtMs: nowMs - 800,
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+
+      await page.route(`**/api/agui/threads/${testPage}/events`, (route) => {
+        void route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+          body: sseBody,
+        });
+      });
+
+      await openChatPanel(page);
+
+      const bubble = page.locator(`page-chat-panel chat-message-bubble[message-id="${msgId}"]`);
+      const tools = bubble.locator('.tools-disclosure');
+      await tools.locator('.tools-summary').click();
+      await tools.locator('.tool-call-chip.expandable').click();
+
+      const modal = bubble.locator('chat-tool-call-dialog dialog');
+      await expect(modal).toBeVisible();
+      const box = await modal.boundingBox();
+      expect(box).not.toBeNull();
+      // Full mobile viewport width and near-full-screen height (~92dvh), leaving a top backdrop tap strip.
+      expect(box!.width).toBeGreaterThanOrEqual(385);
+      expect(box!.height).toBeGreaterThan(700);
+      expect(box!.y).toBeGreaterThan(20);
+
+      // In-flow <chat-tool-call-dialog> host must stay collapsed (0px height) so opening does not cause a scroll jump.
+      const hostBox = await bubble.locator('chat-tool-call-dialog').boundingBox();
+      expect(hostBox).not.toBeNull();
+      expect(hostBox!.height).toBe(0);
+
+      // Tapping the top backdrop strip closes the mobile sheet.
+      await page.mouse.click(195, 15);
+      await expect(modal).not.toBeVisible();
     });
 
     test('should derive agent selector availability from live thread status with no bound agent unavailable note', async ({ page }) => {
