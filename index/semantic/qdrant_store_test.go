@@ -44,27 +44,38 @@ type fakeQdrantGRPCServer struct {
 	mu                            sync.Mutex
 	collectionExists              bool
 	collectionInfo                *qdrant.CollectionInfo
+	collectionsByName             map[string]*qdrant.CollectionInfo
 	pointCount                    uint64
+	pointCountByCollection        map[string]uint64
 	scrollPages                   [][]*qdrant.RetrievedPoint
 	queryGroupsResult             []*qdrant.PointGroup
 	existsErr                     error
 	getInfoErr                    error
 	createErr                     error
+	updateErr                     error
+	deleteCollectionErr           error
+	updateAliasesErr              error
 	createFieldIndexErrAt         int // 1-based call number to fail on (0 = never fail)
 	createFieldIndexErr           error
 	countErr                      error
 	scrollErr                     error
+	scrollStartedCh               chan struct{}
+	scrollReleaseCh               chan struct{}
 	upsertErr                     error
 	upsertTransientErr            error
 	upsertTransientRemaining      int
 	deleteErr                     error
 	queryGroupsErr                error
+	queryGroupsRejectPrefetch     bool
 	queryGroupsTransientErr       error
 	queryGroupsTransientRemaining int
 	queryGroupsDelay              time.Duration
 
 	existsCalls         int
 	createdCollections  []*qdrant.CreateCollection
+	updatedCollections  []*qdrant.UpdateCollection
+	deletedCollections  []string
+	aliasActions        []*qdrant.AliasOperations
 	createdFieldIndexes []*qdrant.CreateFieldIndexCollection
 	scrollRequests      []*qdrant.ScrollPoints
 	upsertRequests      []*qdrant.UpsertPoints
@@ -93,7 +104,7 @@ func (f *fakeQdrantGRPCServer) recordMetadata(ctx context.Context) {
 	}
 }
 
-func (s *fakeCollectionsServer) CollectionExists(ctx context.Context, _ *qdrant.CollectionExistsRequest) (*qdrant.CollectionExistsResponse, error) {
+func (s *fakeCollectionsServer) CollectionExists(ctx context.Context, req *qdrant.CollectionExistsRequest) (*qdrant.CollectionExistsResponse, error) {
 	f := s.state
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -102,12 +113,16 @@ func (s *fakeCollectionsServer) CollectionExists(ctx context.Context, _ *qdrant.
 	if f.existsErr != nil {
 		return nil, f.existsErr
 	}
+	exists := f.collectionExists
+	if f.collectionsByName != nil {
+		_, exists = f.collectionsByName[req.GetCollectionName()]
+	}
 	return &qdrant.CollectionExistsResponse{
-		Result: &qdrant.CollectionExists{Exists: f.collectionExists},
+		Result: &qdrant.CollectionExists{Exists: exists},
 	}, nil
 }
 
-func (s *fakeCollectionsServer) Get(ctx context.Context, _ *qdrant.GetCollectionInfoRequest) (*qdrant.GetCollectionInfoResponse, error) {
+func (s *fakeCollectionsServer) Get(ctx context.Context, req *qdrant.GetCollectionInfoRequest) (*qdrant.GetCollectionInfoResponse, error) {
 	f := s.state
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -115,7 +130,13 @@ func (s *fakeCollectionsServer) Get(ctx context.Context, _ *qdrant.GetCollection
 	if f.getInfoErr != nil {
 		return nil, f.getInfoErr
 	}
-	return &qdrant.GetCollectionInfoResponse{Result: f.collectionInfo}, nil
+	info := f.collectionInfo
+	if f.collectionsByName != nil {
+		if named, ok := f.collectionsByName[req.GetCollectionName()]; ok {
+			info = named
+		}
+	}
+	return &qdrant.GetCollectionInfoResponse{Result: info}, nil
 }
 
 func (s *fakeCollectionsServer) Create(ctx context.Context, req *qdrant.CreateCollection) (*qdrant.CollectionOperationResponse, error) {
@@ -128,6 +149,63 @@ func (s *fakeCollectionsServer) Create(ctx context.Context, req *qdrant.CreateCo
 	}
 	f.createdCollections = append(f.createdCollections, req)
 	f.collectionExists = true
+	if f.collectionsByName != nil {
+		f.collectionsByName[req.GetCollectionName()] = &qdrant.CollectionInfo{
+			Config: &qdrant.CollectionConfig{
+				Params: &qdrant.CollectionParams{
+					VectorsConfig: req.GetVectorsConfig(),
+				},
+			},
+		}
+	}
+	return &qdrant.CollectionOperationResponse{Result: true}, nil
+}
+
+func (s *fakeCollectionsServer) Update(ctx context.Context, req *qdrant.UpdateCollection) (*qdrant.CollectionOperationResponse, error) {
+	f := s.state
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordMetadata(ctx)
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
+	f.updatedCollections = append(f.updatedCollections, req)
+	return &qdrant.CollectionOperationResponse{Result: true}, nil
+}
+
+func (s *fakeCollectionsServer) Delete(ctx context.Context, req *qdrant.DeleteCollection) (*qdrant.CollectionOperationResponse, error) {
+	f := s.state
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordMetadata(ctx)
+	if f.deleteCollectionErr != nil {
+		return nil, f.deleteCollectionErr
+	}
+	f.deletedCollections = append(f.deletedCollections, req.GetCollectionName())
+	if f.collectionsByName != nil {
+		delete(f.collectionsByName, req.GetCollectionName())
+	}
+	return &qdrant.CollectionOperationResponse{Result: true}, nil
+}
+
+func (s *fakeCollectionsServer) UpdateAliases(ctx context.Context, req *qdrant.ChangeAliases) (*qdrant.CollectionOperationResponse, error) {
+	f := s.state
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordMetadata(ctx)
+	if f.updateAliasesErr != nil {
+		return nil, f.updateAliasesErr
+	}
+	f.aliasActions = append(f.aliasActions, req.GetActions()...)
+	if f.collectionsByName != nil {
+		for _, act := range req.GetActions() {
+			if ca := act.GetCreateAlias(); ca != nil {
+				if target, ok := f.collectionsByName[ca.GetCollectionName()]; ok {
+					f.collectionsByName[ca.GetAliasName()] = target
+				}
+			}
+		}
+	}
 	return &qdrant.CollectionOperationResponse{Result: true}, nil
 }
 
@@ -143,7 +221,7 @@ func (s *fakePointsServer) CreateFieldIndex(ctx context.Context, req *qdrant.Cre
 	return &qdrant.PointsOperationResponse{}, nil
 }
 
-func (s *fakePointsServer) Count(ctx context.Context, _ *qdrant.CountPoints) (*qdrant.CountResponse, error) {
+func (s *fakePointsServer) Count(ctx context.Context, req *qdrant.CountPoints) (*qdrant.CountResponse, error) {
 	f := s.state
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -151,13 +229,37 @@ func (s *fakePointsServer) Count(ctx context.Context, _ *qdrant.CountPoints) (*q
 	if f.countErr != nil {
 		return nil, f.countErr
 	}
+	count := f.pointCount
+	if f.pointCountByCollection != nil {
+		if c, ok := f.pointCountByCollection[req.GetCollectionName()]; ok {
+			count = c
+		}
+	}
 	return &qdrant.CountResponse{
-		Result: &qdrant.CountResult{Count: f.pointCount},
+		Result: &qdrant.CountResult{Count: count},
 	}, nil
 }
 
 func (s *fakePointsServer) Scroll(ctx context.Context, req *qdrant.ScrollPoints) (*qdrant.ScrollResponse, error) {
 	f := s.state
+	f.mu.Lock()
+	startedCh := f.scrollStartedCh
+	releaseCh := f.scrollReleaseCh
+	f.mu.Unlock()
+	if startedCh != nil {
+		select {
+		case startedCh <- struct{}{}:
+		default:
+		}
+	}
+	if releaseCh != nil {
+		select {
+		case <-releaseCh:
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recordMetadata(ctx)
@@ -219,6 +321,7 @@ func (s *fakePointsServer) QueryGroups(ctx context.Context, req *qdrant.QueryPoi
 		transientErr = f.queryGroupsTransientErr
 	}
 	permErr := f.queryGroupsErr
+	rejectPrefetch := f.queryGroupsRejectPrefetch && len(req.GetPrefetch()) > 0
 	result := f.queryGroupsResult
 	f.mu.Unlock()
 
@@ -233,6 +336,9 @@ func (s *fakePointsServer) QueryGroups(ctx context.Context, req *qdrant.QueryPoi
 	}
 	if transientErr != nil {
 		return nil, transientErr
+	}
+	if rejectPrefetch {
+		return nil, status.Error(codes.InvalidArgument, "Not existing vector name error: tokens_mean")
 	}
 	if permErr != nil {
 		return nil, permErr
@@ -260,6 +366,34 @@ func startFakeQdrantServer(fake *fakeQdrantGRPCServer) (addr string, stop func()
 }
 
 func makeMultiVectorCollectionInfo(dim uint64) *qdrant.CollectionInfo {
+	mZero := uint64(0)
+	payloadMZero := uint64(0)
+	return &qdrant.CollectionInfo{
+		Config: &qdrant.CollectionConfig{
+			Params: &qdrant.CollectionParams{
+				VectorsConfig: qdrant.NewVectorsConfigMap(map[string]*qdrant.VectorParams{
+					"tokens": {
+						Size:     dim,
+						Distance: qdrant.Distance_Cosine,
+						MultivectorConfig: &qdrant.MultiVectorConfig{
+							Comparator: qdrant.MultiVectorComparator_MaxSim,
+						},
+						HnswConfig: &qdrant.HnswConfigDiff{
+							M:        &mZero,
+							PayloadM: &payloadMZero,
+						},
+					},
+					"tokens_mean": {
+						Size:     dim,
+						Distance: qdrant.Distance_Cosine,
+					},
+				}),
+			},
+		},
+	}
+}
+
+func makeLegacyMultiVectorCollectionInfo(dim uint64) *qdrant.CollectionInfo {
 	return &qdrant.CollectionInfo{
 		Config: &qdrant.CollectionConfig{
 			Params: &qdrant.CollectionParams{
@@ -509,6 +643,44 @@ var _ = Describe("QdrantStore helpers", func() {
 		})
 	})
 
+	Describe("HasIndexedPrefetchSchema and HasDisabledMultiVectorHNSW", func() {
+		When("collection has both tokens with m=0/payload_m=0 and dense tokens_mean", func() {
+			var (
+				hasPrefetch  bool
+				hnswDisabled bool
+			)
+
+			BeforeEach(func() {
+				info := makeMultiVectorCollectionInfo(testMultiVectorDim)
+				hasPrefetch = semantic.HasIndexedPrefetchSchema(info, testMultiVectorDim)
+				hnswDisabled = semantic.HasDisabledMultiVectorHNSW(info)
+			})
+
+			It("should report both indexed prefetch and disabled multivector HNSW", func() {
+				Expect(hasPrefetch).To(BeTrue())
+				Expect(hnswDisabled).To(BeTrue())
+			})
+		})
+
+		When("collection is a legacy tokens-only schema", func() {
+			var (
+				hasPrefetch  bool
+				hnswDisabled bool
+			)
+
+			BeforeEach(func() {
+				info := makeLegacyMultiVectorCollectionInfo(testMultiVectorDim)
+				hasPrefetch = semantic.HasIndexedPrefetchSchema(info, testMultiVectorDim)
+				hnswDisabled = semantic.HasDisabledMultiVectorHNSW(info)
+			})
+
+			It("should report missing prefetch and enabled multivector HNSW", func() {
+				Expect(hasPrefetch).To(BeFalse())
+				Expect(hnswDisabled).To(BeFalse())
+			})
+		})
+	})
+
 	Describe("SplitUpsertBatches", func() {
 		When("chunks slice is empty", func() {
 			var batches [][]semantic.StoredChunk
@@ -628,28 +800,58 @@ var _ = Describe("QdrantStore gRPC client", func() {
 
 		When("collection does not exist in multivector mode", func() {
 			var (
-				firstErr    error
-				secondErr   error
-				mismatchErr error
+				firstErr              error
+				secondErr             error
+				mismatchErr           error
+				existsCallsAfterFirst int
+				existsCallsAfterAll   int
+				created               *qdrant.CreateCollection
+				vp                    *qdrant.VectorParams
+				meanVP                *qdrant.VectorParams
+				optCfg                *qdrant.OptimizersConfigDiff
 			)
 
 			BeforeEach(func() {
 				firstErr = store.EnsureCollection(context.Background(), semantic.EmbeddingModeMultiVector, testMultiVectorDim)
+				existsCallsAfterFirst = fake.existsCalls
 				secondErr = store.EnsureCollection(context.Background(), semantic.EmbeddingModeMultiVector, testMultiVectorDim)
+				existsCallsAfterAll = fake.existsCalls
 				mismatchErr = store.EnsureCollection(context.Background(), semantic.EmbeddingModeDense, testDenseVectorDim)
+				if len(fake.createdCollections) > 0 {
+					created = fake.createdCollections[0]
+					vecMap := created.GetVectorsConfig().GetParamsMap().GetMap()
+					vp = vecMap["tokens"]
+					meanVP = vecMap["tokens_mean"]
+					optCfg = created.GetOptimizersConfig()
+				}
 			})
 
-			It("should create a MaxSim multivector collection and payload indexes once", func() {
+			It("should create a two-stage MaxSim multivector collection with disabled tokens HNSW, tokens_mean prefetch vector, explicit optimizer defaults, and payload indexes once", func() {
 				Expect(firstErr).NotTo(HaveOccurred())
 				Expect(secondErr).NotTo(HaveOccurred())
-				Expect(fake.existsCalls).To(Equal(1))
+				Expect(existsCallsAfterFirst).To(Equal(testChunkCountTwo))
+				Expect(existsCallsAfterAll).To(Equal(existsCallsAfterFirst))
 				Expect(fake.createdCollections).To(HaveLen(1))
-				created := fake.createdCollections[0]
 				Expect(created.GetCollectionName()).To(Equal(testCollectionName))
-				vp := created.GetVectorsConfig().GetParamsMap().GetMap()["tokens"]
+
 				Expect(vp).NotTo(BeNil())
 				Expect(vp.GetSize()).To(Equal(uint64(testMultiVectorDim)))
 				Expect(vp.GetMultivectorConfig().GetComparator()).To(Equal(qdrant.MultiVectorComparator_MaxSim))
+				Expect(vp.GetHnswConfig()).NotTo(BeNil())
+				Expect(vp.GetHnswConfig().M).NotTo(BeNil())
+				Expect(*vp.GetHnswConfig().M).To(Equal(uint64(0)))
+				Expect(vp.GetHnswConfig().PayloadM).NotTo(BeNil())
+				Expect(*vp.GetHnswConfig().PayloadM).To(Equal(uint64(0)))
+
+				Expect(meanVP).NotTo(BeNil())
+				Expect(meanVP.GetSize()).To(Equal(uint64(testMultiVectorDim)))
+				Expect(meanVP.GetDistance()).To(Equal(qdrant.Distance_Cosine))
+				Expect(meanVP.GetMultivectorConfig()).To(BeNil())
+
+				Expect(optCfg).NotTo(BeNil())
+				Expect(optCfg.GetIndexingThreshold()).To(Equal(uint64(20000)))
+				Expect(optCfg.GetDefaultSegmentNumber()).To(Equal(uint64(2)))
+
 				Expect(fake.createdFieldIndexes).To(HaveLen(testChunkCountTwo))
 				Expect(fake.createdFieldIndexes[0].GetFieldName()).To(Equal("page_id"))
 				Expect(fake.createdFieldIndexes[1].GetFieldName()).To(Equal("chunk_ordinal"))
@@ -661,19 +863,30 @@ var _ = Describe("QdrantStore gRPC client", func() {
 		})
 
 		When("collection does not exist in dense mode", func() {
-			var err error
+			var (
+				err    error
+				vp     *qdrant.VectorParams
+				optCfg *qdrant.OptimizersConfigDiff
+			)
 
 			BeforeEach(func() {
 				err = store.EnsureCollection(context.Background(), semantic.EmbeddingModeDense, testDenseVectorDim)
+				if len(fake.createdCollections) > 0 {
+					created := fake.createdCollections[0]
+					vp = created.GetVectorsConfig().GetParamsMap().GetMap()["dense"]
+					optCfg = created.GetOptimizersConfig()
+				}
 			})
 
-			It("should create a dense Cosine collection without multivector config", func() {
+			It("should create a dense Cosine collection with explicit optimizer defaults and without multivector config", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fake.createdCollections).To(HaveLen(1))
-				vp := fake.createdCollections[0].GetVectorsConfig().GetParamsMap().GetMap()["dense"]
 				Expect(vp).NotTo(BeNil())
 				Expect(vp.GetSize()).To(Equal(uint64(testDenseVectorDim)))
 				Expect(vp.GetMultivectorConfig()).To(BeNil())
+				Expect(optCfg).NotTo(BeNil())
+				Expect(optCfg.GetIndexingThreshold()).To(Equal(uint64(1000)))
+				Expect(optCfg.GetDefaultSegmentNumber()).To(Equal(uint64(2)))
 			})
 		})
 
@@ -704,6 +917,303 @@ var _ = Describe("QdrantStore gRPC client", func() {
 
 			It("should fail loudly with ErrSchemaMismatch", func() {
 				Expect(err).To(MatchError(semantic.ErrSchemaMismatch))
+			})
+		})
+
+		When("v2 collection exists but has HNSW still enabled on tokens", func() {
+			var (
+				err                   error
+				updatedCount          int
+				updatedTokensM        uint64
+				updatedTokensPayloadM uint64
+				hasUpdatedM           bool
+				hasUpdatedPayloadM    bool
+				updatedIndexThresh    uint64
+				updatedDefSegs        uint64
+			)
+
+			BeforeEach(func() {
+				fake.collectionExists = true
+				mEnabled := uint64(16)
+				fake.collectionInfo = &qdrant.CollectionInfo{
+					Config: &qdrant.CollectionConfig{
+						Params: &qdrant.CollectionParams{
+							VectorsConfig: qdrant.NewVectorsConfigMap(map[string]*qdrant.VectorParams{
+								"tokens": {
+									Size:     testMultiVectorDim,
+									Distance: qdrant.Distance_Cosine,
+									MultivectorConfig: &qdrant.MultiVectorConfig{
+										Comparator: qdrant.MultiVectorComparator_MaxSim,
+									},
+									HnswConfig: &qdrant.HnswConfigDiff{M: &mEnabled},
+								},
+								"tokens_mean": {
+									Size:     testMultiVectorDim,
+									Distance: qdrant.Distance_Cosine,
+								},
+							}),
+						},
+					},
+				}
+				err = store.EnsureCollectionLayout(context.Background(), semantic.EmbeddingModeMultiVector)
+				updatedCount = len(fake.updatedCollections)
+				if updatedCount > 0 {
+					upd := fake.updatedCollections[0]
+					diff := upd.GetVectorsConfig().GetParamsMap().GetMap()["tokens"]
+					if diff != nil && diff.GetHnswConfig() != nil {
+						if diff.GetHnswConfig().M != nil {
+							hasUpdatedM = true
+							updatedTokensM = *diff.GetHnswConfig().M
+						}
+						if diff.GetHnswConfig().PayloadM != nil {
+							hasUpdatedPayloadM = true
+							updatedTokensPayloadM = *diff.GetHnswConfig().PayloadM
+						}
+					}
+					updatedIndexThresh = upd.GetOptimizersConfig().GetIndexingThreshold()
+					updatedDefSegs = upd.GetOptimizersConfig().GetDefaultSegmentNumber()
+				}
+			})
+
+			It("should disable multivector HNSW (m=0, payload_m=0) and set optimizer defaults in-place via UpdateCollection", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(updatedCount).To(Equal(1))
+				Expect(hasUpdatedM).To(BeTrue())
+				Expect(updatedTokensM).To(Equal(uint64(0)))
+				Expect(hasUpdatedPayloadM).To(BeTrue())
+				Expect(updatedTokensPayloadM).To(Equal(uint64(0)))
+				Expect(updatedIndexThresh).To(Equal(uint64(20000)))
+				Expect(updatedDefSegs).To(Equal(uint64(2)))
+			})
+		})
+
+		When("legacy v1 multivector collection lacks tokens_mean across multiple scroll pages", func() {
+			var (
+				err                  error
+				createdStagingName   string
+				initialStagingThresh uint64
+				upsertBatchCount     int
+				allUpsertsWaited     bool
+				upsertedCollection   string
+				upsertedHasMean      bool
+				deletedName          string
+				aliasName            string
+				aliasTarget          string
+				reEnabledThresh      uint64
+			)
+
+			BeforeEach(func() {
+				fake.collectionsByName = map[string]*qdrant.CollectionInfo{
+					testCollectionName: makeLegacyMultiVectorCollectionInfo(testChunkCountTwo),
+				}
+				fake.pointCountByCollection = map[string]uint64{
+					testCollectionName:         2,
+					testCollectionName + "_v2": 2,
+				}
+				makeLegacyPoint := func(id, pageID string) *qdrant.RetrievedPoint {
+					return &qdrant.RetrievedPoint{
+						Id: qdrant.NewIDUUID(id),
+						Vectors: &qdrant.VectorsOutput{
+							VectorsOptions: &qdrant.VectorsOutput_Vectors{
+								Vectors: &qdrant.NamedVectorsOutput{
+									Vectors: map[string]*qdrant.VectorOutput{
+										"tokens": {
+											Vector: &qdrant.VectorOutput_MultiDense{
+												MultiDense: &qdrant.MultiDenseVector{
+													Vectors: []*qdrant.DenseVector{
+														{Data: []float32{1, 0}},
+														{Data: []float32{0, 1}},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+						Payload: qdrant.NewValueMap(map[string]any{"page_id": pageID}),
+					}
+				}
+				fake.scrollPages = [][]*qdrant.RetrievedPoint{
+					{makeLegacyPoint(testPointIDOne, "migrated_page_1")},
+					{makeLegacyPoint(testPointIDTwo, "migrated_page_2")},
+				}
+
+				err = store.EnsureCollectionLayout(context.Background(), semantic.EmbeddingModeMultiVector)
+				if len(fake.createdCollections) > 0 {
+					createdStagingName = fake.createdCollections[0].GetCollectionName()
+					initialStagingThresh = fake.createdCollections[0].GetOptimizersConfig().GetIndexingThreshold()
+				}
+				upsertBatchCount = len(fake.upsertRequests)
+				allUpsertsWaited = upsertBatchCount > 0
+				for _, u := range fake.upsertRequests {
+					if !u.GetWait() {
+						allUpsertsWaited = false
+					}
+				}
+				if upsertBatchCount > 0 {
+					upsertedCollection = fake.upsertRequests[0].GetCollectionName()
+					if pts := fake.upsertRequests[0].GetPoints(); len(pts) > 0 {
+						vecs := pts[0].GetVectors().GetVectors().GetVectors()
+						_, upsertedHasMean = vecs["tokens_mean"]
+					}
+				}
+				if len(fake.updatedCollections) > 0 {
+					reEnabledThresh = fake.updatedCollections[0].GetOptimizersConfig().GetIndexingThreshold()
+				}
+				if len(fake.deletedCollections) > 0 {
+					deletedName = fake.deletedCollections[0]
+				}
+				if len(fake.aliasActions) > 0 {
+					if ca := fake.aliasActions[0].GetCreateAlias(); ca != nil {
+						aliasName = ca.GetAliasName()
+						aliasTarget = ca.GetCollectionName()
+					}
+				}
+			})
+
+			It("should stream-copy all pages with Wait=true and IndexingThreshold=0 during load, then re-enable indexing, delete legacy collection, and swap alias", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(createdStagingName).To(Equal(testCollectionName + "_v2"))
+				Expect(initialStagingThresh).To(Equal(uint64(0)))
+				Expect(upsertBatchCount).To(Equal(testChunkCountTwo))
+				Expect(allUpsertsWaited).To(BeTrue())
+				Expect(upsertedCollection).To(Equal(testCollectionName + "_v2"))
+				Expect(upsertedHasMean).To(BeTrue())
+				Expect(reEnabledThresh).To(Equal(uint64(20000)))
+				Expect(deletedName).To(Equal(testCollectionName))
+				Expect(aliasName).To(Equal(testCollectionName))
+				Expect(aliasTarget).To(Equal(testCollectionName + "_v2"))
+			})
+		})
+
+		When("QueryGroups runs concurrently while a legacy v1->v2 migration is in-flight", func() {
+			var (
+				queryHits []semantic.SearchHit
+				queryErr  error
+				migErr    error
+			)
+
+			BeforeEach(func() {
+				fake.collectionsByName = map[string]*qdrant.CollectionInfo{
+					testCollectionName: makeLegacyMultiVectorCollectionInfo(testChunkCountTwo),
+				}
+				fake.pointCountByCollection = map[string]uint64{
+					testCollectionName:         1,
+					testCollectionName + "_v2": 1,
+				}
+				fake.scrollStartedCh = make(chan struct{}, 1)
+				fake.scrollReleaseCh = make(chan struct{})
+				fake.queryGroupsRejectPrefetch = true
+				fake.queryGroupsResult = []*qdrant.PointGroup{
+					{
+						Hits: []*qdrant.ScoredPoint{
+							{
+								Score:   testQueryScoreHigh,
+								Payload: qdrant.NewValueMap(map[string]any{"page_id": "concurrent_ok"}),
+							},
+						},
+					},
+				}
+
+				migDone := make(chan error, 1)
+				go func() {
+					migDone <- store.EnsureCollectionLayout(context.Background(), semantic.EmbeddingModeMultiVector)
+				}()
+
+				Eventually(fake.scrollStartedCh, 2*time.Second).Should(Receive())
+
+				queryCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				queryHits, queryErr = store.QueryGroups(queryCtx, semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+					GroupLimit:      5,
+					MaxChunksPerDoc: testChunkCountTwo,
+				})
+
+				close(fake.scrollReleaseCh)
+				migErr = <-migDone
+			})
+
+			It("should serve QueryGroups immediately via legacy fallback without blocking on migration", func() {
+				Expect(queryErr).NotTo(HaveOccurred())
+				Expect(queryHits).To(HaveLen(1))
+				Expect(queryHits[0].PageID).To(Equal("concurrent_ok"))
+				Expect(migErr).NotTo(HaveOccurred())
+			})
+		})
+
+		When("primary collection is missing while _v2 staging exists with a mismatched dimension", func() {
+			var (
+				err        error
+				aliasCount int
+			)
+
+			BeforeEach(func() {
+				fake.collectionsByName = map[string]*qdrant.CollectionInfo{
+					testCollectionName + "_v2": makeMultiVectorCollectionInfo(testMismatchedDim),
+				}
+				err = store.EnsureCollection(context.Background(), semantic.EmbeddingModeMultiVector, testMultiVectorDim)
+				aliasCount = len(fake.aliasActions)
+			})
+
+			It("should fail with ErrSchemaMismatch without creating an alias to the wrong-dimension collection", func() {
+				Expect(err).To(MatchError(semantic.ErrSchemaMismatch))
+				Expect(aliasCount).To(Equal(0))
+			})
+		})
+
+		When("legacy migration sees fewer points in staging than source", func() {
+			var (
+				err          error
+				deletedCount int
+			)
+
+			BeforeEach(func() {
+				fake.collectionsByName = map[string]*qdrant.CollectionInfo{
+					testCollectionName: makeLegacyMultiVectorCollectionInfo(testChunkCountTwo),
+				}
+				fake.pointCountByCollection = map[string]uint64{
+					testCollectionName:         5,
+					testCollectionName + "_v2": 2,
+				}
+				err = store.EnsureCollectionLayout(context.Background(), semantic.EmbeddingModeMultiVector)
+				deletedCount = len(fake.deletedCollections)
+			})
+
+			It("should abort with an error and never delete the legacy collection", func() {
+				Expect(err).To(MatchError(ContainSubstring("migration count verification failed")))
+				Expect(deletedCount).To(Equal(0))
+			})
+		})
+
+		When("primary collection is missing after an interrupted migration while _v2 staging exists", func() {
+			var (
+				err         error
+				aliasName   string
+				aliasTarget string
+			)
+
+			BeforeEach(func() {
+				fake.collectionsByName = map[string]*qdrant.CollectionInfo{
+					testCollectionName + "_v2": makeMultiVectorCollectionInfo(testMultiVectorDim),
+				}
+				err = store.EnsureCollectionLayout(context.Background(), semantic.EmbeddingModeMultiVector)
+				if len(fake.aliasActions) > 0 {
+					if ca := fake.aliasActions[0].GetCreateAlias(); ca != nil {
+						aliasName = ca.GetAliasName()
+						aliasTarget = ca.GetCollectionName()
+					}
+				}
+			})
+
+			It("should recover by creating the alias pointing to the existing _v2 collection", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(aliasName).To(Equal(testCollectionName))
+				Expect(aliasTarget).To(Equal(testCollectionName + "_v2"))
 			})
 		})
 
@@ -906,7 +1416,13 @@ var _ = Describe("QdrantStore gRPC client", func() {
 
 	Describe("ReplacePageChunks and DeletePage", func() {
 		When("upserting multivector and dense chunks and deleting obsolete point IDs", func() {
-			var err error
+			var (
+				err        error
+				pts        []*qdrant.PointStruct
+				mvVecs     map[string]*qdrant.Vector
+				denseVecs  map[string]*qdrant.Vector
+				deletedIDs []*qdrant.PointId
+			)
 
 			BeforeEach(func() {
 				chunks := []semantic.StoredChunk{
@@ -945,19 +1461,29 @@ var _ = Describe("QdrantStore gRPC client", func() {
 					},
 				}
 				err = store.ReplacePageChunks(context.Background(), "sourdough", chunks, []string{testPointIDThree})
+				if len(fake.upsertRequests) > 0 {
+					pts = fake.upsertRequests[0].GetPoints()
+					if len(pts) >= testChunkCountTwo {
+						mvVecs = pts[0].GetVectors().GetVectors().GetVectors()
+						denseVecs = pts[1].GetVectors().GetVectors().GetVectors()
+					}
+				}
+				if len(fake.deleteRequests) > 0 {
+					deletedIDs = fake.deleteRequests[0].GetPoints().GetPoints().GetIds()
+				}
 			})
 
 			It("should upsert all points with full payloads and delete obsolete IDs", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fake.upsertRequests).To(HaveLen(1))
-				pts := fake.upsertRequests[0].GetPoints()
 				Expect(pts).To(HaveLen(testChunkCountTwo))
 				Expect(pts[0].GetId().GetUuid()).To(Equal(testPointIDOne))
-				Expect(pts[0].GetVectors().GetVectors().GetVectors()).To(HaveKey("tokens"))
-				Expect(pts[1].GetVectors().GetVectors().GetVectors()).To(HaveKey("dense"))
+				Expect(mvVecs).To(HaveKey("tokens"))
+				Expect(mvVecs).To(HaveKey("tokens_mean"))
+				Expect(mvVecs["tokens_mean"].GetDense().GetData()).To(HaveLen(testChunkCountTwo))
+				Expect(denseVecs).To(HaveKey("dense"))
 
 				Expect(fake.deleteRequests).To(HaveLen(1))
-				deletedIDs := fake.deleteRequests[0].GetPoints().GetPoints().GetIds()
 				Expect(deletedIDs).To(HaveLen(1))
 				Expect(deletedIDs[0].GetUuid()).To(Equal(testPointIDThree))
 			})
@@ -1038,8 +1564,11 @@ var _ = Describe("QdrantStore gRPC client", func() {
 	Describe("QueryGroups and trace metadata propagation", func() {
 		When("querying grouped multivector hits with include/exclude filters, score threshold, and W3C traceparent", func() {
 			var (
-				hits []semantic.SearchHit
-				err  error
+				hits   []semantic.SearchHit
+				err    error
+				req    *qdrant.QueryPointGroups
+				pf     *qdrant.PrefetchQuery
+				lastMD metadata.MD
 			)
 
 			BeforeEach(func() {
@@ -1092,20 +1621,33 @@ var _ = Describe("QdrantStore gRPC client", func() {
 					IncludePageIDs:  []string{"sourdough"},
 					ExcludePageIDs:  []string{"secret"},
 				})
+				if len(fake.queryGroupRequests) > 0 {
+					req = fake.queryGroupRequests[0]
+					if len(req.GetPrefetch()) > 0 {
+						pf = req.GetPrefetch()[0]
+					}
+				}
+				if len(fake.capturedMetadata) > 0 {
+					lastMD = fake.capturedMetadata[len(fake.capturedMetadata)-1]
+				}
 			})
 
-			It("should send filters, named vector, traceparent metadata, and decode hits accurately", func() {
+			It("should send dense tokens_mean prefetch with filters, outer tokens MaxSim rescoring, traceparent metadata, and decode hits accurately", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fake.queryGroupRequests).To(HaveLen(1))
-				req := fake.queryGroupRequests[0]
 				Expect(req.GetUsing()).To(Equal("tokens"))
 				Expect(req.GetGroupBy()).To(Equal("page_id"))
 				Expect(req.GetFilter().GetMust()).To(HaveLen(1))
 				Expect(req.GetFilter().GetMustNot()).To(HaveLen(1))
 				Expect(req.GetScoreThreshold()).To(BeNumerically("~", testScoreThresholdValue, 0.001))
 
+				Expect(req.GetPrefetch()).To(HaveLen(1))
+				Expect(pf.GetUsing()).To(Equal("tokens_mean"))
+				Expect(pf.GetLimit()).To(Equal(uint64(150)))
+				Expect(pf.GetFilter().GetMust()).To(HaveLen(1))
+				Expect(pf.GetFilter().GetMustNot()).To(HaveLen(1))
+
 				Expect(fake.capturedMetadata).NotTo(BeEmpty())
-				lastMD := fake.capturedMetadata[len(fake.capturedMetadata)-1]
 				Expect(lastMD.Get("traceparent")).To(ContainElement("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"))
 				Expect(lastMD.Get("x-custom-test")).To(ContainElement("yes"))
 
@@ -1120,6 +1662,97 @@ var _ = Describe("QdrantStore gRPC client", func() {
 					Text:        "Bulk ferment for four hours.",
 					Score:       testQueryScoreHigh,
 				}))
+			})
+		})
+
+		When("querying multivector groups with production overfetch (20 groups x 2 chunks)", func() {
+			var (
+				capturedPrefetchLimit uint64
+				err                   error
+			)
+
+			BeforeEach(func() {
+				_, err = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}, {0, 1}},
+					},
+					GroupLimit:      20,
+					MaxChunksPerDoc: testChunkCountTwo,
+				})
+				if len(fake.queryGroupRequests) > 0 && len(fake.queryGroupRequests[0].GetPrefetch()) > 0 {
+					capturedPrefetchLimit = fake.queryGroupRequests[0].GetPrefetch()[0].GetLimit()
+				}
+			})
+
+			It("should scale prefetch limit to 200 candidates for exact MaxSim rescoring", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(capturedPrefetchLimit).To(Equal(uint64(200)))
+			})
+		})
+
+		When("querying against an unmigrated legacy v1 collection lacking tokens_mean", func() {
+			var (
+				hits         []semantic.SearchHit
+				err          error
+				secondErr    error
+				requestCount int
+				secondHasPF  bool
+				thirdHasPF   bool
+			)
+
+			BeforeEach(func() {
+				fake.collectionExists = true
+				fake.collectionInfo = makeLegacyMultiVectorCollectionInfo(testChunkCountTwo)
+				fake.queryGroupsRejectPrefetch = true
+				fake.queryGroupsResult = []*qdrant.PointGroup{
+					{
+						Hits: []*qdrant.ScoredPoint{
+							{
+								Score:   testQueryScoreHigh,
+								Payload: qdrant.NewValueMap(map[string]any{"page_id": "legacy_page"}),
+							},
+						},
+					},
+				}
+
+				hits, err = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+					GroupLimit:      5,
+					MaxChunksPerDoc: testChunkCountTwo,
+				})
+				// Second query should remember legacy mode and go direct without an extra InvalidArgument round-trip.
+				_, secondErr = store.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+					GroupLimit:      5,
+					MaxChunksPerDoc: testChunkCountTwo,
+				})
+
+				fake.mu.Lock()
+				requestCount = len(fake.queryGroupRequests)
+				if requestCount >= 2 {
+					secondHasPF = len(fake.queryGroupRequests[1].GetPrefetch()) > 0
+				}
+				if requestCount >= 3 {
+					thirdHasPF = len(fake.queryGroupRequests[2].GetPrefetch()) > 0
+				}
+				fake.mu.Unlock()
+			})
+
+			It("should detect legacy schema via GetCollectionInfo, retry directly, and cache fallback until upgraded", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(secondErr).NotTo(HaveOccurred())
+				Expect(hits).To(HaveLen(1))
+				Expect(hits[0].PageID).To(Equal("legacy_page"))
+				Expect(requestCount).To(Equal(3))
+				Expect(secondHasPF).To(BeFalse())
+				Expect(thirdHasPF).To(BeFalse())
 			})
 		})
 
@@ -1150,10 +1783,11 @@ var _ = Describe("QdrantStore gRPC client", func() {
 				})
 			})
 
-			It("should query the dense named vector and decode missing payload fields cleanly", func() {
+			It("should query the dense named vector without prefetch and decode missing payload fields cleanly", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fake.queryGroupRequests).To(HaveLen(1))
 				Expect(fake.queryGroupRequests[0].GetUsing()).To(Equal("dense"))
+				Expect(fake.queryGroupRequests[0].GetPrefetch()).To(BeEmpty())
 				Expect(hits).To(HaveLen(1))
 				Expect(hits[0].PageID).To(Equal("minimal"))
 				Expect(hits[0].HeadingPath).To(BeNil())
