@@ -9,6 +9,8 @@ export interface ScrollToMessageEventDetail {
  messageId: string;
 }
 
+const ONE_DAY_MS = 86_400_000;
+
 declare global {
  interface HTMLElementTagNameMap {
   'chat-message-bubble': ChatMessageBubble;
@@ -111,42 +113,94 @@ export class ChatMessageBubble extends LitElement {
       }
 
       .tool-calls {
-        margin-top: 6px;
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-start;
+        align-items: center;
         gap: 4px;
       }
 
-      /* Finished tool call: collapsed to the kind glyph (primary) with the
-         status as small subtext (full label on hover via the title attribute). */
-      .tool-call-pill {
+      .tool-call-chip {
         display: inline-flex;
-        align-items: flex-end;
-        gap: 1px;
-        padding: 2px 5px;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        padding: 2px 7px;
         border-radius: 10px;
         background: rgba(255, 255, 255, 0.08);
         border: 1px solid var(--color-border-subtle);
-        color: var(--color-text-muted);
+        color: var(--color-text-primary);
+        font-family: inherit;
+        font-size: 0.72rem;
+        line-height: 1.35;
         cursor: default;
+        box-sizing: border-box;
       }
 
-      .tool-call-pill.expandable {
+      .tool-call-chip.expandable {
         cursor: pointer;
       }
 
-      .tool-call-pill.expandable:hover {
+      .tool-call-chip.expandable:hover {
         background: rgba(255, 255, 255, 0.14);
         border-color: var(--color-border-default);
       }
 
-      .tool-call-pill.failed {
-        border-color: rgba(255, 100, 100, 0.4);
+      .tool-call-chip.live {
+        border-color: var(--color-accent, #5b9bd5);
+        background: rgba(91, 155, 213, 0.12);
+      }
+
+      .tool-call-chip.long-running .status-icon {
+        animation: tool-call-pulse 2s ease-in-out infinite;
+      }
+
+      @keyframes tool-call-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+      }
+
+      .tool-call-chip.failed {
+        border-color: rgba(220, 53, 69, 0.45);
+        background: rgba(220, 53, 69, 0.1);
+      }
+
+      .tool-call-chip.expanded {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: var(--color-accent, #5b9bd5);
+        box-shadow: 0 0 0 1px var(--color-accent, #5b9bd5);
+      }
+
+      .tool-call-chip.failed.expanded {
+        background: rgba(220, 53, 69, 0.18);
+        border-color: var(--color-error, #dc3545);
+        box-shadow: 0 0 0 1px var(--color-error, #dc3545);
+      }
+
+      .tool-call-chip .status-icon {
+        font-size: 0.68rem;
+        flex-shrink: 0;
+      }
+
+      .tool-call-chip .kind-glyph {
+        font-size: 0.75rem;
+        flex-shrink: 0;
+      }
+
+      .tool-call-chip .tool-call-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+      }
+
+      .tool-call-chip .tool-call-elapsed {
+        font-size: 0.66rem;
+        color: var(--color-text-muted);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
       }
 
       .tool-call-inspector {
-        flex: 1 1 100%;
         display: flex;
         flex-direction: column;
         gap: 6px;
@@ -171,8 +225,19 @@ export class ChatMessageBubble extends LitElement {
 
       .tool-call-inspector-title {
         flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         font-weight: 600;
         color: var(--color-text-primary);
+      }
+
+      .tool-call-inspector-elapsed {
+        font-size: 0.7rem;
+        color: var(--color-text-muted);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
       }
 
       .tool-call-collapse-btn {
@@ -226,8 +291,10 @@ export class ChatMessageBubble extends LitElement {
         background: rgba(220, 53, 69, 0.12);
       }
 
-      /* Dedicated collapsible reasoning channel */
-      .reasoning-channel {
+      /* Shared collapsible turn sections: Memories, Reasoning, Tools */
+      .memories-disclosure,
+      .reasoning-channel,
+      .tools-disclosure {
         margin-bottom: 6px;
         border-left: 2px solid var(--color-border-default);
         padding-left: 8px;
@@ -235,15 +302,32 @@ export class ChatMessageBubble extends LitElement {
         color: var(--color-text-muted);
       }
 
-      .reasoning-summary {
+      .memories-disclosure[open],
+      .reasoning-channel[open],
+      .tools-disclosure[open] {
+        margin-bottom: 10px;
+      }
+
+      .memories-summary,
+      .reasoning-summary,
+      .tools-summary {
         cursor: pointer;
         font-size: 0.72rem;
         font-weight: 500;
         color: var(--color-text-muted);
         user-select: none;
+        line-height: 1.4;
       }
 
-      .reasoning-summary:hover {
+      .memories-summary {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .memories-summary:hover,
+      .reasoning-summary:hover,
+      .tools-summary:hover {
         color: var(--color-text-primary);
       }
 
@@ -262,36 +346,28 @@ export class ChatMessageBubble extends LitElement {
         margin-bottom: 0;
       }
 
-      /* Collapsible per-turn harness-injected memories disclosure */
-      .memories-disclosure {
-        margin-bottom: 6px;
-        border-left: 2px solid var(--color-border-default);
-        padding-left: 8px;
-        font-size: 0.78rem;
-        color: var(--color-text-muted);
-      }
-
-      .memories-summary {
-        cursor: pointer;
-        font-size: 0.72rem;
-        font-weight: 500;
-        color: var(--color-text-muted);
-        user-select: none;
-        line-height: 1.4;
-      }
-
-      .memories-summary:hover {
-        color: var(--color-text-primary);
-      }
-
-      .memories-label {
+      .memories-label,
+      .reasoning-summary,
+      .tools-label {
         color: var(--color-text-primary);
         font-weight: 500;
       }
 
-      .memories-preview {
+      .memories-preview,
+      .tools-status-summary {
         color: var(--color-text-muted);
         font-weight: 400;
+      }
+
+      .tools-status-summary.has-error {
+        color: var(--color-error, #ff8585);
+      }
+
+      .tools-body {
+        margin-top: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
       }
 
       .memories-body {
@@ -303,10 +379,6 @@ export class ChatMessageBubble extends LitElement {
         display: flex;
         flex-direction: column;
         gap: 10px;
-      }
-
-      .memories-disclosure[open] {
-        margin-bottom: 10px;
       }
 
       .memories-payload {
@@ -442,135 +514,6 @@ export class ChatMessageBubble extends LitElement {
         background: var(--color-surface-sunken);
         border-radius: 4px;
         padding: 6px 8px;
-      }
-
-      .tool-call-pill .kind-glyph {
-        font-size: 0.9rem;
-      }
-
-      .tool-call-pill .status-icon {
-        font-size: 0.6rem;
-      }
-
-      /* Live expanded tool call row — takes its own full-width line */
-      .tool-call-live {
-        flex: 1 1 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        padding: 4px 8px;
-        border-radius: 6px;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid var(--color-border-subtle);
-        font-size: 0.75rem;
-        color: var(--color-text-muted);
-      }
-
-      .tool-call-live-header {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .tool-call-live-header .status-icon {
-        font-size: 0.8rem;
-      }
-
-      .tool-call-live-title {
-        flex: 1;
-        font-weight: 500;
-        color: var(--color-text-primary);
-      }
-
-      .tool-call-elapsed {
-        font-size: 0.7rem;
-        color: var(--color-text-muted);
-        font-variant-numeric: tabular-nums;
-      }
-
-      .tool-call-detail {
-        font-size: 0.7rem;
-        color: var(--color-text-muted);
-        max-height: 4.2em;
-        overflow: auto;
-        white-space: pre-wrap;
-        word-break: break-all;
-        font-family: monospace;
-        line-height: 1.4;
-      }
-
-      /* Long-running tool call — escalated card when elapsed > 30s */
-      .tool-call-live.long-running {
-        padding: 8px 12px;
-        background: rgba(255, 255, 255, 0.09);
-        border-color: var(--color-border-default);
-        border-left: 3px solid var(--color-accent, #5b9bd5);
-      }
-
-      .tool-call-live.long-running .status-icon {
-        animation: tool-call-pulse 2s ease-in-out infinite;
-      }
-
-      @keyframes tool-call-pulse {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.4; }
-      }
-
-      .tool-call-live.long-running .tool-call-elapsed {
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: var(--color-text-primary);
-      }
-
-      .tool-call-live.long-running .tool-call-detail {
-        max-height: 6em;
-        font-size: 0.72rem;
-      }
-
-      /* Expanded completion card for long-running tasks that just finished */
-      .tool-call-result {
-        flex: 1 1 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding: 8px 12px;
-        border-radius: 6px;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid var(--color-border-subtle);
-        font-size: 0.75rem;
-      }
-
-      .tool-call-result.failed {
-        border-color: rgba(255, 100, 100, 0.3);
-      }
-
-      .tool-call-result-header {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .tool-call-result-title {
-        flex: 1;
-        font-weight: 500;
-        color: var(--color-text-primary);
-      }
-
-      .tool-call-result-elapsed {
-        font-size: 0.7rem;
-        color: var(--color-text-muted);
-        font-variant-numeric: tabular-nums;
-      }
-
-      .tool-call-result-detail {
-        font-size: 0.72rem;
-        color: var(--color-text-muted);
-        white-space: pre-wrap;
-        word-break: break-all;
-        font-family: monospace;
-        line-height: 1.4;
-        max-height: 8em;
-        overflow: auto;
       }
 
       /* Plan block */
@@ -724,7 +667,29 @@ export class ChatMessageBubble extends LitElement {
   }
  }
 
- override updated() {
+ override willUpdate(changedProperties: Map<string, unknown>) {
+  super.willUpdate(changedProperties);
+  if (
+   changedProperties.has('messageId')
+   && changedProperties.get('messageId') !== undefined
+   && changedProperties.get('messageId') !== this.messageId
+  ) {
+   this._expandedToolCallIds = new Set();
+  }
+ }
+
+ override updated(changedProperties: Map<string, unknown>) {
+  super.updated(changedProperties);
+  if (
+   changedProperties.has('messageId')
+   && changedProperties.get('messageId') !== undefined
+   && changedProperties.get('messageId') !== this.messageId
+   && this.shadowRoot
+  ) {
+   for (const detailsEl of this.shadowRoot.querySelectorAll<HTMLDetailsElement>('details')) {
+    detailsEl.open = false;
+   }
+  }
   // Start or stop the timer based on whether there are live tool calls
   if (this._hasLiveToolCall()) {
    this._startElapsedTimer();
@@ -763,8 +728,9 @@ export class ChatMessageBubble extends LitElement {
         ${this.senderName
     ? html`<div class="sender-name">${this.senderName}</div>`
     : nothing}
-        ${this._renderReasoningChannel(isStreamingReasoningOnly)}
         ${this._renderMemoriesDisclosure()}
+        ${this._renderReasoningChannel(isStreamingReasoningOnly)}
+        ${this._renderToolCalls()}
         ${showBodyContent
     ? html`<div class="content">
             ${this.renderedHtml
@@ -773,7 +739,6 @@ export class ChatMessageBubble extends LitElement {
           </div>`
     : nothing}
         ${this._renderAgentLabel()}
-        ${this._renderToolCalls()}
         ${this._renderPlan()}
         ${this.edited
     ? html`<div class="edited-indicator">(edited)</div>`
@@ -811,9 +776,7 @@ export class ChatMessageBubble extends LitElement {
    case 'think': return '💭';
    case 'fetch': return '🌐';
    case 'switch_mode': return '🔀';
-   // ACP "other" (e.g. MCP tool calls) and unknown kinds get a generic glyph
-   // so the collapsed pill always has a primary icon.
-   default: return '🔧';
+   default: return '';
   }
  }
 
@@ -827,13 +790,80 @@ export class ChatMessageBubble extends LitElement {
   return `${elapsedMin}m${remainingSec}s`;
  }
 
+ private _formatCompletedDurationMs(durationMs: number): string {
+  if (durationMs < 1000) {
+   return `${Math.round(durationMs)}ms`;
+  }
+  return this._formatElapsedMs(durationMs);
+ }
+
+ private _formatToolDuration(tc: ToolCallState): string {
+  if (this._isLiveToolCallStatus(tc.status)) {
+   // startedAtMs is absent (or 0 in real time) for historical tool calls
+   // without a start timestamp; only format elapsed when we have a sane value
+   // so we never render "NaNs" or epoch-1970 offsets.
+   const hasValidStart = typeof tc.startedAtMs === 'number'
+    && Number.isFinite(tc.startedAtMs)
+    && (tc.startedAtMs > 0 || (tc.startedAtMs === 0 && this._nowMs < ONE_DAY_MS));
+   if (!hasValidStart) return '';
+   const elapsedMs = this._nowMs - tc.startedAtMs;
+   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return '';
+   return this._formatElapsedMs(elapsedMs);
+  }
+
+  if (
+   typeof tc.startedAtMs === 'number'
+   && tc.startedAtMs > 0
+   && tc.completedAtMs !== null
+   && typeof tc.completedAtMs === 'number'
+  ) {
+   const durationMs = tc.completedAtMs - tc.startedAtMs;
+   if (Number.isFinite(durationMs) && durationMs >= 0) {
+    return this._formatCompletedDurationMs(durationMs);
+   }
+  }
+  return '';
+ }
+
+ private _toolsSummaryStatus(): { suffix: string; hasError: boolean } {
+  let runningCount = 0;
+  let failedCount = 0;
+  for (const tc of this.toolCalls) {
+   if (this._isLiveToolCallStatus(tc.status)) {
+    runningCount++;
+   } else if (tc.status === 'failed') {
+    failedCount++;
+   }
+  }
+  const parts: string[] = [];
+  if (runningCount > 0) parts.push(`${runningCount} running`);
+  if (failedCount > 0) parts.push(`${failedCount} failed`);
+  return {
+   suffix: parts.join(', '),
+   hasError: failedCount > 0 && runningCount === 0,
+  };
+ }
+
  private _renderToolCalls() {
   if (this.toolCalls.length === 0) return nothing;
 
+  const { suffix, hasError } = this._toolsSummaryStatus();
+  const expandedCalls = this.toolCalls.filter((tc) => this._expandedToolCallIds.has(tc.toolCallId));
+
   return html`
-      <div class="tool-calls">
-        ${this.toolCalls.map((tc) => this._renderToolCall(tc))}
-      </div>
+      <details class="tools-disclosure">
+        <summary class="tools-summary">
+          <span class="tools-label">🔧 Tools (${this.toolCalls.length})</span>${suffix
+    ? html`<span class="tools-status-summary ${hasError ? 'has-error' : ''}"> · ${suffix}</span>`
+    : nothing}
+        </summary>
+        <div class="tools-body">
+          <div class="tool-calls">
+            ${this.toolCalls.map((tc) => this._renderToolCallChip(tc))}
+          </div>
+          ${expandedCalls.map((tc) => this._renderExpandedToolCallInspector(tc))}
+        </div>
+      </details>
     `;
  }
 
@@ -842,83 +872,121 @@ export class ChatMessageBubble extends LitElement {
   return tc.startedAtMs > 0 && Number.isFinite(elapsedMs) && elapsedMs >= this._longRunningThresholdMs;
  }
 
-  private _renderToolCall(tc: ToolCallState) {
-   if (this._expandedToolCallIds.has(tc.toolCallId)) {
-    return this._renderExpandedToolCallInspector(tc);
-   }
+ private _hasInspectablePayload(tc: ToolCallState): boolean {
+  return Boolean(
+   (tc.arguments ?? '').trim()
+   || (tc.result ?? '').trim()
+   || (tc.errorMessage ?? '').trim()
+   || (tc.detail ?? '').trim(),
+  );
+ }
 
-   const isLive = this._isLiveToolCallStatus(tc.status);
-   if (isLive) {
-    return this._renderLiveToolCall(tc);
-   }
-
-   // Completed or failed: if the task was long-running, show an expanded
-   // result card instead of immediately collapsing to a pill. The card
-   // shows the title, elapsed duration, and detail so the user can see
-   // what happened without hovering.
-   // Use the recorded completion time to calculate duration, not the live
-   // _nowMs — otherwise the duration of completed tool calls grows as long
-   // as other live tool calls keep the elapsed timer ticking.
-   const endTime = tc.completedAtMs ?? this._nowMs;
-   const durationMs = tc.startedAtMs > 0 ? endTime - tc.startedAtMs : 0;
-   if (Number.isFinite(durationMs) && durationMs >= this._longRunningThresholdMs) {
-    return this._renderLongRunningCompletedToolCall(tc, durationMs);
-   }
-
-   return this._renderPillToolCall(tc);
+ private _toggleToolCallExpanded(toolCallId: string): void {
+  const next = new Set(this._expandedToolCallIds);
+  if (next.has(toolCallId)) {
+   next.delete(toolCallId);
+  } else {
+   next.add(toolCallId);
   }
+  this._expandedToolCallIds = next;
+ }
 
-  private _hasInspectablePayload(tc: ToolCallState): boolean {
-   return Boolean(tc.arguments || tc.result || tc.errorMessage || tc.detail);
+ private _handleToolCallKeydown(e: KeyboardEvent, toolCallId: string): void {
+  if (e.repeat) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+   e.preventDefault();
+   this._toggleToolCallExpanded(toolCallId);
   }
+ }
 
-  private _toggleToolCallExpanded(toolCallId: string): void {
-   const next = new Set(this._expandedToolCallIds);
-   if (next.has(toolCallId)) {
-    next.delete(toolCallId);
-   } else {
-    next.add(toolCallId);
-   }
-   this._expandedToolCallIds = next;
-  }
-
-  private _handleToolCallKeydown(e: KeyboardEvent, toolCallId: string): void {
-   if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    this._toggleToolCallExpanded(toolCallId);
+ private _formatStructuredPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+   try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+   } catch {
+    return trimmed;
    }
   }
+  return trimmed;
+ }
 
-  private _formatStructuredPayload(raw: string): string {
-   const trimmed = raw.trim();
-   if (!trimmed) return '';
-   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try {
-     return JSON.stringify(JSON.parse(trimmed), null, 2);
-    } catch {
-     return trimmed;
-    }
-   }
-   return trimmed;
-  }
+ private _renderToolCallChip(tc: ToolCallState) {
+  const isLive = this._isLiveToolCallStatus(tc.status);
+  const isLongRunning = isLive && this._isLongRunning(tc);
+  const isFailed = tc.status === 'failed';
+  const expandable = this._hasInspectablePayload(tc);
+  const isExpanded = this._expandedToolCallIds.has(tc.toolCallId);
+  const kindGlyph = this._kindGlyph(tc.kind);
+  const durationText = this._formatToolDuration(tc);
+  const label = tc.detail ? `${tc.title}: ${tc.detail}` : tc.title;
 
-  private _renderExpandedToolCallInspector(tc: ToolCallState) {
-   const isFailed = tc.status === 'failed' || Boolean(tc.errorMessage);
-   const inspectorClass = isFailed ? 'tool-call-inspector failed' : 'tool-call-inspector';
-   const kindGlyph = this._kindGlyph(tc.kind);
-   const formattedArgs = tc.arguments ? this._formatStructuredPayload(tc.arguments) : '';
-   const formattedResult = tc.result ? this._formatStructuredPayload(tc.result) : '';
-   const errorText = tc.errorMessage ? this._formatStructuredPayload(tc.errorMessage) : '';
-   const showResult = Boolean(formattedResult) && formattedResult !== errorText;
-   const showFallbackDetail = !formattedArgs && !formattedResult && !errorText && Boolean(tc.detail);
+  const classes = ['tool-call-chip'];
+  if (isLive) classes.push('live');
+  if (isLongRunning) classes.push('long-running');
+  if (isFailed) classes.push('failed');
+  if (expandable) classes.push('expandable');
+  if (isExpanded) classes.push('expanded');
+  const chipClass = classes.join(' ');
 
+  const innerContent = html`
+    <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
+    ${kindGlyph ? html`<span class="kind-glyph">${kindGlyph}</span>` : nothing}
+    <span class="tool-call-name">${tc.title}</span>
+    ${durationText ? html`<span class="tool-call-elapsed">${durationText}</span>` : nothing}
+  `;
+
+  if (!expandable) {
    return html`
+     <span class="${chipClass}" data-tool-call-id=${tc.toolCallId} title="${label}">
+       ${innerContent}
+     </span>
+   `;
+  }
+
+  return html`
+    <button
+      type="button"
+      class="${chipClass}"
+      data-tool-call-id=${tc.toolCallId}
+      title="${label}"
+      aria-expanded=${isExpanded ? 'true' : 'false'}
+      aria-label="Inspect tool call ${tc.title}"
+      @click=${() => this._toggleToolCallExpanded(tc.toolCallId)}
+      @keydown=${(e: KeyboardEvent) => this._handleToolCallKeydown(e, tc.toolCallId)}
+    >
+      ${innerContent}
+    </button>
+  `;
+ }
+
+ private _renderExpandedToolCallInspector(tc: ToolCallState) {
+  const isFailed = tc.status === 'failed' || Boolean(tc.errorMessage);
+  const inspectorClass = isFailed ? 'tool-call-inspector failed' : 'tool-call-inspector';
+  const kindGlyph = this._kindGlyph(tc.kind);
+  const durationText = this._formatToolDuration(tc);
+  const formattedArgs = tc.arguments ? this._formatStructuredPayload(tc.arguments) : '';
+  const formattedResult = tc.result ? this._formatStructuredPayload(tc.result) : '';
+  const errorText = tc.errorMessage ? this._formatStructuredPayload(tc.errorMessage) : '';
+  const showResult = Boolean(formattedResult) && formattedResult !== errorText;
+  const trimmedDetail = (tc.detail ?? '').trim();
+  const showDetail = Boolean(trimmedDetail)
+   && trimmedDetail !== formattedArgs
+   && trimmedDetail !== formattedResult
+   && trimmedDetail !== errorText;
+
+  return html`
       <div class="${inspectorClass}" data-tool-call-id=${tc.toolCallId}>
         <div class="tool-call-inspector-header">
           <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
           ${kindGlyph ? html`<span class="kind-glyph">${kindGlyph}</span>` : nothing}
           <span class="tool-call-inspector-title">${tc.title}</span>
+          ${durationText
+    ? html`<span class="tool-call-inspector-elapsed">${durationText}</span>`
+    : nothing}
           <button
+            type="button"
             class="tool-call-collapse-btn"
             @click=${() => this._toggleToolCallExpanded(tc.toolCallId)}
             aria-label="Collapse tool call details"
@@ -926,125 +994,43 @@ export class ChatMessageBubble extends LitElement {
           >✕</button>
         </div>
         ${formattedArgs
-     ? html`<div class="tool-call-section">
+    ? html`<div class="tool-call-section">
               <div class="tool-call-section-label">Arguments</div>
               <pre class="tool-call-code tool-call-arguments">${formattedArgs}</pre>
             </div>`
-     : nothing}
+    : nothing}
         ${showResult
-     ? html`<div class="tool-call-section">
+    ? html`<div class="tool-call-section">
               <div class="tool-call-section-label">Result</div>
               <pre class="tool-call-code tool-call-output">${formattedResult}</pre>
             </div>`
-     : nothing}
+    : nothing}
         ${errorText
-     ? html`<div class="tool-call-section">
+    ? html`<div class="tool-call-section">
               <div class="tool-call-section-label error">Error</div>
               <pre class="tool-call-code error tool-call-error">${errorText}</pre>
             </div>`
-     : nothing}
-        ${showFallbackDetail
-     ? html`<div class="tool-call-section">
+    : nothing}
+        ${showDetail
+    ? html`<div class="tool-call-section">
               <div class="tool-call-section-label">Detail</div>
-              <pre class="tool-call-code">${tc.detail}</pre>
+              <pre class="tool-call-code tool-call-detail">${trimmedDetail}</pre>
             </div>`
-     : nothing}
+    : nothing}
       </div>
     `;
-  }
+ }
 
-  private _renderLiveToolCall(tc: ToolCallState) {
-   // startedAtMs is absent for historical tool calls (not replayed with a
-   // timestamp); only show elapsed when we have a sane, finite value so we
-   // never render "NaNs".
-   const elapsedMs = this._nowMs - tc.startedAtMs;
-   const showElapsed = Number.isFinite(elapsedMs) && elapsedMs >= 0;
-   const kindGlyph = this._kindGlyph(tc.kind);
-   const longRunning = this._isLongRunning(tc);
-   const liveClass = longRunning ? 'tool-call-live long-running' : 'tool-call-live';
-   return html`
-       <div class="${liveClass}">
-         <div class="tool-call-live-header">
-           <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
-           ${kindGlyph ? html`<span class="kind-glyph">${kindGlyph}</span>` : nothing}
-           <span class="tool-call-live-title">${tc.title}</span>
-           ${showElapsed
-    ? html`<span class="tool-call-elapsed">${this._formatElapsedMs(elapsedMs)}</span>`
-    : nothing}
-         </div>
-         ${tc.detail
-    ? html`<div class="tool-call-detail">${tc.detail}</div>`
-    : nothing}
-       </div>
-     `;
-  }
-
-  private _renderLongRunningCompletedToolCall(tc: ToolCallState, durationMs: number) {
-   const resultClass = tc.status === 'failed' ? 'tool-call-result failed' : 'tool-call-result';
-   const kindGlyph = this._kindGlyph(tc.kind);
-   return html`
-       <div class="${resultClass}">
-         <div class="tool-call-result-header">
-           <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
-           ${kindGlyph ? html`<span class="kind-glyph">${kindGlyph}</span>` : nothing}
-           <span class="tool-call-result-title">${tc.title}</span>
-           <span class="tool-call-result-elapsed">${this._formatElapsedMs(durationMs)}</span>
-         </div>
-         ${tc.detail
-    ? html`<div class="tool-call-result-detail">${tc.detail}</div>`
-    : nothing}
-       </div>
-     `;
-  }
-
-  private _renderPillToolCall(tc: ToolCallState) {
-   // Short completed/failed: collapse to icons to save space — the tool kind glyph
-   // as the primary mark with the status as small subtext. The full label (tool
-   // name + args) is preserved in the title attribute so it shows on hover.
-   // When inspectable payload is present, clicking expands the structured inspector.
-   const label = tc.detail ? `${tc.title}: ${tc.detail}` : tc.title;
-   const expandable = this._hasInspectablePayload(tc);
-   const isFailed = tc.status === 'failed';
-   let pillClass = 'tool-call-pill';
-   if (expandable) pillClass += ' expandable';
-   if (isFailed) pillClass += ' failed';
-
-   if (!expandable) {
-    return html`
-      <span class="${pillClass}" title="${label}">
-        <span class="kind-glyph">${this._kindGlyph(tc.kind)}</span>
-        <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
-      </span>
-    `;
-   }
-
-   return html`
-     <span
-       class="${pillClass}"
-       title="${label}"
-       role="button"
-       tabindex="0"
-       aria-expanded="false"
-       aria-label="Inspect tool call ${tc.title}"
-       @click=${() => this._toggleToolCallExpanded(tc.toolCallId)}
-       @keydown=${(e: KeyboardEvent) => this._handleToolCallKeydown(e, tc.toolCallId)}
-     >
-       <span class="kind-glyph">${this._kindGlyph(tc.kind)}</span>
-       <span class="status-icon">${this._toolCallStatusIcon(tc.status)}</span>
-     </span>
-   `;
-  }
-
-  private _renderReasoningChannel(openByDefault = false) {
-   if (!this.reasoning) return nothing;
-   const label = openByDefault ? '💭 Thinking…' : '💭 Reasoning';
-   return html`
-      <details class="reasoning-channel" ?open=${openByDefault}>
+ private _renderReasoningChannel(isStreamingOnly = false) {
+  if (!this.reasoning) return nothing;
+  const label = isStreamingOnly ? '💭 Thinking…' : '💭 Reasoning';
+  return html`
+      <details class="reasoning-channel">
         <summary class="reasoning-summary">${label}</summary>
         <div class="reasoning-body">${this.reasoning}</div>
       </details>
     `;
-  }
+ }
 
   private _truncateMemoryPreview(text: string, maxChars: number): string {
    const clean = text.replaceAll(/\s+/g, ' ').trim();

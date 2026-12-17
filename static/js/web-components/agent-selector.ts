@@ -17,6 +17,10 @@ export interface AgentsLoadedEventDetail {
  count: number;
 }
 
+export interface AgentSelectedEventDetail {
+ agentId: string;
+}
+
 declare global {
  interface HTMLElementTagNameMap {
   'agent-selector': AgentSelector;
@@ -59,12 +63,6 @@ export class AgentSelector extends LitElement {
         font-size: 0.72rem;
         color: var(--color-text-muted);
         font-style: italic;
-        white-space: nowrap;
-      }
-
-      .desired-unavailable-hint {
-        font-size: 0.72rem;
-        color: var(--color-warning, #ffc107);
         white-space: nowrap;
       }
 
@@ -204,6 +202,14 @@ export class AgentSelector extends LitElement {
  @property({ type: String, attribute: 'effective-agent-display-name' })
  declare effectiveAgentDisplayName: string;
 
+ /**
+  * Live thread availability reported by the parent panel's
+  * GET /api/agui/threads/{page}/status poll. When non-null, serves as the
+  * single source of truth for the active agent's availability indicator.
+  */
+ @property({ attribute: false })
+ declare agentConnected: boolean | null;
+
  @state()
  declare _agents: AgentInfo[];
 
@@ -243,6 +249,7 @@ export class AgentSelector extends LitElement {
   this.page = '';
   this.effectiveAgentId = '';
   this.effectiveAgentDisplayName = '';
+  this.agentConnected = null;
   this._agents = [];
   this._currentAgentId = '';
   this._currentAgentUpdatedAt = '';
@@ -294,7 +301,7 @@ export class AgentSelector extends LitElement {
   } catch (err) {
    this._error = err instanceof Error ? err : new Error(String(err));
    this.dispatchEvent(new CustomEvent<AgentsLoadedEventDetail>('agents-loaded', {
-    detail: { count: 0 },
+    detail: { count: this._agents.length },
     bubbles: true,
     composed: true,
    }));
@@ -329,6 +336,11 @@ export class AgentSelector extends LitElement {
    this._currentAgentUpdatedAt = resp.updatedAt;
    this._explicitlySet = true;
    this._error = null;
+   this.dispatchEvent(new CustomEvent<AgentSelectedEventDetail>('agent-selected', {
+    detail: { agentId: this._currentAgentId } satisfies AgentSelectedEventDetail,
+    bubbles: true,
+    composed: true,
+   }));
   } catch (err) {
    if (err instanceof ConnectError && err.code === Code.FailedPrecondition) {
     // OCC guard tripped: someone changed the binding since we read it.
@@ -359,8 +371,21 @@ export class AgentSelector extends LitElement {
   return Boolean(this.effectiveAgentId) && this.effectiveAgentId !== this._currentAgentId;
  }
 
- private get _desiredUnavailable(): boolean {
-  return Boolean(this._currentAgent && !this._currentAgent.available);
+ private get _currentAvailable(): boolean {
+  if (this.agentConnected !== null) {
+   return this.agentConnected;
+  }
+  return this._currentAgent?.available ?? false;
+ }
+
+ private _isAgentAvailable(agent: AgentInfo): boolean {
+  if (this.agentConnected !== null) {
+   const activeId = this.effectiveAgentId || this._currentAgentId;
+   if (agent.id === activeId) {
+    return this.agentConnected;
+   }
+  }
+  return agent.available;
  }
 
  private _renderCurrentLabel(): string {
@@ -371,8 +396,7 @@ export class AgentSelector extends LitElement {
  }
 
  override render() {
-  const current = this._currentAgent;
-  const available = current?.available ?? false;
+  const available = this._currentAvailable;
   const switchingTitle = `Effective agent: ${this.effectiveAgentDisplayName || this.effectiveAgentId}`;
 
   return html`
@@ -396,9 +420,6 @@ export class AgentSelector extends LitElement {
               </span>`
     : nothing}
         </div>
-        ${this._desiredUnavailable
-    ? html`<div class="desired-unavailable-hint">bound agent unavailable</div>`
-    : nothing}
 
         <menu-popover
           .anchor=${this._triggerButton}
@@ -425,25 +446,28 @@ export class AgentSelector extends LitElement {
    return html`<div class="loading-text">No agents available</div>`;
   }
 
-  return this._agents.map((agent) => html`
+  return this._agents.map((agent) => {
+   const agentAvailable = this._isAgentAvailable(agent);
+   return html`
       <button
         class="agent-option ${agent.id === this._currentAgentId ? 'selected' : ''}"
         role="option"
         aria-selected=${agent.id === this._currentAgentId ? 'true' : 'false'}
         @click=${() => this._selectAgent(agent.id)}
       >
-        <span class="availability-dot ${agent.available ? 'available' : 'unavailable'}" style="margin-top:3px"></span>
+        <span class="availability-dot ${agentAvailable ? 'available' : 'unavailable'}" style="margin-top:3px"></span>
         <div class="agent-option-body">
           <div class="agent-option-name">${agent.displayName}</div>
           ${agent.description
     ? html`<div class="agent-option-desc">${agent.description}</div>`
     : nothing}
-          ${!agent.available
+          ${!agentAvailable
     ? html`<div class="agent-option-unavailable">Not connected</div>`
     : nothing}
         </div>
       </button>
-    `);
+    `;
+  });
  }
 }
 

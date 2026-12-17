@@ -350,12 +350,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       await openChatPanel(page);
     });
 
-    test('should render completed/failed tool calls as compact pills', async ({ page }) => {
+    test('should group completed and failed tool calls in a collapsed-by-default tools section with compact chips', async ({ page }) => {
       await setChatPanelProperty(page, 'agentConnected', true);
       await setChatPanelMessages(page, [
         {
           id: 'msg-1',
-          sender: 'assistant', // assistant role
+          sender: 'assistant',
           content: 'Ran some tools...',
           renderedHtml: '<p>Ran some tools...</p>',
           senderName: 'Bot',
@@ -369,11 +369,20 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const pills = page.locator('page-chat-panel chat-message-bubble .tool-call-pill');
-      await expect(pills).toHaveCount(2, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      const toolsSection = page.locator('page-chat-panel chat-message-bubble .tools-disclosure');
+      await expect(toolsSection).toBeAttached({ timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(toolsSection).not.toHaveAttribute('open', '');
+      await expect(toolsSection.locator('.tools-summary')).toContainText('Tools (2)');
+      await expect(toolsSection.locator('.tools-summary')).toContainText('1 failed');
+
+      await toolsSection.locator('.tools-summary').click();
+      await expect(toolsSection).toHaveAttribute('open', '');
+
+      const chips = toolsSection.locator('.tool-call-chip');
+      await expect(chips).toHaveCount(2, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should render an in-progress tool call as a live row, not a pill', async ({ page }) => {
+    test('should render an in-progress tool call as a live compact chip inside the tools section', async ({ page }) => {
       await setChatPanelProperty(page, 'agentConnected', true);
       await setChatPanelMessages(page, [
         {
@@ -391,10 +400,14 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      await expect(page.locator('page-chat-panel chat-message-bubble .tool-call-live'))
+      const toolsSection = page.locator('page-chat-panel chat-message-bubble .tools-disclosure');
+      await expect(toolsSection).not.toHaveAttribute('open', '');
+      await expect(toolsSection.locator('.tools-summary')).toContainText('Tools (1)');
+      await expect(toolsSection.locator('.tools-summary')).toContainText('1 running');
+
+      await toolsSection.locator('.tools-summary').click();
+      await expect(toolsSection.locator('.tool-call-chip.live'))
         .toHaveCount(1, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
-      await expect(page.locator('page-chat-panel chat-message-bubble .tool-call-pill'))
-        .toHaveCount(0, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
     test('should show the hourglass icon for in_progress tool calls', async ({ page }) => {
@@ -415,7 +428,8 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-live .status-icon');
+      await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
+      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-chip.live .status-icon');
       await expect(statusIcon).toContainText('\u23F3', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
@@ -437,7 +451,8 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-pill .status-icon');
+      await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
+      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-chip .status-icon');
       await expect(statusIcon).toContainText('\u2705', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
@@ -459,11 +474,12 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-pill .status-icon');
+      await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
+      const statusIcon = page.locator('page-chat-panel chat-message-bubble .tool-call-chip.failed .status-icon');
       await expect(statusIcon).toContainText('\u274C', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should show the detail line for a live tool call', async ({ page }) => {
+    test('should reveal the detail line when inspecting a live tool call chip', async ({ page }) => {
       await setChatPanelProperty(page, 'agentConnected', true);
       await setChatPanelMessages(page, [
         {
@@ -481,11 +497,14 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const detail = page.locator('page-chat-panel chat-message-bubble .tool-call-detail');
+      await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
+      await page.locator('page-chat-panel chat-message-bubble .tool-call-chip.expandable').click();
+
+      const detail = page.locator('page-chat-panel chat-message-bubble .tool-call-inspector .tool-call-detail');
       await expect(detail).toContainText('searching internal/', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
 
-    test('should expose the tool call title on the completed pill hover (title attr)', async ({ page }) => {
+    test('should display the tool call name and title attribute on the completed chip', async ({ page }) => {
       await setChatPanelProperty(page, 'agentConnected', true);
       await setChatPanelMessages(page, [
         {
@@ -503,9 +522,10 @@ test.describe('chat-pool: Chat Pool and Permissions', () => {
       ]);
       await waitForUpdate(page);
 
-      const pill = page.locator('page-chat-panel chat-message-bubble .tool-call-pill');
-      // Collapsed to just the status icon; the title is on the hover title attribute.
-      await expect(pill).toHaveAttribute('title', /search_code/, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await page.locator('page-chat-panel chat-message-bubble .tools-summary').click();
+      const chip = page.locator('page-chat-panel chat-message-bubble .tool-call-chip');
+      await expect(chip.locator('.tool-call-name')).toHaveText('search_code', { timeout: PANEL_INTERACTION_TIMEOUT_MS });
+      await expect(chip).toHaveAttribute('title', /search_code/, { timeout: PANEL_INTERACTION_TIMEOUT_MS });
     });
   });
 
