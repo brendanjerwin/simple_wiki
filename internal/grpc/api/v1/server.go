@@ -47,14 +47,6 @@ type BuildInfo struct {
 	BuildTime time.Time
 }
 
-// ScheduledTurnDispatcher abstracts the server-side scheduled-turn bridge so
-// the gRPC layer does not depend on the concrete server package
-// implementation.
-type ScheduledTurnDispatcher interface {
-	Subscribe() (<-chan *apiv1.ScheduledTurnRequest, func())
-	Complete(req *apiv1.CompleteScheduledTurnRequest) error
-}
-
 // AgentScheduleStore is the contract the AgentMetadataService handlers use to
 // read and mutate the agent.schedules subtree. The concrete type lives in the
 // server package.
@@ -89,7 +81,6 @@ type Server struct {
 	apiv1.UnimplementedInventoryManagementServiceServer
 	apiv1.UnimplementedPageImportServiceServer
 	apiv1.UnimplementedFileStorageServiceServer
-	apiv1.UnimplementedScheduledTurnServiceServer
 	apiv1.UnimplementedAgentMetadataServiceServer
 	apiv1.UnimplementedChecklistServiceServer
 	apiv1.UnimplementedMapServiceServer
@@ -110,7 +101,6 @@ type Server struct {
 	frontmatterIndexQueryer  wikipage.IQueryFrontmatterIndex
 	fileStorer               filestore.FileStorer
 	pageOpener               wikipage.PageOpener
-	scheduledTurnDispatcher  ScheduledTurnDispatcher
 	agentScheduleStore       AgentScheduleStore
 	agentTurnMaxTimeout      time.Duration
 	agentChatContextStore    AgentChatContextStore
@@ -196,12 +186,6 @@ func (s *Server) WithTemplateExecutor(e wikipage.TemplateExecutor) *Server {
 // WithFileStorer sets the optional file storer and returns the server for chaining.
 func (s *Server) WithFileStorer(fs filestore.FileStorer) *Server {
 	s.fileStorer = fs
-	return s
-}
-
-// WithScheduledTurnDispatcher sets the optional scheduled-turn dispatcher.
-func (s *Server) WithScheduledTurnDispatcher(d ScheduledTurnDispatcher) *Server {
-	s.scheduledTurnDispatcher = d
 	return s
 }
 
@@ -429,7 +413,6 @@ func (s *Server) RegisterWithServer(registrar grpc.ServiceRegistrar) {
 	apiv1.RegisterInventoryManagementServiceServer(registrar, s)
 	apiv1.RegisterPageImportServiceServer(registrar, s)
 	apiv1.RegisterFileStorageServiceServer(registrar, s)
-	apiv1.RegisterScheduledTurnServiceServer(registrar, s)
 	apiv1.RegisterAgentMetadataServiceServer(registrar, s)
 	apiv1.RegisterChecklistServiceServer(registrar, s)
 	apiv1.RegisterMapServiceServer(registrar, s)

@@ -13,10 +13,7 @@ import (
 )
 
 const (
-	errTerminalAccessUnavailable = "terminal access not available"
-
-	// Structured log field keys shared across wiki-cli daemons and adapters.
-	logKeyPage   = "page"
+	// Structured log field keys shared across wiki-cli adapters and gateways.
 	logKeyAction = "action"
 	logKeyError  = "error"
 
@@ -34,28 +31,6 @@ type acpAgent interface {
 	Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error)
 	NewSession(context.Context, acp.NewSessionRequest) (acp.NewSessionResponse, error)
 	Prompt(context.Context, acp.PromptRequest) (acp.PromptResponse, error)
-}
-
-// acpEphemeralConn is the minimal ACP connection surface needed by ephemeral
-// agent paths (A2A one-shot tasks and scheduled turns). Defining it as an
-// interface lets tests inject a lightweight fake without standing up a real
-// agent process.
-type acpEphemeralConn interface {
-	Prompt(context.Context, acp.PromptRequest) (acp.PromptResponse, error)
-	Done() <-chan struct{}
-}
-
-// isAgentErrorStop reports whether the ACP stop reason indicates a model-side
-// failure rather than a normal turn completion. The empty string is treated as
-// success to remain compatible with agents that omit the field.
-func isAgentErrorStop(r acp.StopReason) bool {
-	switch r {
-	case acp.StopReasonEndTurn, acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests,
-		acp.StopReasonRefusal, acp.StopReasonCancelled, "":
-		return false
-	default:
-		return true
-	}
 }
 
 // isPiAcpNotification reports whether an ACP session update carries the
@@ -85,12 +60,6 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 // sanitizeUnitName converts an identifier into a valid systemd unit name suffix.
 func sanitizeUnitName(name string) string {
 	return nonAlphanumeric.ReplaceAllString(name, "-")
-}
-
-// isSystemdAvailable checks if systemd is the init system.
-func isSystemdAvailable() bool {
-	_, err := os.Stat("/run/systemd/system")
-	return err == nil
 }
 
 // toolCallDetail builds a concise one-line "what's happening" detail for a tool
@@ -257,22 +226,6 @@ func truncate(s string, limit int) string {
 		return s
 	}
 	return s[:limit] + "..."
-}
-
-func permissionCancelledResponse() acp.RequestPermissionResponse {
-	return acp.RequestPermissionResponse{
-		Outcome: acp.RequestPermissionOutcome{
-			Cancelled: &acp.RequestPermissionOutcomeCancelled{},
-		},
-	}
-}
-
-func permissionSelectedResponse(optionID acp.PermissionOptionId) acp.RequestPermissionResponse {
-	return acp.RequestPermissionResponse{
-		Outcome: acp.RequestPermissionOutcome{
-			Selected: &acp.RequestPermissionOutcomeSelected{OptionId: optionID},
-		},
-	}
 }
 
 // prefixWriter wraps an *os.File and prefixes each line with a tag.

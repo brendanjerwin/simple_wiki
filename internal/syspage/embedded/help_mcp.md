@@ -43,8 +43,7 @@ Each service owns a reserved frontmatter namespace or a distinct concern. The de
 
 ## What is NOT exposed as MCP
 
-- **`ScheduledTurnService`** — pool↔server bridge for headless agent turns. Never exposed as MCP; it is internal to the scheduler.
-- **Interactive page chat (`/api/agui/...`)** — served over the standard AG-UI 1.0 HTTP+SSE endpoints rather than MCP.
+- **Interactive page chat & scheduled runs (`/api/agui/...`)** — served over standard AG-UI 1.0 HTTP+SSE rather than MCP.
 - **Streaming RPCs** (`WatchPage`, `WatchList`, `StreamJobStatus`, etc.) — MCP's request/response tool model has no representation for an open stream. Use the gRPC-Web transcoder or `wiki-cli` for streaming updates.
 
 ## Discovering tools at runtime

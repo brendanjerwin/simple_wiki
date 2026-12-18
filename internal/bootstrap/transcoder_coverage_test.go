@@ -53,7 +53,6 @@ var _ = Describe("BuildConnectHandler service coverage", func() {
 		apiv1.RegisterMapServiceServer(registrar, apiv1.UnimplementedMapServiceServer{})
 		apiv1.RegisterPageImportServiceServer(registrar, apiv1.UnimplementedPageImportServiceServer{})
 		apiv1.RegisterPageManagementServiceServer(registrar, apiv1.UnimplementedPageManagementServiceServer{})
-		apiv1.RegisterScheduledTurnServiceServer(registrar, apiv1.UnimplementedScheduledTurnServiceServer{})
 		apiv1.RegisterSearchServiceServer(registrar, apiv1.UnimplementedSearchServiceServer{})
 		apiv1.RegisterSurveyServiceServer(registrar, apiv1.UnimplementedSurveyServiceServer{})
 		apiv1.RegisterSystemInfoServiceServer(registrar, apiv1.UnimplementedSystemInfoServiceServer{})

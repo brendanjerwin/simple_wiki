@@ -145,22 +145,20 @@ func composeCleanup(first, second func()) func() {
 	}
 }
 
-// drainScheduledTurns returns a cleanup function that drains all in-flight
-// scheduled turns before the process exits. Each pending AgentTurnJob receives
-// an ERROR outcome so it can write a terminal status to the schedule's
-// frontmatter. Without this, a binary-swap restart loses the pending-turn
-// records and the next cron tick stamps SCHEDULE_STATUS_ERROR with no log trace.
+// drainScheduledTurns returns a cleanup function that cancels all in-flight
+// scheduled AG-UI turns before the process exits so each AgentTurnJob stamps
+// SCHEDULE_STATUS_INTERRUPTED with its real elapsed duration.
 //
-// Must run BEFORE stopSiteCron so the cron job workers are still alive to
-// process the terminal outcomes delivered to the completion channels.
+// Must run BEFORE stopSiteCron so the cron job workers remain alive to finish
+// writing their terminal INTERRUPTED status to frontmatter.
 func drainScheduledTurns(site *server.Site) func() {
 	return func() {
-		if site == nil || site.ScheduledTurnDispatcher == nil {
+		if site == nil || site.ScheduledTurnTracker == nil {
 			return
 		}
-		n := site.ScheduledTurnDispatcher.DrainPending("process shutdown")
-		if n > 0 {
-			site.Logger.Info("Drained %d in-flight scheduled turn(s) on shutdown", n)
+		n := site.CancelScheduledTurns("process shutdown")
+		if n > 0 && site.Logger != nil {
+			site.Logger.Info("Cancelled %d in-flight scheduled turn(s) on shutdown", n)
 		}
 	}
 }
@@ -503,8 +501,10 @@ func buildAGUIHandler(
 	if site.ChatAttachmentStore != nil {
 		attachments = site.ChatAttachmentStore
 	}
+	outboundClient := internalagui.NewOutboundClient(nil)
 	harness := internalagui.NewTurnHarness(grpcAPIServer, chatCtxReader, attachments)
-	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, internalagui.NewOutboundClient(nil), harness)
+	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, outboundClient, harness)
+	site.SetScheduledTurnRunner(internalagui.NewScheduledTurnRunner(site.AgentRegistry, binder, outboundClient))
 	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create AG-UI room endpoints: %w", err)
@@ -893,7 +893,6 @@ func setupConnectServer(
 		WithMarkdownRenderer(site.MarkdownRenderer).
 		WithTemplateExecutor(server.TemplateExecutor{}).
 		WithFileStorer(site.FileStorer).
-		WithScheduledTurnDispatcher(site.ScheduledTurnDispatcher).
 		WithAgentScheduleStore(site.AgentScheduleStore).
 		WithAgentTurnMaxTimeout(site.AgentTurnMaxTimeout).
 		WithAgentChatContextStore(site.AgentChatContextStore).
