@@ -35,41 +35,12 @@ var prePREmptyDescTools = []string{
 }
 
 // prePRExtraTools lists tools that were registered on the pre-PR in-process path
-// but are excluded post-PR: ScheduledTurnService (removed entirely) and the 7
-// ChatService RPCs annotated with exclude_from_mcp. These tools had real
-// descriptions (from proto comments) but should not have been exposed to agents.
+// but are excluded post-PR: ScheduledTurnService (removed from MCP). These tools
+// had real descriptions (from proto comments) but should not have been exposed to agents.
 var prePRExtraTools = []ToolDef{
 	{
 		Name:        "api_v1_ScheduledTurnService_CompleteScheduledTurn",
 		Description: "CompleteScheduledTurn is called by the pool when a headless turn ends\n(success, error, or timeout). The server uses request_id to wake the\nblocked AgentTurnJob so it can record the terminal transition.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_SendChatReply",
-		Description: "SendChatReply is called by the pool daemon when the agent uses the reply tool.\nAccepts optional reply_to message ID for threading.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_EditChatMessage",
-		Description: "EditChatMessage is called by the pool daemon when the agent uses the edit_message tool.\nUpdates an existing message's content.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_ReactToMessage",
-		Description: "ReactToMessage is called by the pool daemon when the agent uses the react tool.\nAdds an emoji reaction to a message.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_SendToolCallNotification",
-		Description: "SendToolCallNotification is called by the pool daemon or ACP client\nwhen the agent invokes a tool. The notification is broadcast to page subscribers.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_SendPlanNotification",
-		Description: "SendPlanNotification is called by the pool daemon or ACP client when the\nagent reports or updates its execution plan. The plan is broadcast to page\nsubscribers so the UI can show live task progress.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_SendTurnStatus",
-		Description: "SendTurnStatus is called by the pool daemon when an agent turn starts and\ncompletes, so the UI can show the Stop button for the whole turn.\n",
-	},
-	{
-		Name:        "api_v1_ChatService_RespondToPermission",
-		Description: "RespondToPermission is called by the frontend when the user responds to a permission request.\n",
 	},
 }
 
@@ -96,7 +67,7 @@ func isFromService(toolName, service string) bool {
 // ToPrePR transforms a post-PR ToolSurface into the pre-PR equivalent by:
 //  1. Replacing descriptions for stub services with the "see (api.v1.description)" stub.
 //  2. Replacing SurveyService descriptions with empty strings.
-//  3. Re-adding the excluded tools (ScheduledTurn + pool-only ChatService RPCs).
+//  3. Re-adding the excluded tools (ScheduledTurn RPCs).
 //
 // This is a data-driven transform, not a git checkout — it works against any
 // future branch to isolate the PR's effect.

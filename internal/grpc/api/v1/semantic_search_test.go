@@ -697,7 +697,7 @@ var _ = Describe("SemanticSearch RPC", func() {
 				Expect(fmIdx.AddPageToIndex("slow_page")).To(Succeed())
 
 				srv, createErr := v1.NewServer(
-					v1.BuildInfo{Commit: "test"}, mock, noOpBleveIndexQueryer{}, fmIdx, logger, noOpChatBufferManager{}, noOpPageOpener{},
+					v1.BuildInfo{Commit: "test"}, mock, noOpBleveIndexQueryer{}, fmIdx, logger, noOpPageOpener{},
 				)
 				Expect(createErr).NotTo(HaveOccurred())
 				srv.WithSemanticSearcher(stub)

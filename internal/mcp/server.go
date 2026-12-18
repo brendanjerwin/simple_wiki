@@ -61,7 +61,6 @@ func NewStreamableHTTPHandler(apiServer *grpcapi.Server, version string, opts Op
 	apiv1mcp.RegisterPageAppServiceHandler(s, apiServer)
 	apiv1mcp.RegisterPageAppStateServiceHandler(s, apiServer)
 	apiv1mcp.RegisterChecklistServiceHandler(s, apiServer)
-	apiv1mcp.RegisterChatServiceHandler(s, apiServer)
 	apiv1mcp.RegisterConnectorServiceHandler(s, apiServer)
 	apiv1mcp.RegisterFileStorageServiceHandler(s, apiServer)
 	apiv1mcp.RegisterInventoryManagementServiceHandler(s, apiServer)

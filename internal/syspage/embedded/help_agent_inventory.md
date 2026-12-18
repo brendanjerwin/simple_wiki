@@ -63,10 +63,8 @@ routes to the new one with the conversation transcript carried over.
 - `AgentInventoryService.SetPageAgent` — bind an agent (optionally with
   `expected_updated_at` OCC guard; a concurrent switch returns
   `FailedPrecondition`).
-- `ChatService.GetChatStatus` — includes the *effective* agent
-  (`effective_agent_id`): what is actually attached right now. During a switch
-  window, desired and effective differ until the next message spawns the new
-  agent.
+- `GET /api/agui/threads/{page}/status` — returns live room state (`connected`,
+  `running`, bound `agentId`, `messageCount`, `pendingInterruptCount`).
 
 See also [[help-chat]] for the chat panel itself and
 [[help-scheduled-agents]] for headless cron-driven turns.

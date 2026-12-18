@@ -14,7 +14,7 @@ import (
 
 const (
 	// DefaultTTL is how long an attachment lives before being reaped.
-	// Matches chatbuffer.BufferInactivityTimeout (24 h).
+	// Matches internal/agui.DefaultRoomTTL (24 h).
 	DefaultTTL = 24 * time.Hour
 
 	// MaxAttachmentBytes is the maximum allowed byte size for a single attachment.

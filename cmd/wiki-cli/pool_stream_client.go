@@ -13,7 +13,6 @@ const (
 	subscribeKeepAliveSeconds             = 30
 	subscribeTLSHandshakeTimeoutSeconds   = 10
 	subscribeResponseHeaderTimeoutSeconds = 15
-	registerRPCDeadlineSeconds            = 15
 )
 
 // establishmentTrackingTransport wraps an http.RoundTripper to record the
