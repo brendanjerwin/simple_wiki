@@ -78,7 +78,7 @@ jobs:
       - name: Run affected frontend lint and typecheck in parallel
         if: steps.plan.outputs.run_any == 'true'
         env:
-          NX_DAEMON: 'false'
+          NX_DAEMON: "false"
           RUN_FE_LINT: ${{ steps.plan.outputs.fe_lint }}
           RUN_FE_TC: ${{ steps.plan.outputs.fe_typecheck }}
           RUN_EXT: ${{ steps.plan.outputs.extension }}
@@ -140,6 +140,7 @@ jobs:
             E2E_UNIT=$(echo "$PLAN" | jq -r '.e2eUnitTestsNeeded')
             NX_PLUGIN=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("tools/nx-plugin/") or . == ".markdownlintignore")] | length > 0')
             NX_SLICES=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("e2e/tests/"))] | length > 0')
+            FE_STORYBOOK=$(echo "$PLAN" | jq -r '[.changedFiles[] | select(startswith("static/js/") or . == "bun.lock")] | length > 0')
           else
             FE_TESTS_JSON='"all"'
             FE_ESLINT_RULES="true"
@@ -147,6 +148,7 @@ jobs:
             E2E_UNIT="true"
             NX_PLUGIN="true"
             NX_SLICES="false"
+            FE_STORYBOOK="true"
           fi
           echo "fe_tests_json=$FE_TESTS_JSON" >> "$GITHUB_OUTPUT"
           echo "fe_eslint_rules=$FE_ESLINT_RULES" >> "$GITHUB_OUTPUT"
@@ -154,7 +156,8 @@ jobs:
           echo "e2e_unit=$E2E_UNIT" >> "$GITHUB_OUTPUT"
           echo "nx_plugin=$NX_PLUGIN" >> "$GITHUB_OUTPUT"
           echo "nx_slices=$NX_SLICES" >> "$GITHUB_OUTPUT"
-          if [ "$FE_TESTS_JSON" != "[]" ] || [ "$FE_ESLINT_RULES" = "true" ] || [ "$EXT" = "true" ] || [ "$E2E_UNIT" = "true" ] || [ "$NX_PLUGIN" = "true" ] || [ "$NX_SLICES" = "true" ]; then
+          echo "fe_storybook=$FE_STORYBOOK" >> "$GITHUB_OUTPUT"
+          if [ "$FE_TESTS_JSON" != "[]" ] || [ "$FE_ESLINT_RULES" = "true" ] || [ "$EXT" = "true" ] || [ "$E2E_UNIT" = "true" ] || [ "$NX_PLUGIN" = "true" ] || [ "$NX_SLICES" = "true" ] || [ "$FE_STORYBOOK" = "true" ]; then
             echo "run_any=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_any=false" >> "$GITHUB_OUTPUT"
@@ -196,9 +199,9 @@ jobs:
       - name: Run affected frontend, extension, and tooling tests
         if: steps.plan.outputs.run_any == 'true'
         env:
-          CI_COVERAGE: 'true'
-          WTR_CONCURRENCY: '4'
-          NX_DAEMON: 'false'
+          CI_COVERAGE: "true"
+          WTR_CONCURRENCY: "4"
+          NX_DAEMON: "false"
           FE_TESTS_JSON: ${{ steps.plan.outputs.fe_tests_json }}
           RUN_NX_PLUGIN: ${{ steps.plan.outputs.nx_plugin }}
           RUN_NX_SLICES: ${{ steps.plan.outputs.nx_slices }}
@@ -238,6 +241,17 @@ jobs:
               (cd extensions/online-order-recorder && bun run vitest run --coverage)
             fi
           fi
+
+      # Storybook is a first-class Nx target (`@simple-wiki/frontend:storybook-build`)
+      # with 49 stories, but until now no workflow ran it, so the storybook 9 /
+      # `@storybook/web-components-vite` 11 stack drifted into an unresolvable
+      # builder and `bun run build-storybook` was broken on main with every check
+      # green. Gated on any `static/js/**` or lockfile change (nx-cached).
+      - name: Run affected storybook build
+        if: steps.plan.outputs.run_any == 'true' && steps.plan.outputs.fe_storybook == 'true'
+        env:
+          NX_DAEMON: "false"
+        run: ./node_modules/.bin/nx run @simple-wiki/frontend:storybook-build
 
       - name: Save Nx FE test cache (main push only)
         if: github.event_name == 'push' && steps.plan.outputs.run_any == 'true' && steps.nx-fe-test-cache.outputs.cache-hit != 'true'
