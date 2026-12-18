@@ -879,9 +879,11 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
           <agent-selector
             ?hidden=${!this._hasRegisteredAgents}
             .page=${this.page}
+            .agentConnected=${this.agentConnected}
             .effectiveAgentId=${this.effectiveAgentId}
             .effectiveAgentDisplayName=${this.effectiveAgentDisplayName}
             @agents-loaded=${this._handleAgentsLoaded}
+            @agent-selected=${this._handleAgentSelected}
           ></agent-selector>
           <div class="panel-actions">
             <button
@@ -1234,6 +1236,10 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    this._hasRegisteredAgents = (e.detail?.count ?? 0) > 0;
   }
 
+  private _handleAgentSelected(): void {
+   void this.pollChatStatus();
+  }
+
   private _dismissRunOutcome(): void {
    this.lastTurnOutcome = '';
   }
@@ -1573,12 +1579,16 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
 
  private async pollChatStatus(): Promise<void> {
   if (!this.page) return;
+  const wasConnected = this.agentConnected;
   try {
    const response = await this.aguiClient.getThreadStatus(this.page);
-   const wasConnected = this.agentConnected;
    this.agentConnected = response.connected;
    this.effectiveAgentId = response.agentId ?? '';
    this.effectiveAgentDisplayName = response.agentDisplayName ?? '';
+
+   if (wasConnected !== this.agentConnected) {
+    this.refreshAgentSelector();
+   }
 
    if (!wasConnected && response.connected && this.pendingMessage) {
     const content = this.pendingMessage;
@@ -1602,6 +1612,9 @@ export class PageChatPanel extends DrawerMixin(LitElement) implements AmbientCTA
    this.agentConnected = false;
    this.effectiveAgentId = '';
    this.effectiveAgentDisplayName = '';
+   if (wasConnected !== this.agentConnected) {
+    this.refreshAgentSelector();
+   }
   }
  }
 

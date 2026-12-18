@@ -22,6 +22,7 @@ const (
 	defaultSearchLimit         = 10
 	defaultMaxChunksPerPage    = 2
 	observabilityMetricsPageID = "observability_metrics"
+	skippedHashSentinel        = "\x00skipped"
 )
 
 // SearchResult captures the outcome and timing telemetry of a semantic search execution.
@@ -190,7 +191,14 @@ func (idx *Index) AddPageToIndexWithContext(ctx context.Context, requestedIdenti
 	}
 	if isSkippedPage(mungedID, fm) {
 		idx.recordIndexOp(ctx, "opt_out_skip")
-		return idx.removePageLocked(ctx, mungedID)
+		if idx.cachedHashMatches(mungedID, skippedHashSentinel) {
+			return nil
+		}
+		if rmErr := idx.removePageLocked(ctx, mungedID); rmErr != nil {
+			return rmErr
+		}
+		idx.setCachedHash(mungedID, skippedHashSentinel)
+		return nil
 	}
 
 	chunks, contentHash, err := idx.chunker.ChunkPage(mungedID, string(rawMD), fm)
@@ -374,6 +382,14 @@ func (idx *Index) PlanBackfill(ctx context.Context, pageIDs []wikipage.PageIdent
 		indexableIDs = append(indexableIDs, id)
 	}
 
+	if ensurer, ok := idx.store.(CollectionLayoutEnsurer); ok {
+		if layoutErr := ensurer.EnsureCollectionLayout(ctx, idx.embedder.Mode()); layoutErr != nil {
+			span.RecordError(layoutErr)
+			span.SetStatus(codes.Error, layoutErr.Error())
+			return stats, fmt.Errorf("ensure collection layout: %w", layoutErr)
+		}
+	}
+
 	exists, hasPoints, err := idx.store.CollectionHasPoints(ctx)
 	if err != nil {
 		span.RecordError(err)
@@ -470,7 +486,10 @@ func (idx *Index) pageNeedsReindex(rawID wikipage.PageIdentifier, mungedID strin
 		return false, "", err
 	}
 	if isSkippedPage(mungedID, fm) {
-		return len(metas) > 0, "", nil
+		if len(metas) > 0 {
+			return true, "", nil
+		}
+		return false, skippedHashSentinel, nil
 	}
 
 	chunks, contentHash, err := idx.chunker.ChunkPage(mungedID, string(rawMD), fm)
@@ -521,7 +540,8 @@ func (idx *Index) Search(
 
 	embedStart := time.Now()
 	embeddings, err := idx.embedder.Embed(ctx, InputTypeQuery, []string{queryText})
-	embedElapsed := time.Since(embedStart)
+	embedMs := time.Since(embedStart).Milliseconds()
+	span.SetAttributes(attribute.Int64("semantic.embed_duration_ms", embedMs))
 	if err != nil {
 		idx.recordSearchDuration(ctx, startTotal, "embed_error")
 		span.RecordError(err)
@@ -547,7 +567,8 @@ func (idx *Index) Search(
 		ExcludePageIDs:  excludePageIDs,
 		ScoreThreshold:  effectiveThreshold,
 	})
-	storeElapsed := time.Since(storeStart)
+	storeMs := time.Since(storeStart).Milliseconds()
+	span.SetAttributes(attribute.Int64("semantic.search_duration_ms", storeMs))
 	if err != nil {
 		idx.recordSearchDuration(ctx, startTotal, "store_error")
 		span.RecordError(err)
@@ -559,8 +580,8 @@ func (idx *Index) Search(
 	return SearchResult{
 		Hits:             hits,
 		IndexReady:       idx.IsReady(),
-		EmbedDurationMs:  embedElapsed.Milliseconds(),
-		SearchDurationMs: storeElapsed.Milliseconds(),
+		EmbedDurationMs:  embedMs,
+		SearchDurationMs: storeMs,
 	}, nil
 }
 

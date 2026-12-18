@@ -91,17 +91,13 @@ func main() {
 // shouldSkipVersionCheck reports whether the version-compatibility check
 // should be skipped for the given top-level command argument.
 //
-// Skip version check for mcp — it speaks stdio and clients expect a
-// near-instant initialize response; a network round-trip on every startup
-// is too slow. The binary instead performs a best-effort background
-// refresh for mcp (see backgroundSelfUpdateIfStale).
-//
-// Pool and other commands DO check: pool is a long-lived daemon and
-// without a version check at startup the self-update path never fires
-// for it. The cost is one HTTP round-trip at startup which is acceptable
-// for a daemon that runs for hours or days.
+// Skip version check for mcp, acp-adapter, and a2a: mcp speaks stdio where a
+// startup network round-trip delays initialize, while acp-adapter and a2a are
+// AG-UI/A2A edge daemons that can run without querying the wiki's GetVersion
+// endpoint at startup. Interactive CLI commands DO check and self-update on
+// mismatch.
 func shouldSkipVersionCheck(firstArg string) bool {
-	return firstArg == "mcp" || firstArg == "acp-adapter"
+	return firstArg == "mcp" || firstArg == "acp-adapter" || firstArg == "a2a"
 }
 
 // attemptSelfUpdateAndReExec tries to bring this binary up to the running
@@ -365,8 +361,8 @@ describe that type too to see its nested structure.`,
 		buildCallCommand(urlFlag),
 		buildVerifyScheduleFiredCommand(urlFlag),
 		buildMCPCommand(urlFlag),
-		buildPoolCommand(urlFlag),
 		buildACPAdapterCommand(urlFlag),
+		buildA2ACommand(),
 		buildChecklistCommand(urlFlag),
 	}
 }

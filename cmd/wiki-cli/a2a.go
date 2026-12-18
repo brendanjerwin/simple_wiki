@@ -13,13 +13,25 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
-	acp "github.com/coder/acp-go-sdk"
+	cli "gopkg.in/urfave/cli.v1"
+
+	internalagui "github.com/brendanjerwin/simple_wiki/internal/agui"
+	"github.com/brendanjerwin/simple_wiki/pkg/agui"
+)
+
+// flagA2APort and flagA2AAgentName are CLI flag names shared across flag
+// registration and lookup sites.
+const (
+	flagA2APort      = "a2a-port"
+	flagA2AAgentName = "a2a-agent-name"
 )
 
 // a2aPart is one content part of an A2A message (v0.3 wire shape).
@@ -76,7 +88,9 @@ type a2aServerConfig struct {
 	TaskTimeout    time.Duration // flag --a2a-task-timeout, default 30m
 	MaxTaskTimeout time.Duration // flag --a2a-max-task-timeout, default 60m
 
-	MaxTasks int // flag --a2a-max-tasks, default 128
+	MaxTasks     int    // flag --a2a-max-tasks, default 128
+	AGUIEndpoint string // AG-UI 1.0 POST /run endpoint backing task execution
+	AGUIToken    string // optional bearer token for AGUIEndpoint
 }
 
 // trustedProxySecretHeader is the default shared-secret header a trusted
@@ -242,10 +256,11 @@ const a2aPreamble = `You are %s, a household AI assistant, executing a delegated
 // taskRunner is the test seam for task execution. nil = real execution.
 type taskRunner func(ctx context.Context, task *a2aTask, caller a2aCaller) (string, error)
 
-// a2aServer serves the A2A JSON-RPC surface for one-shot delegated tasks.
+// a2aServer serves the A2A JSON-RPC surface for delegated tasks backed by an
+// AG-UI 1.0 HTTP+SSE agent endpoint (e.g. wiki-cli acp-adapter or AgentOS).
 type a2aServer struct {
-	cfg    a2aServerConfig
-	daemon *poolDaemon
+	cfg        a2aServerConfig
+	aguiRunner internalagui.OutboundRunner
 
 	// taskRunner, when non-nil, replaces real task execution (tests).
 	taskRunner taskRunner
@@ -261,77 +276,145 @@ type a2aServer struct {
 
 	// persistPath, when non-empty, persists terminal task records to a JSON
 	// file so tasks/get keeps returning results across service restarts and
-	// deploys (in-flight tasks are swept to a truthful terminal state at
-	// startup instead of vanishing into -32001). Empty = memory-only (tests).
+	// deploys. Empty = memory-only (tests).
 	persistPath string
 
-	// sessions persists ACP agent sessions per contextId so a follow-up
-	// message/send with the same contextId (spec §3.4.3 continuation)
-	// continues the same conversation instead of spawning a fresh agent.
-	// Entries are evicted when a newer session takes the contextId or via
-	// pruneLocked when the store exceeds MaxTasks. In-memory: sessions are
-	// lost on service restart (the next message/send respawns).
-	sessions map[string]*a2aSession
+	// contextLocks serializes concurrent message/send turns on the same
+	// contextId, and startedContexts tracks whether turn 1 has already sent
+	// a2aPreamble so follow-up messages send bare continuation text.
+	contextLocks    map[string]*sync.Mutex
+	startedContexts map[string]bool
 }
 
-// a2aSession is one live ACP conversation bound to a contextId.
-type a2aSession struct {
-	agent     *ephemeralAgent
-	client    *a2aTaskClient
-	createdAt time.Time
-	lastUsed  time.Time
-	turnCount int
-
-	// promptMu serializes Prompt calls on the session's ACP connection
-	// (concurrent message/send on one contextId must not race the conn).
-	promptMu sync.Mutex
-
-	// sessionCancel tears down the agent process lifetime context, which is
-	// derived from the server's context (NOT the task's timeout context) so
-	// the agent survives between turns. The reaper and dropSession call this
-	// on eviction.
-	sessionCancel context.CancelFunc
+// buildA2AFlags returns the --a2a-* flags shared by `wiki-cli a2a` and
+// `wiki-cli acp-adapter`.
+func buildA2AFlags() []cli.Flag {
+	return []cli.Flag{
+		cli.IntFlag{
+			Name:  flagA2APort,
+			Value: 0,
+			Usage: "Serve A2A one-shot tasks on this port (0 disables the A2A server)",
+		},
+		cli.StringFlag{
+			Name:  "a2a-bind",
+			Value: "0.0.0.0",
+			Usage: "Bind address for the A2A server",
+		},
+		cli.StringFlag{
+			Name:  "a2a-public-url",
+			Usage: "Public A2A URL advertised in the agent card (e.g. gateway route URL)",
+		},
+		cli.StringFlag{
+			Name:  flagA2AAgentName,
+			Usage: "Agent name for the A2A card and skill ids (deployment config; never hard-code a personal assistant's name in code)",
+		},
+		cli.StringFlag{
+			Name:  "a2a-trusted-proxy-header",
+			Value: trustedProxySecretHeader,
+			Usage: "Header a trusted reverse proxy sets with the shared secret (must match the proxy CR's identity.secretHeader)",
+		},
+		cli.StringFlag{
+			Name:   "a2a-state-path",
+			EnvVar: "WIKI_CLI_A2A_STATE_PATH",
+			Usage:  "JSON file persisting A2A task results across restarts (e.g. <binary dir>/a2a-tasks.json; empty = memory-only)",
+		},
+		cli.StringFlag{
+			Name:  "a2a-tls-cert",
+			Usage: "TLS certificate for the A2A server (empty = plain HTTP; requires --a2a-tls-key)",
+		},
+		cli.StringFlag{
+			Name:  "a2a-tls-key",
+			Usage: "TLS key for the A2A server (empty = plain HTTP; requires --a2a-tls-cert)",
+		},
+		cli.DurationFlag{
+			Name:  "a2a-task-timeout",
+			Value: defaultA2ATaskTimeout,
+			Usage: "Maximum wall-clock time for one A2A task",
+		},
+		cli.DurationFlag{
+			Name:  "a2a-max-task-timeout",
+			Value: defaultA2AMaxTaskTimeout,
+			Usage: "Ceiling for per-task metadata timeout overrides (a2a_task_timeout_seconds)",
+		},
+		cli.IntFlag{
+			Name:  "a2a-max-tasks",
+			Value: defaultA2AMaxTasks,
+			Usage: "Maximum in-memory A2A tasks before evicting oldest terminal tasks",
+		},
+	}
 }
 
-// spawningSession is the placeholder stored while a session is being
-// spawned for a contextId. Waiters poll on it; only a real *a2aSession
-// satisfies type assertions.
-var spawningSession = &a2aSession{}
-
-// isSpawning reports whether the map entry is a spawn-in-progress sentinel.
-func isSpawning(s *a2aSession) bool { return s == spawningSession }
-
-// a2a session lifecycle tunables.
-const (
-	a2aSessionIdleTTL     = 30 * time.Minute // evict idle conversations
-	a2aSessionReapEvery   = 5 * time.Minute
-	a2aSessionTurnCap     = 50 // max turns per conversation
-	a2aSessionMaxSessions = 64 // max concurrent live conversations
-)
-
-// beginTurn swaps in a fresh text collector for one turn and returns the
-// accessor for that turn's agent text (the session client's builder is
-// shared across turns, so each turn must start empty).
-func (sess *a2aSession) beginTurn() func() string {
-	sess.client.mu.Lock()
-	sess.client.text.Reset()
-	sess.client.rawProgressTail = ""
-	sess.client.progressTruncated = false
-	sess.client.mu.Unlock()
-	return sess.client.finalText
+func a2aConfigFromCLI(c *cli.Context, aguiEndpoint, aguiToken string) a2aServerConfig {
+	return a2aServerConfig{
+		Port:           c.Int(flagA2APort),
+		Bind:           c.String("a2a-bind"),
+		PublicURL:      c.String("a2a-public-url"),
+		AgentName:      c.String(flagA2AAgentName),
+		ChatPersona:    os.Getenv("WIKI_CHAT_PERSONA"),
+		BearerToken:    os.Getenv("WIKI_CLI_A2A_BEARER_TOKEN"),
+		ProxySecret:    os.Getenv("WIKI_CLI_A2A_TRUSTED_PROXY_SECRET"),
+		ProxyHeader:    c.String("a2a-trusted-proxy-header"),
+		StatePath:      c.String("a2a-state-path"),
+		TLSCertPath:    c.String("a2a-tls-cert"),
+		TLSKeyPath:     c.String("a2a-tls-key"),
+		TaskTimeout:    c.Duration("a2a-task-timeout"),
+		MaxTaskTimeout: c.Duration("a2a-max-task-timeout"),
+		MaxTasks:       c.Int("a2a-max-tasks"),
+		AGUIEndpoint:   aguiEndpoint,
+		AGUIToken:      aguiToken,
+	}
 }
 
-// turnAccessor returns a bound beginTurn for this session (usable from
-// result structs without re-deriving the session).
-func (sess *a2aSession) turnAccessor() func() string {
-	return sess.client.finalText
+func buildA2ACommand() cli.Command {
+	return cli.Command{
+		Name:  "a2a",
+		Usage: "Serve inbound A2A JSON-RPC tasks backed by an AG-UI endpoint",
+		Description: `Runs a standalone A2A v0.3 JSON-RPC gateway that executes delegated tasks
+against any AG-UI 1.0 HTTP+SSE endpoint (such as 'wiki-cli acp-adapter' or an
+AgentOS host). Alternatively, pass --a2a-port directly to 'wiki-cli acp-adapter'
+to co-host both in one process.`,
+		Flags: append([]cli.Flag{
+			cli.StringFlag{
+				Name:   "agui-endpoint",
+				EnvVar: "WIKI_CLI_A2A_AGUI_ENDPOINT",
+				Usage:  "AG-UI 1.0 POST /run endpoint URL (required)",
+			},
+			cli.StringFlag{
+				Name:   "agui-token-env",
+				EnvVar: "WIKI_CLI_A2A_AGUI_TOKEN_ENV",
+				Usage:  "Name of environment variable holding optional bearer token for --agui-endpoint",
+			},
+		}, buildA2AFlags()...),
+		Action: runA2ACommand,
+	}
+}
+
+func runA2ACommand(c *cli.Context) error {
+	endpoint := strings.TrimSpace(c.String("agui-endpoint"))
+	if endpoint == "" {
+		return errors.New("a2a: --agui-endpoint is required")
+	}
+	if c.Int(flagA2APort) <= 0 {
+		return errors.New("a2a: --a2a-port must be > 0")
+	}
+	aguiToken := ""
+	if tokenEnv := strings.TrimSpace(c.String("agui-token-env")); tokenEnv != "" {
+		aguiToken = os.Getenv(tokenEnv)
+	}
+	srv, err := newA2AServer(a2aConfigFromCLI(c, endpoint, aguiToken))
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return srv.serve(ctx)
 }
 
 // newA2AServer validates config and constructs the server. Trust model
 // (Brendan's 2026-09-27 final directive): every dispatch requires a
 // credential (trusted-proxy secret or bearer), same as every other MCP
 // route — fail-closed. A deployment MUST configure at least one.
-func newA2AServer(cfg a2aServerConfig, d *poolDaemon) (*a2aServer, error) {
+func newA2AServer(cfg a2aServerConfig) (*a2aServer, error) {
 	if cfg.Bind == "" {
 		cfg.Bind = "0.0.0.0"
 	}
@@ -362,7 +445,14 @@ func newA2AServer(cfg a2aServerConfig, d *poolDaemon) (*a2aServer, error) {
 	if cfg.TLSCertPath == "" && cfg.Bind != "127.0.0.1" && cfg.Bind != "localhost" && cfg.Bind != "::1" {
 		slog.Warn("a2a: TLS disabled and bind is not loopback; traffic is unencrypted", "bind", cfg.Bind)
 	}
-	s := &a2aServer{cfg: cfg, daemon: d, tasks: make(map[string]*a2aTask), requestToTask: make(map[string]string), sessions: make(map[string]*a2aSession)}
+	s := &a2aServer{
+		cfg:             cfg,
+		aguiRunner:      internalagui.NewOutboundClient(nil),
+		tasks:           make(map[string]*a2aTask),
+		requestToTask:   make(map[string]string),
+		contextLocks:    make(map[string]*sync.Mutex),
+		startedContexts: make(map[string]bool),
+	}
 	if cfg.StatePath != "" {
 		s.persistPath = cfg.StatePath
 		if err := s.loadPersistedTasks(); err != nil {
@@ -468,10 +558,6 @@ func (s *a2aServer) persistTaskRecords() {
 
 // serve runs the HTTP server until ctx is done.
 func (s *a2aServer) serve(ctx context.Context) error {
-	// Session reaper: evicts idle/over-cap conversations and shuts all
-	// sessions down on ctx.Done.
-	go s.runSessionReaper(ctx)
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/agent-card.json", s.handleCard)
 	mux.HandleFunc("POST /{$}", s.handleDispatch)
@@ -997,7 +1083,7 @@ func (s *a2aServer) handleTaskList(w http.ResponseWriter, req a2aRequest) {
 func (s *a2aServer) executeA2ATask(taskCtx context.Context, task *a2aTask, timeout time.Duration) {
 	runner := s.taskRunner
 	if runner == nil {
-		runner = s.runTaskInSession
+		runner = s.runTaskViaAGUI
 	}
 
 	timeoutCtx, cancelTimeout := context.WithTimeout(taskCtx, timeout)
@@ -1009,11 +1095,11 @@ func (s *a2aServer) executeA2ATask(taskCtx context.Context, task *a2aTask, timeo
 	// tasks/cancel may already have flipped the state; never resurrect a task.
 	if task.State != a2aStateCanceled {
 		switch {
-		case err != nil && (errors.Is(err, context.DeadlineExceeded) || timeoutCtx.Err() != nil) && taskCtx.Err() == nil:
-			// Deadline fired (mine, not shutdown). The acp SDK coerces
-			// DeadlineExceeded into a JSON-RPC -32603 RequestError before
-			// it reaches us, so errors.Is alone is not enough — also check
-			// whether OUR timeout context expired.
+		case err != nil && (timeoutCtx.Err() != nil || (errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, internalagui.ErrConnectTimeout))) && taskCtx.Err() == nil:
+			// Deadline fired (mine, not shutdown, and not an outbound connect
+			// timeout before the task deadline elapsed). Check both timeoutCtx
+			// and DeadlineExceeded so wrapped deadline errors still classify
+			// accurately.
 			task.State = a2aStateFailed
 			task.FinalText = fmt.Sprintf("task deadline exceeded (%s)", timeout)
 		case err != nil && taskCtx.Err() != nil:
@@ -1042,350 +1128,128 @@ func (s *a2aServer) executeA2ATask(taskCtx context.Context, task *a2aTask, timeo
 	s.persistTaskRecords()
 }
 
-// runTaskInSession performs real execution: acquire (or spawn) the agent
-// session bound to the task's contextId, send the preamble (first turn) or
-// bare task text (continuation turn) as one Prompt, and return the
-// accumulated agent text. The session stays registered after the task ends
-// so follow-up messages with the same contextId continue the conversation
-// (A2A spec §3.4.3).
-func (s *a2aServer) runTaskInSession(ctx context.Context, task *a2aTask, caller a2aCaller) (string, error) {
-	turn, err := s.acquireSession(ctx, task)
+// runTaskViaAGUI executes one A2A task against the configured AG-UI 1.0
+// POST /run endpoint. Every A2A contextId maps deterministically to
+// threadId = "a2a-<contextId>" so follow-up messages continue the same
+// conversation on the adapter/host (A2A spec §3.4.3) without a2aServer
+// managing any ACP subprocesses directly.
+func (s *a2aServer) runTaskViaAGUI(ctx context.Context, task *a2aTask, caller a2aCaller) (string, error) {
+	if strings.TrimSpace(s.cfg.AGUIEndpoint) == "" {
+		return "", errors.New("a2a: AG-UI endpoint is not configured")
+	}
+
+	ctxLock := s.contextMutex(task.ContextID)
+	ctxLock.Lock()
+	defer ctxLock.Unlock()
+
+	input := s.buildAGUIRunInput(task, caller)
+	var textBuf strings.Builder
+	var tail a2aProgressTail
+
+	runner := s.aguiRunner
+	if runner == nil {
+		runner = internalagui.NewOutboundClient(nil)
+	}
+
+	outcome, err := runner.Run(ctx, s.cfg.AGUIEndpoint, s.cfg.AGUIToken, input, func(evt agui.RawEvent) error {
+		if evt.Type != agui.EventTypeTextMessageContent && evt.Type != agui.EventTypeTextMessageChunk {
+			return nil
+		}
+		delta := evt.StringField("delta")
+		if delta == "" {
+			return nil
+		}
+		textBuf.WriteString(delta)
+		progress := tail.append(delta)
+		s.mu.Lock()
+		task.ProgressText = progress
+		s.mu.Unlock()
+		return nil
+	})
 	if err != nil {
-		return "", fmt.Errorf("spawn failed: %w", err)
+		if ctx.Err() == nil {
+			s.clearContextStarted(task.ContextID)
+		}
+		return "", err
 	}
-	agent := turn.agent
+	if outcome != nil && outcome.Status == agui.RunStatusInterrupt {
+		s.clearContextStarted(task.ContextID)
+		return "", errors.New("a2a: agent requested interactive approval during headless task")
+	}
 
-	// One Prompt at a time per session (ACP conns aren't safe concurrently).
 	s.mu.Lock()
-	sess := s.sessions[task.ContextID]
+	s.startedContexts[task.ContextID] = true
 	s.mu.Unlock()
-	if sess == nil {
-		return "", fmt.Errorf("a2a session vanished for context %s", task.ContextID)
-	}
-	sess.promptMu.Lock()
-	defer sess.promptMu.Unlock()
 
-	// Fresh text collector for THIS turn (the session client's builder
-	// accumulates across turns otherwise); client.finalText reads it after
-	// the Prompt completes. The progress sink below mirrors chunks onto
-	// the task record for the duration of this turn; the defer tears down
-	// both the sink and its drain goroutine when the turn ends.
-	sess.beginTurn()
-	client := sess.client
-	teardown := s.installProgressSink(client, task)
-	defer teardown()
+	return textBuf.String(), nil
+}
 
-	var promptText string
-	if turn.firstTurn {
+func (s *a2aServer) buildAGUIRunInput(task *a2aTask, caller a2aCaller) agui.RunAgentInput {
+	s.mu.Lock()
+	firstTurn := !s.startedContexts[task.ContextID]
+	s.mu.Unlock()
+
+	promptText := task.UserText
+	if firstTurn {
 		persona := s.cfg.ChatPersona
 		if persona == "" {
 			persona = s.cfg.AgentName
 		}
 		promptText = fmt.Sprintf(a2aPreamble, persona, caller.describe(), task.UserText)
-	} else {
-		// Continuation turn: the persona/context is established; send the
-		// user text bare so the agent treats it as the next conversation turn.
-		promptText = task.UserText
 	}
-	promptResp, promptErr := agent.conn.Prompt(ctx, acp.PromptRequest{
-		SessionId: agent.sessionID,
-		Prompt:    []acp.ContentBlock{acp.TextBlock(promptText)},
-	})
-	if promptErr != nil {
-		// A failed continuation turn may have killed the session's agent;
-		// drop the session so the next message/send spawns fresh. Cancellation
-		// (task timeout, shutdown) is NOT a session failure — the session
-		// stays for the next turn.
-		if ctx.Err() == nil {
-			s.dropSession(task.ContextID)
-		}
-		return "", promptErr
-	}
-	text := sess.client.finalText()
-	if text == "" && isAgentErrorStop(promptResp.StopReason) {
-		s.dropSession(task.ContextID)
-		return "", fmt.Errorf("agent turn ended with stop reason %q", promptResp.StopReason)
-	}
-	return text, nil
-}
 
-// installProgressSink attaches a per-turn live-progress mirror: the
-// client's accumulated text is drained onto task.ProgressText (truncated)
-// by a background goroutine until the returned teardown func detaches the
-// sink and closes it. Callers defer the teardown for the turn's duration.
-func (s *a2aServer) installProgressSink(client *a2aTaskClient, task *a2aTask) func() {
-	sink := make(chan string, 1)
-	client.mu.Lock()
-	client.progressSink = sink
-	client.mu.Unlock()
-	drainDone := make(chan struct{})
-	go func() {
-		defer close(drainDone)
-		for text := range sink {
-			s.mu.Lock()
-			task.ProgressText = text // already bounded by appendProgressTail
-			s.mu.Unlock()
-		}
-	}()
-	return func() {
-		client.mu.Lock()
-		client.progressSink = nil
-		client.mu.Unlock()
-		close(sink)
-		<-drainDone
+	return agui.RunAgentInput{
+		ThreadID: "a2a-" + task.ContextID,
+		RunID:    task.ID,
+		Messages: []agui.Message{{
+			ID:      task.ID,
+			Role:    agui.RoleUser,
+			Content: promptText,
+		}},
+		ForwardedProps: map[string]any{
+			"headless": true,
+		},
 	}
 }
 
-// a2aSessionRef is what a turn needs from acquireSession: the agent
-// connection, the turn-text collector accessor, and whether the session was
-// just created (firstTurn → prepend the preamble).
-type a2aSessionTurn struct {
-	agent     *ephemeralAgent
-	getText   func() string
-	firstTurn bool
-}
-
-// acquireSession returns the live agent session for the task's contextId,
-// spawning and registering a new one when absent. firstTurn is true when the
-// session was just created (callers prepend the preamble). The session's
-// agent lives under a session-lifetime context (server scope), not the
-// task's timeout context, so it survives between turns. Concurrent callers
-// on the same contextId serialize: the first reserves via the spawning
-// sentinel, the rest poll until it resolves.
-func (s *a2aServer) acquireSession(ctx context.Context, task *a2aTask) (*a2aSessionTurn, error) {
-	// Wait for any in-flight spawn on this contextId.
-	for {
-		s.mu.Lock()
-		existing, ok := s.sessions[task.ContextID]
-		if !ok || isSpawning(existing) {
-			// Absent (we will spawn) or someone else is spawning (wait).
-			if !ok {
-				break
-			}
-			s.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(20 * time.Millisecond):
-			}
-			continue
-		}
-		existing.lastUsed = time.Now()
-		existing.turnCount++
-		s.mu.Unlock()
-		return &a2aSessionTurn{agent: existing.agent, getText: existing.turnAccessor(), firstTurn: false}, nil
-	}
-
-	// Reserve with the sentinel, then spawn outside the lock.
-	s.sessions[task.ContextID] = spawningSession
+func (s *a2aServer) clearContextStarted(contextID string) {
+	s.mu.Lock()
+	delete(s.startedContexts, contextID)
 	s.mu.Unlock()
+}
 
-	// The session outlives this task's timeout context: detach from ctx's
-	// cancellation (WithoutCancel) but preserve its values (trace spans etc.);
-	// the reaper and dropSession call sessionCancel on eviction.
-	sessionCtx, sessionCancel := context.WithCancel(context.WithoutCancel(ctx))
-
-	client := &a2aTaskClient{task: task}
-	agent, spawnErr := s.daemon.spawnEphemeralAgent(sessionCtx, client, a2aUnitPrefix, a2aTaskIDPrefix+shortIDForUnit(task.ID[len(a2aTaskIDPrefix):]))
-	if spawnErr != nil {
-		s.mu.Lock()
-		// Only clear the sentinel if it is still ours.
-		if s.sessions[task.ContextID] == spawningSession {
-			delete(s.sessions, task.ContextID)
-		}
-		s.mu.Unlock()
-		sessionCancel()
-		return nil, spawnErr
-	}
-
-	sess := &a2aSession{
-		agent:         agent,
-		client:        client,
-		createdAt:     time.Now(),
-		lastUsed:      time.Now(),
-		turnCount:     1,
-		sessionCancel: sessionCancel,
-	}
-
+func (s *a2aServer) contextMutex(contextID string) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sessions[task.ContextID] != spawningSession {
-		// Someone replaced the sentinel (reaper/shutdown); tear ours down
-		// and fail the turn — the caller retries on a fresh dispatch.
-		agent.cleanup()
-		sessionCancel()
-		return nil, fmt.Errorf("a2a session spawn raced with eviction for context %s", task.ContextID)
+	m, ok := s.contextLocks[contextID]
+	if !ok {
+		m = &sync.Mutex{}
+		s.contextLocks[contextID] = m
 	}
-	s.sessions[task.ContextID] = sess
-	slog.Info("a2a session created",
-		logKeyCtxID, task.ContextID,
-		logKeyTaskID, task.ID,
-		logKeyAction, "a2a_session_create")
-	return &a2aSessionTurn{agent: agent, getText: sess.turnAccessor(), firstTurn: true}, nil
+	return m
 }
 
-// dropSession tears down and removes the session for a contextId (used when
-// a continuation Prompt fails — the agent process may be dead).
-func (s *a2aServer) dropSession(contextID string) {
-	s.mu.Lock()
-	sess, ok := s.sessions[contextID]
-	if ok {
-		delete(s.sessions, contextID)
-	}
-	s.mu.Unlock()
-	if ok && sess != nil {
-		if sess.agent != nil && sess.agent.cleanup != nil {
-			sess.agent.cleanup()
-		}
-		if sess.sessionCancel != nil {
-			sess.sessionCancel()
-		}
-	}
+// a2aProgressTail maintains a bounded rolling rune tail (capped at
+// a2aProgressMaxRunes) without O(n²) copies of accumulated turn text.
+type a2aProgressTail struct {
+	raw       string
+	truncated bool
 }
 
-// runSessionReaper periodically evicts idle and over-cap A2A sessions,
-// tearing down their agent processes. On ctx.Done it shuts down all
-// sessions, so no agent process outlives the server.
-func (s *a2aServer) runSessionReaper(ctx context.Context) {
-	ticker := time.NewTicker(a2aSessionReapEvery)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			s.shutdownSessions()
-			return
-		case <-ticker.C:
-			s.reapSessionsOnce()
-		}
+func (t *a2aProgressTail) append(delta string) string {
+	combined := t.raw + delta
+	runes := []rune(combined)
+	const maxRaw = a2aProgressMaxRunes - 1
+	if len(runes) > maxRaw {
+		t.truncated = true
+		t.raw = string(runes[len(runes)-maxRaw:])
+	} else {
+		t.raw = combined
 	}
-}
-
-// reapSessionsOnce evicts conversations past the idle TTL or the turn cap,
-// and the oldest live sessions beyond the cap. Busy sessions (mid-Prompt)
-// are skipped atomically — they stay in the map and are re-visited on the
-// next tick, so eviction never races a turn and never lands mid-Prompt.
-func (s *a2aServer) reapSessionsOnce() {
-	s.mu.Lock()
-	now := time.Now()
-
-	// Phase 1 (under lock): collect candidates.
-	expired := s.collectExpiredSessions()
-	live := len(s.sessions) - len(expired)
-	candidates := expired
-	if live > a2aSessionMaxSessions {
-		excluded := make(map[string]bool, len(candidates))
-		for _, e := range candidates {
-			excluded[e.id] = true
-		}
-		// live-a2aSessionMaxSessions is the overflow COUNT to evict;
-		// collectOverflowSessions receives len(candidates) as the count
-		// already queued so its inner live matches this outer live.
-		candidates = append(candidates, s.collectOverflowSessions(len(candidates), excluded)...)
+	if t.truncated {
+		return "…" + t.raw
 	}
-
-	// Phase 2 (still under lock): TryLock each candidate's promptMu; only
-	// non-busy sessions are deleted from the map and queued for teardown.
-	// Busy sessions simply stay in the map for the next tick.
-	var evicted []a2aEvictEntry
-	var deferred []string
-	for _, e := range candidates {
-		if !e.sess.promptMu.TryLock() {
-			deferred = append(deferred, e.id)
-			continue
-		}
-		e.sess.promptMu.Unlock()
-		delete(s.sessions, e.id)
-		evicted = append(evicted, e)
-	}
-	s.mu.Unlock()
-
-	// Phase 3 (no locks): tear down the evicted agents.
-	for _, e := range evicted {
-		if e.sess.agent != nil && e.sess.agent.cleanup != nil {
-			e.sess.agent.cleanup()
-		}
-		if e.sess.sessionCancel != nil {
-			e.sess.sessionCancel()
-		}
-		slog.Info("a2a session reaped",
-			logKeyCtxID, e.id,
-			"turns", e.sess.turnCount,
-			"idle", now.Sub(e.sess.lastUsed).Round(time.Second),
-			logKeyAction, "a2a_session_reap")
-	}
-	for _, id := range deferred {
-		slog.Info("a2a session busy, deferring reap",
-			logKeyCtxID, id,
-			logKeyAction, "a2a_session_reap_deferred")
-	}
-}
-
-// a2aEvictEntry pairs a contextId with its session for reaping.
-type a2aEvictEntry struct {
-	id   string
-	sess *a2aSession
-}
-
-// collectExpiredSessions (called with s.mu held) returns live sessions past
-// the idle TTL or the turn cap.
-func (s *a2aServer) collectExpiredSessions() []a2aEvictEntry {
-	var out []a2aEvictEntry
-	now := time.Now()
-	for id, sess := range s.sessions {
-		if sess == nil || isSpawning(sess) {
-			continue // spawn-in-progress: the reaper never touches it
-		}
-		if now.Sub(sess.lastUsed) > a2aSessionIdleTTL || sess.turnCount >= a2aSessionTurnCap {
-			out = append(out, a2aEvictEntry{id, sess})
-		}
-	}
-	return out
-}
-
-// collectOverflowSessions (called with s.mu held) returns the
-// oldest-by-last-used live sessions to evict when the count exceeds the
-// cap. alreadyEvicted is the count already queued; excluded holds the ids
-// already queued (skipped by this pass).
-func (s *a2aServer) collectOverflowSessions(alreadyEvicted int, excluded map[string]bool) []a2aEvictEntry {
-	live := len(s.sessions) - alreadyEvicted
-	if live <= a2aSessionMaxSessions {
-		return nil
-	}
-	var liveSet []a2aEvictEntry
-	for id, sess := range s.sessions {
-		if sess == nil || isSpawning(sess) || excluded[id] {
-			continue
-		}
-		liveSet = append(liveSet, a2aEvictEntry{id, sess})
-	}
-	sort.Slice(liveSet, func(i, j int) bool { return liveSet[i].sess.lastUsed.Before(liveSet[j].sess.lastUsed) })
-	var out []a2aEvictEntry
-	for i := 0; i < live-a2aSessionMaxSessions && i < len(liveSet); i++ {
-		out = append(out, liveSet[i])
-	}
-	return out
-}
-
-// shutdownSessions tears down every live session (server shutdown path).
-func (s *a2aServer) shutdownSessions() {
-	s.mu.Lock()
-	sessions := make([]*a2aSession, 0, len(s.sessions))
-	for id, sess := range s.sessions {
-		if sess == nil || isSpawning(sess) {
-			continue
-		}
-		sessions = append(sessions, sess)
-		delete(s.sessions, id)
-	}
-	s.mu.Unlock()
-	for _, sess := range sessions {
-		if sess.agent != nil && sess.agent.cleanup != nil {
-			sess.agent.cleanup()
-		}
-		if sess.sessionCancel != nil {
-			sess.sessionCancel()
-		}
-	}
+	return t.raw
 }
 
 func (*a2aServer) writeResult(w http.ResponseWriter, id json.RawMessage, result *a2aTaskJSON) {
@@ -1396,139 +1260,4 @@ func (*a2aServer) writeResult(w http.ResponseWriter, id json.RawMessage, result 
 func (*a2aServer) writeError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
 	w.Header().Set(headerContentType, contentTypeJSON)
 	_ = json.NewEncoder(w).Encode(a2aResponse{JSONRPC: "2.0", ID: id, Error: &a2aError{Code: code, Message: message}})
-}
-
-// a2aTaskClient implements acp.Client for one A2A task: it accumulates agent
-// message chunks into the task's final text, auto-denies permissions, and
-// denies filesystem/terminal access (the agent should use wiki MCP tools).
-type a2aTaskClient struct {
-	task *a2aTask
-
-	// progressSink, when non-nil, receives the bounded tail of accumulated
-	// text after each chunk append (buffered chan, 1-deep, non-blocking) so
-	// the server can mirror in-flight output onto the task record for
-	// tasks/get progress. Drained by a server-side goroutine per task.
-	progressSink chan<- string
-
-	mu   sync.Mutex
-	text strings.Builder
-
-	// rawProgressTail is the raw (no "…" prefix) tail of the last
-	// a2aProgressMaxRunes-1 runes sent to progressSink. progressTruncated
-	// is set once the full turn text exceeds a2aProgressMaxRunes runes, at
-	// which point the sink payload gains a leading "…". Both are reset at
-	// beginTurn and updated under mu. This avoids O(n²) copies of the full
-	// accumulated text on every chunk.
-	rawProgressTail   string
-	progressTruncated bool
-}
-
-// appendProgressTail appends newText to the bounded rolling tail, capping it
-// at a2aProgressMaxRunes-1 raw runes. Must be called with c.mu held.
-func (c *a2aTaskClient) appendProgressTail(newText string) {
-	combined := c.rawProgressTail + newText
-	runes := []rune(combined)
-	const maxRaw = a2aProgressMaxRunes - 1
-	if len(runes) > maxRaw {
-		c.progressTruncated = true
-		c.rawProgressTail = string(runes[len(runes)-maxRaw:])
-	} else {
-		c.rawProgressTail = combined
-	}
-}
-
-// progressSinkValue returns the current bounded tail for progressSink:
-// "…"+rawTail when the full turn text was clipped, rawTail otherwise.
-// Must be called with c.mu held.
-func (c *a2aTaskClient) progressSinkValue() string {
-	if c.progressTruncated {
-		return "…" + c.rawProgressTail
-	}
-	return c.rawProgressTail
-}
-
-// SessionUpdate implements acp.Client. It accumulates agent message chunks;
-// the accumulated text becomes the task's final result. Chunks also feed
-// progressSink (non-blocking) for live progress mirroring via a bounded
-// rolling tail, avoiding O(n²) allocations on long turns.
-func (c *a2aTaskClient) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
-	if n.Update.AgentMessageChunk == nil {
-		return nil
-	}
-	chunk := n.Update.AgentMessageChunk
-	if chunk.Content.Text == nil {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	text := chunk.Content.Text.Text
-	c.text.WriteString(text)
-	if c.progressSink != nil {
-		c.appendProgressTail(text)
-		select {
-		case c.progressSink <- c.progressSinkValue():
-		default: // server-side mirror goroutine is behind; it will catch up
-		}
-	}
-	return nil
-}
-
-// RequestPermission implements acp.Client. A2A tasks are non-interactive —
-// auto-deny so the agent finishes deterministically.
-func (*a2aTaskClient) RequestPermission(_ context.Context, _ acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-	return permissionCancelledResponse(), nil
-}
-
-// finalText returns the accumulated agent text.
-func (c *a2aTaskClient) finalText() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.text.String()
-}
-
-// ReadTextFile implements acp.Client. Filesystem access is disabled.
-func (*a2aTaskClient) ReadTextFile(_ context.Context, _ acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
-	return acp.ReadTextFileResponse{}, errors.New("file system access not available in a2a tasks")
-}
-
-// WriteTextFile implements acp.Client. Filesystem access is disabled.
-func (*a2aTaskClient) WriteTextFile(_ context.Context, _ acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
-	return acp.WriteTextFileResponse{}, errors.New("file system access not available in a2a tasks")
-}
-
-// CreateTerminal implements acp.Client. Terminal access is disabled.
-func (*a2aTaskClient) CreateTerminal(_ context.Context, _ acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
-	return acp.CreateTerminalResponse{}, errors.New(errTerminalAccessUnavailable)
-}
-
-// TerminalOutput implements acp.Client. Terminal access is disabled.
-func (*a2aTaskClient) TerminalOutput(_ context.Context, _ acp.TerminalOutputRequest) (acp.TerminalOutputResponse, error) {
-	return acp.TerminalOutputResponse{}, errors.New(errTerminalAccessUnavailable)
-}
-
-// ReleaseTerminal implements acp.Client. Terminal access is disabled.
-func (*a2aTaskClient) ReleaseTerminal(_ context.Context, _ acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) {
-	return acp.ReleaseTerminalResponse{}, errors.New(errTerminalAccessUnavailable)
-}
-
-// WaitForTerminalExit implements acp.Client. Terminal access is disabled.
-func (*a2aTaskClient) WaitForTerminalExit(_ context.Context, _ acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
-	return acp.WaitForTerminalExitResponse{}, errors.New(errTerminalAccessUnavailable)
-}
-
-// KillTerminal implements acp.Client. Terminal access is disabled.
-func (*a2aTaskClient) KillTerminal(_ context.Context, _ acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
-	return acp.KillTerminalResponse{}, errors.New(errTerminalAccessUnavailable)
-}
-
-// CreateElicitation implements acp.Client. A2A tasks are non-interactive —
-// cancel immediately so the agent can continue deterministically.
-func (*a2aTaskClient) CreateElicitation(_ context.Context, _ acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
-	return acp.CreateElicitationResponse{Cancel: &acp.CreateElicitationCancel{Action: "cancel"}}, nil
-}
-
-// CompleteElicitation implements acp.Client. URL-based elicitation completion
-// notifications are ignored; a2a tasks don't use the browser-based elicitation flow.
-func (*a2aTaskClient) CompleteElicitation(_ context.Context, _ acp.CompleteElicitationNotification) error {
-	return nil
 }

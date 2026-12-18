@@ -36,7 +36,10 @@ const (
 	maxHandoffMessages       = 20
 	maxHandoffRunes          = 8000
 	cancelResumeTimeout      = 5 * time.Second
+	activityTypeMemories     = "memories_injected"
 	toolStatusRunning        = "running"
+	toolStatusCompleted      = "completed"
+	toolStatusFailed         = "failed"
 	toolTypeFunction         = "function"
 	errCodeOutboundFailed    = "OUTBOUND_ERROR"
 	fieldTimestamp           = "timestamp"

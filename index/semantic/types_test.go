@@ -77,4 +77,44 @@ var _ = Describe("Embedding types and similarity math", func() {
 			Expect(semantic.MaxSimScore(query, doc)).To(BeNumerically("~", 2.0, 0.0001))
 		})
 	})
+
+	Describe("MeanPoolNormalize", func() {
+		When("given an empty token slice", func() {
+			var pooled []float32
+
+			BeforeEach(func() {
+				pooled = semantic.MeanPoolNormalize(nil)
+			})
+
+			It("should return nil", func() {
+				Expect(pooled).To(BeNil())
+			})
+		})
+
+		When("given orthogonal unit token vectors", func() {
+			var pooled []float32
+
+			BeforeEach(func() {
+				pooled = semantic.MeanPoolNormalize([][]float32{{1, 0}, {0, 1}})
+			})
+
+			It("should return an L2-normalized mean vector", func() {
+				Expect(pooled).To(HaveLen(testVecDimTwo))
+				Expect(pooled[0]).To(BeNumerically("~", 0.7071, 0.001))
+				Expect(pooled[1]).To(BeNumerically("~", 0.7071, 0.001))
+			})
+		})
+
+		When("given zero-norm token vectors", func() {
+			var pooled []float32
+
+			BeforeEach(func() {
+				pooled = semantic.MeanPoolNormalize([][]float32{{0, 0, 0}, {0, 0, 0}})
+			})
+
+			It("should return a zero vector of matching dimension without NaN", func() {
+				Expect(pooled).To(Equal([]float32{0, 0, 0}))
+			})
+		})
+	})
 })

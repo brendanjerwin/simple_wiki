@@ -121,7 +121,6 @@ func seedFrontmatterBenchFixture(b *testing.B, site *server.Site, logger *lumber
 		noOpBleveIndexQueryer{},
 		noOpFrontmatterIndexQueryer{},
 		logger,
-		noOpChatBufferManager{},
 		site,
 	)
 	if err != nil {

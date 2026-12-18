@@ -16,7 +16,6 @@ import (
 	"github.com/brendanjerwin/simple_wiki/index/semantic"
 	grpcapi "github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 	"github.com/brendanjerwin/simple_wiki/internal/observability"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/server"
 	"github.com/brendanjerwin/simple_wiki/server/pagestore"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
@@ -330,7 +329,7 @@ var _ = Describe("setupSemanticSearch and runSemanticBackfill paths", func() {
 		grpcSrv, err = grpcapi.NewServer(
 			grpcapi.BuildInfo{Commit: "test"},
 			site, site.BleveIndexQueryer, site.FrontmatterIndexQueryer,
-			logger, chatbuffer.NewManager(), site,
+			logger, site,
 		)
 		Expect(err).NotTo(HaveOccurred())
 	})
@@ -630,7 +629,7 @@ var _ = Describe("wireSemanticIndex startup backfill and live save fan-out", fun
 		grpcSrv, err := grpcapi.NewServer(
 			grpcapi.BuildInfo{Commit: "test"},
 			site, site.BleveIndexQueryer, site.FrontmatterIndexQueryer,
-			logger, chatbuffer.NewManager(), site,
+			logger, site,
 		)
 		Expect(err).NotTo(HaveOccurred())
 

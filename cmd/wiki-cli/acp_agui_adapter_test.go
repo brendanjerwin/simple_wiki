@@ -890,6 +890,136 @@ var _ = Describe("acpAguiAdapter", func() {
 				errAdapter.Handler().ServeHTTP(rec404, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"threadId":"missing-thread","resume":[{"interruptId":"unknown","response":true}]}`)))
 				Expect(rec404.Code).To(Equal(http.StatusNotFound))
 			})
+
+			It("should handle headless permission allowlist, ephemeral session eviction, and internal loopback server", func() {
+				var approvedResp, deniedResp acp.RequestPermissionResponse
+				starter := &fakeAdapterSessionStarter{
+					promptFn: func(ctx context.Context, req acp.PromptRequest, client acp.Client) (acp.PromptResponse, error) {
+						var err error
+						approvedResp, err = client.RequestPermission(ctx, acp.RequestPermissionRequest{
+							SessionId: req.SessionId,
+							ToolCall:  acp.ToolCallUpdate{ToolCallId: "tc-1", Title: acp.PatchSet("Bash(mkdir:/tmp/menu)")},
+							Options: []acp.PermissionOption{
+								{OptionId: "allow-once", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
+								{OptionId: "reject-once", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
+							},
+						})
+						Expect(err).NotTo(HaveOccurred())
+
+						deniedResp, err = client.RequestPermission(ctx, acp.RequestPermissionRequest{
+							SessionId: req.SessionId,
+							ToolCall:  acp.ToolCallUpdate{ToolCallId: "tc-2", Title: acp.PatchSet("Bash(rm:-rf /)")},
+							Options: []acp.PermissionOption{
+								{OptionId: "allow-once", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
+							},
+						})
+						Expect(err).NotTo(HaveOccurred())
+
+						_ = client.SessionUpdate(ctx, acp.SessionNotification{
+							Update: acp.SessionUpdate{
+								AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
+									Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: "scheduled done", Type: "text"}},
+								},
+							},
+						})
+						return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+					},
+				}
+
+				adapter, err := newACPAguiAdapter(starter, 4, time.Minute, time.Minute, "")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(adapter.Close)
+
+				baseURL, stopLoopback, err := startLoopbackAdapterServer(adapter.Handler())
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(stopLoopback)
+
+				body := `{"threadId":"scheduled-p-s1","messages":[{"role":"user","content":"run cron"}],"forwardedProps":{"headless":true,"ephemeral":true,"allowedTools":["Bash(mkdir:*)"]}}`
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/run", strings.NewReader(body))
+				Expect(err).NotTo(HaveOccurred())
+				resp, err := http.DefaultClient.Do(req)
+				Expect(err).NotTo(HaveOccurred())
+				defer func() { _ = resp.Body.Close() }()
+				Expect(resp.StatusCode).To(Equal(http.StatusOK))
+
+				rawBody, err := io.ReadAll(resp.Body)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(rawBody)).To(ContainSubstring("scheduled done"))
+				Expect(approvedResp.Outcome.Selected).NotTo(BeNil())
+				Expect(approvedResp.Outcome.Selected.OptionId).To(Equal(acp.PermissionOptionId("allow-once")))
+				Expect(deniedResp.Outcome.Cancelled).NotTo(BeNil())
+
+				// Ephemeral run should have evicted its session right after completion.
+				adapter.mu.Lock()
+				_, stillPresent := adapter.sessions["scheduled-p-s1"]
+				adapter.mu.Unlock()
+				Expect(stillPresent).To(BeFalse())
+
+				// Verify wildcardMatch edge cases directly.
+				Expect(wildcardMatch("exact", "exact")).To(BeTrue())
+				Expect(wildcardMatch("exact", "other")).To(BeFalse())
+				Expect(wildcardMatch("*suffix", "prefix-suffix")).To(BeTrue())
+				Expect(wildcardMatch("prefix*", "prefix-suffix")).To(BeTrue())
+				Expect(wildcardMatch("a*b*c", "axxbxxc")).To(BeTrue())
+				Expect(wildcardMatch("a*b*c", "axxx")).To(BeFalse())
+				Expect(wildcardMatch("prefix*", "nope")).To(BeFalse())
+			})
+
+			When("an ephemeral run's HTTP request is cancelled while the ACP prompt ignores promptCtx cancel", func() {
+				var (
+					handlerDone  chan struct{}
+					stillPresent bool
+					sessionDone  <-chan struct{}
+				)
+
+				BeforeEach(func() {
+					promptStarted := make(chan struct{})
+					releasePrompt := make(chan struct{})
+					starter := &fakeAdapterSessionStarter{
+						promptFn: func(_ context.Context, _ acp.PromptRequest, _ acp.Client) (acp.PromptResponse, error) {
+							close(promptStarted)
+							// Deliberately ignore promptCtx to simulate a wedged ACP subprocess.
+							<-releasePrompt
+							return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, context.Canceled
+						},
+					}
+					DeferCleanup(func() { close(releasePrompt) })
+
+					adapter, err := newACPAguiAdapter(starter, 4, time.Minute, time.Minute, "")
+					Expect(err).NotTo(HaveOccurred())
+					DeferCleanup(adapter.Close)
+
+					reqCtx, cancelReq := context.WithCancel(context.Background())
+					body := `{"threadId":"scheduled-stuck-s1","messages":[{"role":"user","content":"run"}],"forwardedProps":{"headless":true,"ephemeral":true}}`
+					req := httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(body)).WithContext(reqCtx)
+					rec := httptest.NewRecorder()
+
+					handlerDone = make(chan struct{})
+					go func() {
+						defer close(handlerDone)
+						adapter.Handler().ServeHTTP(rec, req)
+					}()
+
+					<-promptStarted
+					adapter.mu.Lock()
+					if sess := adapter.sessions["scheduled-stuck-s1"]; sess != nil {
+						sessionDone = sess.done
+					}
+					adapter.mu.Unlock()
+
+					cancelReq()
+					Eventually(handlerDone, 3*time.Second).Should(BeClosed())
+
+					adapter.mu.Lock()
+					_, stillPresent = adapter.sessions["scheduled-stuck-s1"]
+					adapter.mu.Unlock()
+				})
+
+				It("should evict and shut down the ephemeral session without hanging", func() {
+					Expect(stillPresent).To(BeFalse())
+					Expect(sessionDone).To(BeClosed())
+				})
+			})
 		})
 	})
 })

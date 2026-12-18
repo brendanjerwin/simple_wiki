@@ -97,4 +97,20 @@ var _ = Describe("AG-UI endpoint mounting", func() {
 			Expect(rec.Body.String()).To(ContainSubstring(`"cleared":true`))
 		})
 	})
+
+	When("sending POST /api/agui/run with no connected agent", func() {
+		var rec *httptest.ResponseRecorder
+
+		BeforeEach(func() {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/agui/run", strings.NewReader(`{"threadId":"home","messages":[{"id":"u1","role":"user","content":"hi"}]}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json")
+			handler.ServeHTTP(rec, req)
+		})
+
+		It("should return 503 Service Unavailable", func() {
+			Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+		})
+	})
 })

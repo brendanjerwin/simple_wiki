@@ -293,6 +293,48 @@ var _ = Describe("OutboundClient", func() {
 				Expect(typed.Message).To(Equal("model crashed"))
 			})
 		})
+
+		When("every connect attempt times out before headers arrive while parent context is still alive", func() {
+			var (
+				hits    atomic.Int32
+				release chan struct{}
+				runErr  error
+			)
+
+			BeforeEach(func() {
+				hits.Store(0)
+				release = make(chan struct{})
+				srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					hits.Add(1)
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}))
+				DeferCleanup(func() {
+					close(release)
+					srv.Close()
+				})
+
+				client := internalagui.NewOutboundClient(srv.Client()).WithConnectSchedule(internalagui.RetrySchedule{
+					AttemptTimeout:  25 * time.Millisecond,
+					OverallDeadline: 500 * time.Millisecond,
+					BaseBackoff:     5 * time.Millisecond,
+					MaxBackoff:      10 * time.Millisecond,
+					MaxAttempts:     3,
+					JitterFn:        func() float64 { return 0.5 },
+				})
+				_, runErr = client.Run(context.Background(), srv.URL+"/run", "", agui.RunAgentInput{ThreadID: "home"}, nil)
+			})
+
+			It("should retry across all configured attempts", func() {
+				Expect(hits.Load()).To(Equal(int32(3)))
+			})
+
+			It("should return an error wrapping ErrConnectTimeout", func() {
+				Expect(errors.Is(runErr, internalagui.ErrConnectTimeout)).To(BeTrue())
+			})
+		})
 	})
 
 	Describe("CheckHealth", func() {

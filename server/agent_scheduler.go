@@ -40,11 +40,13 @@ const logFieldPage = "page"
 // id current. LoadAll is called once at startup; Refresh(page) is called from
 // the save-hook to react to user edits.
 type AgentScheduler struct {
-	store       *AgentScheduleStore
-	dispatcher  agentTurnDispatcher
-	index       AgentScheduleQueryer
-	cron        CronRegistrar
-	hardTimeout time.Duration
+	store            *AgentScheduleStore
+	runner           ScheduledTurnRunner
+	chatContextStore fallbackSummaryWriter
+	tracker          *ScheduledTurnTracker
+	index            AgentScheduleQueryer
+	cron             CronRegistrar
+	hardTimeout      time.Duration
 
 	mu      sync.Mutex
 	entries map[scheduleKey]int
@@ -56,15 +58,27 @@ type scheduleKey struct {
 }
 
 // NewAgentScheduler constructs an AgentScheduler.
-func NewAgentScheduler(store *AgentScheduleStore, dispatcher agentTurnDispatcher, index AgentScheduleQueryer, cronReg CronRegistrar, hardTimeout time.Duration) *AgentScheduler {
+func NewAgentScheduler(store *AgentScheduleStore, runner ScheduledTurnRunner, index AgentScheduleQueryer, cronReg CronRegistrar, hardTimeout time.Duration) *AgentScheduler {
 	return &AgentScheduler{
 		store:       store,
-		dispatcher:  dispatcher,
+		runner:      runner,
 		index:       index,
 		cron:        cronReg,
 		hardTimeout: hardTimeout,
 		entries:     map[scheduleKey]int{},
 	}
+}
+
+// WithChatContextStore wires a fallback summary writer into scheduled turn jobs.
+func (s *AgentScheduler) WithChatContextStore(store fallbackSummaryWriter) *AgentScheduler {
+	s.chatContextStore = store
+	return s
+}
+
+// WithShutdownTracker wires a shutdown tracker into scheduled turn jobs.
+func (s *AgentScheduler) WithShutdownTracker(tracker *ScheduledTurnTracker) *AgentScheduler {
+	s.tracker = tracker
+	return s
 }
 
 // LoadAll enumerates every page that has agent.schedules and registers each
@@ -191,7 +205,9 @@ func (s *AgentScheduler) newJob(page string, sc *apiv1.AgentSchedule) CronJob {
 	if sc.GetTimeoutSeconds() > 0 {
 		timeout = time.Duration(sc.GetTimeoutSeconds()) * time.Second
 	}
-	return NewAgentTurnJob(s.store, s.dispatcher, page, sc.GetId(), timeout)
+	return NewAgentTurnJob(s.store, s.runner, page, sc.GetId(), timeout).
+		WithChatContextStore(s.chatContextStore).
+		WithShutdownTracker(s.tracker)
 }
 
 // isValidCron returns true if expr parses as a 6-field (with seconds) cron.

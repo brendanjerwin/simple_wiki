@@ -208,3 +208,44 @@ var _ = Describe("selfUpdate end-to-end", func() {
 		Expect(string(body)).To(Equal("new-binary"))
 	})
 })
+
+var _ = Describe("serverVersionMismatch", func() {
+	var (
+		server      *httptest.Server
+		savedCommit string
+		result      bool
+	)
+
+	BeforeEach(func() {
+		savedCommit = commit
+	})
+
+	AfterEach(func() {
+		commit = savedCommit
+		if server != nil {
+			server.Close()
+			server = nil
+		}
+	})
+
+	It("should detect matching, differing, dev, and unreachable commits", func() {
+		commit = "abc123def456abc123def456"
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"commit":"abc123def456abc123def456"}`))
+		}))
+		result = serverVersionMismatch(server.URL)
+		Expect(result).To(BeFalse())
+		server.Close()
+
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"commit":"ffffffffffffffffffffffff"}`))
+		}))
+		Expect(serverVersionMismatch(server.URL)).To(BeTrue())
+
+		commit = "dev"
+		Expect(serverVersionMismatch(server.URL)).To(BeFalse())
+
+		commit = "abc123def456abc123def456"
+		Expect(serverVersionMismatch("http://127.0.0.1:0")).To(BeFalse())
+	})
+})

@@ -18,7 +18,7 @@ var _ = Describe("AgentScheduleRefreshJob", func() {
 		store     *server.AgentScheduleStore
 		idx       *fakeFrontmatterIndex
 		cronReg   *fakeCronRegistrar
-		dispatch  *fakeDispatcher
+		runner    *fakeScheduledTurnRunner
 		scheduler *server.AgentScheduler
 	)
 
@@ -27,8 +27,8 @@ var _ = Describe("AgentScheduleRefreshJob", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
-		scheduler = server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+		runner = &fakeScheduledTurnRunner{}
+		scheduler = server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 	})
 
 	Describe("GetName", func() {

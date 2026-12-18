@@ -15,6 +15,7 @@ import (
 	"github.com/brendanjerwin/simple_wiki/wikipage"
 	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -28,6 +29,7 @@ const (
 	minSemanticOverfetchGroups      = 20
 	maxSemanticOverfetchGroups      = 100
 	maxPushedFilterPageIDs          = 500
+	slowSemanticSearchWarningMs     = int64(1500)
 )
 
 // SemanticSearcher is the contract SearchService.SemanticSearch uses to query
@@ -125,18 +127,36 @@ func (s *Server) SemanticSearch(ctx context.Context, req *apiv1.SemanticSearchRe
 		searchOut.SearchDurationMs += refillSearchMs
 	}
 
-	span.SetAttributes(
-		attribute.Int("semantic.limit", limit),
-		attribute.Int("semantic.results_count", len(results)),
-		attribute.Bool("semantic.index_ready", searchOut.IndexReady),
-		attribute.Bool("semantic.refilled", refilled),
-	)
+	s.recordSemanticSearchTelemetry(span, limit, len(results), refilled, searchOut)
 	return &apiv1.SemanticSearchResponse{
 		Results:          results,
 		IndexReady:       searchOut.IndexReady,
 		EmbedDurationMs:  searchOut.EmbedDurationMs,
 		SearchDurationMs: searchOut.SearchDurationMs,
 	}, nil
+}
+
+func (s *Server) recordSemanticSearchTelemetry(
+	span trace.Span,
+	limit int,
+	resultsCount int,
+	refilled bool,
+	searchOut semantic.SearchResult,
+) {
+	if s.logger != nil && searchOut.SearchDurationMs >= slowSemanticSearchWarningMs {
+		s.logger.Warn(
+			"SemanticSearch slow query (search_duration_ms=%d, embed_duration_ms=%d, results=%d, refilled=%v)",
+			searchOut.SearchDurationMs, searchOut.EmbedDurationMs, resultsCount, refilled,
+		)
+	}
+	span.SetAttributes(
+		attribute.Int("semantic.limit", limit),
+		attribute.Int("semantic.results_count", resultsCount),
+		attribute.Bool("semantic.index_ready", searchOut.IndexReady),
+		attribute.Bool("semantic.refilled", refilled),
+		attribute.Int64("semantic.embed_duration_ms", searchOut.EmbedDurationMs),
+		attribute.Int64("semantic.search_duration_ms", searchOut.SearchDurationMs),
+	)
 }
 
 type semanticFilterPlan struct {

@@ -16,8 +16,6 @@ import (
 	"github.com/brendanjerwin/simple_wiki/internal/connectors/engine"
 	"github.com/brendanjerwin/simple_wiki/internal/connectors/googlekeep"
 	"github.com/brendanjerwin/simple_wiki/internal/connectors/googletasks"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatattachment"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/pkg/jobs"
 	"github.com/brendanjerwin/simple_wiki/server/checklistmutator"
 	"github.com/brendanjerwin/simple_wiki/server/mapmutator"
@@ -38,60 +36,15 @@ const (
 	failedToWriteFrontmatterErrFmt = "failed to write frontmatter: %v"
 	failedToWriteMarkdownErrFmt    = "failed to write markdown: %v"
 	pageNameRequiredErr            = "page is required"
+	errPageRequired                = pageNameRequiredErr
 	maxUniqueIdentifierAttempts    = 1000
 	invalidTemplateErrFmt          = "invalid template in page content: %v"
 )
-
-// ChatBufferManager defines the interface for managing chat message buffers.
-type ChatBufferManager interface {
-	AddUserMessage(page, content, senderName string) (string, error)
-	AddAssistantMessage(page, content, replyToID, agentID, agentDisplayName string) (string, error)
-	NotifyAgentChanged(page, agentID, agentDisplayName, switchedBy string)
-	NotifyAgentAttached(page, agentID, agentDisplayName string)
-	EffectiveAgent(page string) (agentID, agentDisplayName string)
-	EditMessage(messageID, newContent string, streaming bool) error
-	AddReaction(messageID, emoji, reactor string) error
-	ClearPage(page string)
-	GetMessages(page string) []*chatbuffer.Message
-	SubscribeToPage(page string) (<-chan chatbuffer.Event, func())
-	SubscribeToPageWithReplay(page string) ([]*chatbuffer.Message, <-chan chatbuffer.Event, func())
-	SubscribeToPageChannel(page string) (<-chan *chatbuffer.Message, func())
-	SubscribeToPageChannelWithReplay(page string) ([]*chatbuffer.Message, <-chan *chatbuffer.Message, func())
-	HasPageChannelSubscriber(page string) bool
-	RequestInstance(page string)
-	SubscribeToInstanceRequests() (<-chan string, func())
-	HasInstanceRequestSubscribers() bool
-	IsInstanceRequested(page string) bool
-	NotifyToolCall(page string, toolCall chatbuffer.ToolCallEvent)
-	NotifyPlan(page string, plan chatbuffer.PlanEvent)
-	NotifyInjectedMemories(page string, event chatbuffer.InjectedMemoriesEvent)
-	NotifyBackgroundTask(page string, bgTask chatbuffer.BackgroundTaskEvent)
-	NotifyTurnStatus(page string, active bool)
-	CancelPage(page string) bool
-	SubscribeToCancellation(page string) (<-chan struct{}, func())
-	RequestPermission(ctx context.Context, page, requestID, title, description string, options []chatbuffer.PermissionOption) string
-	RespondToPermission(requestID, selectedOptionID string)
-	GetPendingPermissionsForPage(page string) []*chatbuffer.PermissionRequestEvent
-}
-
-// ChatAttachmentRetriever can retrieve a chat attachment by ID.
-// It is a subset of chatattachment.AttachmentStore used by GetChatAttachment.
-type ChatAttachmentRetriever interface {
-	Get(id string) (*chatattachment.Attachment, error)
-}
 
 // BuildInfo contains version and build metadata for the server.
 type BuildInfo struct {
 	Commit    string
 	BuildTime time.Time
-}
-
-// ScheduledTurnDispatcher abstracts the server-side scheduled-turn bridge so
-// the gRPC layer does not depend on the concrete server package
-// implementation.
-type ScheduledTurnDispatcher interface {
-	Subscribe() (<-chan *apiv1.ScheduledTurnRequest, func())
-	Complete(req *apiv1.CompleteScheduledTurnRequest) error
 }
 
 // AgentScheduleStore is the contract the AgentMetadataService handlers use to
@@ -128,8 +81,6 @@ type Server struct {
 	apiv1.UnimplementedInventoryManagementServiceServer
 	apiv1.UnimplementedPageImportServiceServer
 	apiv1.UnimplementedFileStorageServiceServer
-	apiv1.UnimplementedChatServiceServer
-	apiv1.UnimplementedScheduledTurnServiceServer
 	apiv1.UnimplementedAgentMetadataServiceServer
 	apiv1.UnimplementedChecklistServiceServer
 	apiv1.UnimplementedMapServiceServer
@@ -149,12 +100,9 @@ type Server struct {
 	templateExecutor         wikipage.TemplateExecutor
 	frontmatterIndexQueryer  wikipage.IQueryFrontmatterIndex
 	fileStorer               filestore.FileStorer
-	chatBufferManager        ChatBufferManager
 	pageOpener               wikipage.PageOpener
-	scheduledTurnDispatcher  ScheduledTurnDispatcher
 	agentScheduleStore       AgentScheduleStore
 	agentTurnMaxTimeout      time.Duration
-	ToolCallPromoter         *ToolCallPromotion
 	agentChatContextStore    AgentChatContextStore
 	checklistMutator         *checklistmutator.Mutator
 	mapMutator               *mapmutator.Mutator
@@ -178,11 +126,10 @@ type Server struct {
 	agentInventory          AgentInventory
 	agentPageBindingStore   AgentPageBindingStore
 	chatAgentChangeNotifier ChatAgentChangeNotifier
-	chatAttachmentStore     ChatAttachmentRetriever
 }
 
 // NewServer creates a new gRPC server with the given dependencies.
-// Required dependencies: pageReaderMutator, bleveIndexQueryer, frontmatterIndexQueryer, logger, chatBufferManager, pageOpener.
+// Required dependencies: pageReaderMutator, bleveIndexQueryer, frontmatterIndexQueryer, logger, pageOpener.
 // Optional dependencies can be set via WithJobQueueCoordinator, WithMarkdownRenderer, WithTemplateExecutor, WithFileStorer.
 func NewServer(
 	buildInfo BuildInfo,
@@ -190,7 +137,6 @@ func NewServer(
 	bleveIndexQueryer bleve.BleveIndexQueryer,
 	frontmatterIndexQueryer wikipage.IQueryFrontmatterIndex,
 	logger *lumber.ConsoleLogger,
-	chatBufferManager ChatBufferManager,
 	pageOpener wikipage.PageOpener,
 ) (*Server, error) {
 	if pageReaderMutator == nil {
@@ -205,9 +151,6 @@ func NewServer(
 	if logger == nil {
 		return nil, errors.New("logger is required")
 	}
-	if chatBufferManager == nil {
-		return nil, errors.New("chatBufferManager is required")
-	}
 	if pageOpener == nil {
 		return nil, errors.New("pageOpener is required")
 	}
@@ -218,9 +161,7 @@ func NewServer(
 		bleveIndexQueryer:       bleveIndexQueryer,
 		frontmatterIndexQueryer: frontmatterIndexQueryer,
 		logger:                  logger,
-		chatBufferManager:       chatBufferManager,
 		pageOpener:              pageOpener,
-		ToolCallPromoter:        NewToolCallPromotion(),
 	}, nil
 }
 
@@ -245,12 +186,6 @@ func (s *Server) WithTemplateExecutor(e wikipage.TemplateExecutor) *Server {
 // WithFileStorer sets the optional file storer and returns the server for chaining.
 func (s *Server) WithFileStorer(fs filestore.FileStorer) *Server {
 	s.fileStorer = fs
-	return s
-}
-
-// WithScheduledTurnDispatcher sets the optional scheduled-turn dispatcher.
-func (s *Server) WithScheduledTurnDispatcher(d ScheduledTurnDispatcher) *Server {
-	s.scheduledTurnDispatcher = d
 	return s
 }
 
@@ -306,16 +241,9 @@ func (s *Server) WithAgentPageBindingStore(store AgentPageBindingStore) *Server 
 }
 
 // WithChatAgentChangeNotifier sets the sink that records agent-binding
-// switches into the page's chat buffer (ChatAgentChanged events).
+// switches into the page's AG-UI room (CUSTOM agent_changed events).
 func (s *Server) WithChatAgentChangeNotifier(notifier ChatAgentChangeNotifier) *Server {
 	s.chatAgentChangeNotifier = notifier
-	return s
-}
-
-// WithChatAttachmentStore sets the attachment store used by GetChatAttachment.
-// When unset, GetChatAttachment returns Unavailable.
-func (s *Server) WithChatAttachmentStore(store ChatAttachmentRetriever) *Server {
-	s.chatAttachmentStore = store
 	return s
 }
 
@@ -485,8 +413,6 @@ func (s *Server) RegisterWithServer(registrar grpc.ServiceRegistrar) {
 	apiv1.RegisterInventoryManagementServiceServer(registrar, s)
 	apiv1.RegisterPageImportServiceServer(registrar, s)
 	apiv1.RegisterFileStorageServiceServer(registrar, s)
-	apiv1.RegisterChatServiceServer(registrar, s)
-	apiv1.RegisterScheduledTurnServiceServer(registrar, s)
 	apiv1.RegisterAgentMetadataServiceServer(registrar, s)
 	apiv1.RegisterChecklistServiceServer(registrar, s)
 	apiv1.RegisterMapServiceServer(registrar, s)
@@ -575,4 +501,17 @@ func (s *Server) LoggingInterceptor() grpc.UnaryServerInterceptor {
 
 		return resp, err
 	}
+}
+
+// identityName extracts the caller's stable identity name from auth context
+// (Tailscale LoginName, falling back to DisplayName; empty when anonymous).
+func (*Server) identityName(ctx context.Context) string {
+	identity := tailscale.IdentityFromContext(ctx)
+	if identity == nil {
+		return ""
+	}
+	if name := identity.LoginName(); name != "" {
+		return name
+	}
+	return identity.DisplayName()
 }

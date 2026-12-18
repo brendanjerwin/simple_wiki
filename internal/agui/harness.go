@@ -50,6 +50,28 @@ type AttachmentGetter interface {
 	Get(id string) (*chatattachment.Attachment, error)
 }
 
+// ChatContextReader reads persisted agent.chat_context for a page.
+type ChatContextReader interface {
+	Read(page string) (*apiv1.ChatContext, error)
+}
+
+func chatContextToSnapshot(chatCtx *apiv1.ChatContext) map[string]any {
+	out := make(map[string]any)
+	if chatCtx.LastConversationSummary != "" {
+		out["last_conversation_summary"] = chatCtx.LastConversationSummary
+	}
+	if len(chatCtx.UserGoals) > 0 {
+		out["user_goals"] = chatCtx.UserGoals
+	}
+	if len(chatCtx.PendingItems) > 0 {
+		out["pending_items"] = chatCtx.PendingItems
+	}
+	if chatCtx.KeyContext != "" {
+		out["key_context"] = chatCtx.KeyContext
+	}
+	return out
+}
+
 // InjectedMemoryChunk is one ranked wiki chunk inserted into a turn before inference.
 type InjectedMemoryChunk struct {
 	Rank         int      `json:"rank"`

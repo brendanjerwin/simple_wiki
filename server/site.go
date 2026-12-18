@@ -91,7 +91,8 @@ type Site struct {
 	// remote agents; loaded by bootstrap into AgentRegistry (issue #1276).
 	AgentConfigPath          string
 	AgentScheduler           *AgentScheduler
-	ScheduledTurnDispatcher  *ScheduledTurnDispatcher
+	ScheduledTurnRunner      *DelegatingScheduledTurnRunner
+	ScheduledTurnTracker     *ScheduledTurnTracker
 	AgentScheduleConcurrency int
 
 	// SkipBackgroundJobs, when true, prevents InitializeIndexing from
@@ -351,11 +352,28 @@ func (s *Site) InitializeAgentScheduling() {
 	}
 	s.AgentScheduler = NewAgentScheduler(
 		s.AgentScheduleStore,
-		s.ScheduledTurnDispatcher,
+		s.ScheduledTurnRunner,
 		s.FrontmatterIndexQueryer,
 		s.CronScheduler,
 		s.AgentTurnHardTimeout,
-	)
+	).WithChatContextStore(s.AgentChatContextStore).WithShutdownTracker(s.ScheduledTurnTracker)
+}
+
+// SetScheduledTurnRunner installs the AG-UI ScheduledTurnRunner wired by bootstrap.
+func (s *Site) SetScheduledTurnRunner(runner ScheduledTurnRunner) {
+	if s.ScheduledTurnRunner == nil {
+		s.ScheduledTurnRunner = &DelegatingScheduledTurnRunner{}
+	}
+	s.ScheduledTurnRunner.Set(runner)
+}
+
+// CancelScheduledTurns cancels all in-flight scheduled turns on process shutdown
+// so each job transitions cleanly to SCHEDULE_STATUS_INTERRUPTED.
+func (s *Site) CancelScheduledTurns(reason string) int {
+	if s.ScheduledTurnTracker == nil {
+		return 0
+	}
+	return s.ScheduledTurnTracker.CancelAll(reason)
 }
 
 // OnFrontmatterReady registers a callback invoked once initial frontmatter indexing completes.
@@ -473,7 +491,8 @@ func (s *Site) initIndexesAndCoordinators() error {
 	// Queue pre-registration and AgentScheduler construction are deferred to
 	// InitializeAgentScheduling so they pick up CLI-supplied concurrency and
 	// hard-timeout values.
-	s.ScheduledTurnDispatcher = NewScheduledTurnDispatcher()
+	s.ScheduledTurnRunner = &DelegatingScheduledTurnRunner{}
+	s.ScheduledTurnTracker = NewScheduledTurnTracker()
 	s.AgentScheduleStore = NewAgentScheduleStore(s)
 	s.AgentChatContextStore = NewAgentChatContextStore(s)
 	s.AgentScheduleStore.SetBackgroundActivitySink(s.AgentChatContextStore)

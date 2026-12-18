@@ -18,7 +18,6 @@ import (
 	apiv1 "github.com/brendanjerwin/simple_wiki/gen/go/api/v1"
 	"github.com/brendanjerwin/simple_wiki/index/bleve"
 	"github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/pkg/jobs"
 	"github.com/brendanjerwin/simple_wiki/tailscale"
 	"github.com/brendanjerwin/simple_wiki/wikipage"
@@ -595,137 +594,6 @@ func (noOpBleveIndexQueryer) QueryWithTags(string, []string, []string) ([]bleve.
 	return nil, nil
 }
 
-// noopUnsubscribe is a no-op unsubscribe function returned by mock subscription methods.
-func noopUnsubscribe() {
-	// No-op — intentionally empty test stub.
-}
-
-// noOpChatBufferManager is a minimal mock for tests that don't need chat functionality.
-type noOpChatBufferManager struct{}
-
-func (noOpChatBufferManager) AddUserMessage(string, string, string) (string, error) {
-	return "", nil
-}
-
-func (noOpChatBufferManager) AddAssistantMessage(string, string, string, string, string) (string, error) {
-	return "", nil
-}
-
-func (noOpChatBufferManager) NotifyAgentChanged(string, string, string, string) {}
-
-func (noOpChatBufferManager) NotifyAgentAttached(string, string, string) {}
-
-func (noOpChatBufferManager) EffectiveAgent(string) (agentID string, displayName string) {
-	return "", ""
-}
-
-func (noOpChatBufferManager) EditMessage(string, string, bool) error {
-	return nil
-}
-
-func (noOpChatBufferManager) AddReaction(string, string, string) error {
-	return nil
-}
-
-func (noOpChatBufferManager) ClearPage(string) {
-	// no-op: satisfies interface; this implementation ignores chat clear requests
-}
-
-func (noOpChatBufferManager) GetMessages(string) []*chatbuffer.Message {
-	return nil
-}
-
-func (noOpChatBufferManager) SubscribeToPage(string) (<-chan chatbuffer.Event, func()) {
-	ch := make(chan chatbuffer.Event)
-	close(ch)
-	return ch, noopUnsubscribe
-}
-
-func (noOpChatBufferManager) SubscribeToPageWithReplay(string) ([]*chatbuffer.Message, <-chan chatbuffer.Event, func()) {
-	ch := make(chan chatbuffer.Event)
-	close(ch)
-	return nil, ch, noopUnsubscribe
-}
-
-func (noOpChatBufferManager) SubscribeToPageChannelWithReplay(string) ([]*chatbuffer.Message, <-chan *chatbuffer.Message, func()) {
-	ch := make(chan *chatbuffer.Message)
-	close(ch)
-	return nil, ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) SubscribeToPageChannel(string) (<-chan *chatbuffer.Message, func()) {
-	ch := make(chan *chatbuffer.Message)
-	close(ch)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) HasPageChannelSubscriber(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) RequestInstance(string) {
-	// no-op: satisfies interface; this implementation ignores instance requests
-}
-
-func (noOpChatBufferManager) SubscribeToInstanceRequests() (<-chan string, func()) {
-	ch := make(chan string)
-	close(ch)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from a closed channel
-	}
-}
-
-func (noOpChatBufferManager) HasInstanceRequestSubscribers() bool {
-	return false
-}
-
-func (noOpChatBufferManager) IsInstanceRequested(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) NotifyToolCall(string, chatbuffer.ToolCallEvent) {
-	// no-op: satisfies interface; this implementation ignores tool call notifications
-}
-
-func (noOpChatBufferManager) NotifyBackgroundTask(string, chatbuffer.BackgroundTaskEvent) {
-	// no-op: satisfies interface
-}
-
-func (noOpChatBufferManager) NotifyPlan(string, chatbuffer.PlanEvent) {
-	// no-op: satisfies interface; this implementation ignores plan notifications
-}
-
-func (noOpChatBufferManager) NotifyInjectedMemories(string, chatbuffer.InjectedMemoriesEvent) {
-	// no-op: satisfies interface; this implementation ignores injected memories notifications
-}
-
-func (noOpChatBufferManager) NotifyTurnStatus(string, bool) {
-	// no-op: satisfies interface; this implementation ignores turn status
-}
-
-func (noOpChatBufferManager) CancelPage(string) bool {
-	return false
-}
-
-func (noOpChatBufferManager) SubscribeToCancellation(string) (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
-	return ch, func() {
-		// no-op: nothing to unsubscribe from this mock cancellation channel
-	}
-}
-
-func (noOpChatBufferManager) EmitPermissionRequest(string, *chatbuffer.PermissionRequestEvent) {
-	// no-op: satisfies interface; this implementation ignores permission request emissions
-}
-
-func (noOpChatBufferManager) RespondToPermission(string, string) {
-	// no-op: satisfies interface; this implementation ignores permission responses
-}
-
 // noOpPageReaderMutator is a minimal mock for tests that don't need page operations.
 type noOpPageReaderMutator struct{}
 
@@ -792,7 +660,6 @@ func mustNewServerFull(
 		bleveIndexQueryer,
 		frontmatterIndexQueryer,
 		lumber.NewConsoleLogger(lumber.WARN),
-		noOpChatBufferManager{},
 		pageOpener,
 	)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "mustNewServerFull failed")
@@ -824,7 +691,6 @@ func mustNewServerWithLogger(
 		noOpBleveIndexQueryer{},
 		noOpFrontmatterIndexQueryer{},
 		logger,
-		noOpChatBufferManager{},
 		noOpPageOpener{},
 	)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "mustNewServerWithLogger failed")
@@ -2120,7 +1986,6 @@ var _ = Describe("Server", func() {
 					noOpBleveIndexQueryer{},
 					noOpFrontmatterIndexQueryer{},
 					nil, // logger is nil - this should cause an error
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 			})
@@ -5149,7 +5014,6 @@ var _ = Describe("Server", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -5468,7 +5332,6 @@ var _ = Describe("Server", func() {
 					noOpBleveIndexQueryer{},
 					mockFrontmatterIndexQueryer,
 					lumber.NewConsoleLogger(lumber.WARN),
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 				Expect(innerErr).NotTo(HaveOccurred())
@@ -5590,7 +5453,6 @@ var _ = Describe("Server", func() {
 					noOpBleveIndexQueryer{},
 					mockFrontmatterIndexQueryer,
 					lumber.NewConsoleLogger(lumber.WARN),
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 				Expect(innerErr).NotTo(HaveOccurred())
@@ -5660,7 +5522,6 @@ var _ = Describe("Server", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -5706,7 +5567,6 @@ var _ = Describe("Server", func() {
 					noOpBleveIndexQueryer{},
 					mockFrontmatterIndexQueryer,
 					lumber.NewConsoleLogger(lumber.WARN),
-					noOpChatBufferManager{},
 					noOpPageOpener{},
 				)
 				Expect(serverErr).NotTo(HaveOccurred())
@@ -6595,7 +6455,6 @@ var _ = Describe("Server", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(serverErr).NotTo(HaveOccurred())
@@ -6751,7 +6610,6 @@ var _ = Describe("Server", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(err).NotTo(HaveOccurred())
@@ -7066,7 +6924,6 @@ var _ = Describe("Server", func() {
 				noOpBleveIndexQueryer{},
 				mockFrontmatterIndexQueryer,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 			Expect(err).NotTo(HaveOccurred())
@@ -8433,7 +8290,6 @@ var _ = Describe("NewServer", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 		})
@@ -8453,7 +8309,6 @@ var _ = Describe("NewServer", func() {
 				nil,
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 		})
@@ -8473,7 +8328,6 @@ var _ = Describe("NewServer", func() {
 				noOpBleveIndexQueryer{},
 				nil,
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 		})
@@ -8493,33 +8347,12 @@ var _ = Describe("NewServer", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				nil,
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 		})
 
 		It("should return an error", func() {
 			Expect(err).To(MatchError("logger is required"))
-		})
-	})
-
-	When("chatBufferManager is nil", func() {
-		var err error
-
-		BeforeEach(func() {
-			_, err = v1.NewServer(
-				buildInfo,
-				noOpPageReaderMutator{},
-				noOpBleveIndexQueryer{},
-				noOpFrontmatterIndexQueryer{},
-				lumber.NewConsoleLogger(lumber.WARN),
-				nil,
-				noOpPageOpener{},
-			)
-		})
-
-		It("should return an error", func() {
-			Expect(err).To(MatchError("chatBufferManager is required"))
 		})
 	})
 
@@ -8533,7 +8366,6 @@ var _ = Describe("NewServer", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				nil,
 			)
 		})
@@ -8556,7 +8388,6 @@ var _ = Describe("NewServer", func() {
 				noOpBleveIndexQueryer{},
 				noOpFrontmatterIndexQueryer{},
 				lumber.NewConsoleLogger(lumber.WARN),
-				noOpChatBufferManager{},
 				noOpPageOpener{},
 			)
 		})
@@ -8586,7 +8417,6 @@ var _ = Describe("Server builder methods", func() {
 			noOpBleveIndexQueryer{},
 			noOpFrontmatterIndexQueryer{},
 			lumber.NewConsoleLogger(lumber.WARN),
-			noOpChatBufferManager{},
 			noOpPageOpener{},
 		)
 		Expect(err).NotTo(HaveOccurred())
@@ -9088,11 +8918,3 @@ var _ = Describe("makeReportJobCallback", func() {
 		})
 	})
 })
-
-func (noOpChatBufferManager) RequestPermission(_ context.Context, _, _, _, _ string, _ []chatbuffer.PermissionOption) string {
-	return ""
-}
-
-func (noOpChatBufferManager) GetPendingPermissionsForPage(string) []*chatbuffer.PermissionRequestEvent {
-	return nil
-}

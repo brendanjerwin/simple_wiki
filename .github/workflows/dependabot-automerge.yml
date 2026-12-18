@@ -46,6 +46,31 @@ name: Dependabot Auto-Merge
 # the required checks itself before arming auto-merge, never relying on
 # the ruleset (which enforces nothing for this actor).
 
+# SETTINGS DEPENDENCY — measured 2026-12-15, keep this true or the pipeline dies
+#
+# The classic branch protection on `main` must never require the SonarCloud
+# app-level context "SonarCloud Code Analysis" (app id 12526). Dependabot PRs
+# never produce it: the scan in sonarcloud.yml is author-guarded to skip
+# dependabot (issue #1189), and only a real scan makes the SonarCloud app post
+# that context. While it was required, every otherwise-green Dependabot PR sat
+# BLOCKED forever — #1673 was the proof, with a rollup holding every other
+# required context and every job green. It was dropped from the classic
+# required list on 2026-12-15, leaving 8 contexts and `strict: true` intact.
+#
+# What still gates this path: the `main` ruleset's code_quality rule and its
+# `sonarcloud` job context (the workflow job, which succeeds cleanly on
+# Dependabot PRs, not the app-level context that never reports). That ruleset
+# also grants the Dependabot integration (app id 29110) a pull_request bypass,
+# so for these PRs the classic required-check list plus the gate assertion in
+# the job below are the effective enforcement.
+#
+# Strict up-to-date holds on both mechanisms and neither has a merge queue, so
+# GitHub auto-merge cannot refresh a head branch: armed PRs flip to BEHIND
+# whenever `main` advances. Dependabot's own `rebase-strategy: auto` usually
+# heals that (#1655 and #1657 self-rebased and merged unattended on
+# 2026-12-15). dependabot-branch-update.yml is the fallback for when that
+# rebase lags or is disabled; do not delete it while auto-merge is armed.
+
 on:
  pull_request_target:
   types: [opened, synchronize]

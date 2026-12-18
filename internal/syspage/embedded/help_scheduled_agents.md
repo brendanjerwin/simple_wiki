@@ -9,7 +9,7 @@ system = true
 
 # Scheduled Agents
 
-Pages can declare cron-driven background AI agent tasks in their frontmatter. The wiki server fires them on schedule, runs them in headless one-shot agent instances on the pool, and records what they did so future interactive chats on the same page see the history.
+Pages can declare cron-driven background AI agent tasks in their frontmatter. The wiki server fires them on schedule, runs them over standard AG-UI 1.0 (`POST /run`, `threadId: "scheduled-<page>-<scheduleId>"`) against the page's bound or default agent (either local `wiki-cli acp-adapter` or a remote AG-UI host), and records what they did so future interactive chats on the same page see the history.
 
 > [!NOTE]
 > The `agent.*` top-level frontmatter namespace is **reserved**. Generic frontmatter tools (`MergeFrontmatter`, `ReplaceFrontmatter`, `RemoveKeyAtPath`) reject writes touching it. All schedule and chat-context mutations go through `api_v1_AgentMetadataService_*`.
@@ -44,7 +44,7 @@ The wiki validates both the cron expression and (when set) the IANA timezone at 
 | `id` | Stable identifier, unique within the page. Required. |
 | `cron` | 6-field expression `sec min hr dom mon dow` (5-field also accepted). |
 | `prompt` | The user prompt the headless agent receives. |
-| `max_turns` | Cancel the turn after this many agent message chunks. Default 20. |
+| `max_turns` | Cancel the turn after this many assistant turns (`TEXT_MESSAGE_START`, or `TOOL_CALL_START` when tool calls precede text). Default 20. |
 | `enabled` | When `false`, the schedule is persisted but not registered with cron. |
 | `timezone` | Optional IANA timezone name. Empty/unset means UTC. |
 | `allowed_tools` | Optional per-schedule permission allowlist for tool calls that trigger `RequestPermission`. Empty/unset denies all permission requests. |
@@ -64,7 +64,7 @@ The wiki-managed status fields (`last_run`, `last_status`, `last_error_message`,
 
 Cron expressions are interpreted in the IANA timezone named by the schedule's `timezone` field. **If `timezone` is empty or unset, the cron expression is interpreted in `UTC`** — the default was chosen to remove timezone ambiguity from the contract; users who want local time set `timezone` explicitly.
 
-Invalid IANA names are rejected at write time with `InvalidArgument`. The wiki prepends `CRON_TZ=<timezone>` to the cron expression when registering with `robfig/cron`, so a `timezone` change takes effect on the next page save (or pool restart).
+Invalid IANA names are rejected at write time with `InvalidArgument`. The wiki prepends `CRON_TZ=<timezone>` to the cron expression when registering with `robfig/cron`, so a `timezone` change takes effect on the next page save (or server restart).
 
 ## Status lifecycle
 
@@ -81,7 +81,7 @@ WARN ─────────┤            └─→ INTERRUPTED ───�
 INTERRUPTED ──┘
 ```
 
-`RUNNING → RUNNING` is illegal — if a previous fire is still in flight, the next cron fire is **skipped** rather than dispatched. A stuck `RUNNING` (e.g. the pool process died before recording a terminal status) is reclaimed automatically: once the schedule has been in `RUNNING` longer than the reclaim threshold (twice the hard timeout, so 20 minutes by default), the next cron fire records `TIMEOUT` for the zombie run — closing its background-activity entry — and then dispatches a fresh turn as normal.
+`RUNNING → RUNNING` is illegal — if a previous fire is still in flight, the next cron fire is **skipped** rather than dispatched. A stuck `RUNNING` (e.g. the server process crashed before recording a terminal status) is reclaimed automatically: once the schedule has been in `RUNNING` longer than the reclaim threshold (twice the hard timeout, so 20 minutes by default), the next cron fire records `TIMEOUT` for the zombie run — closing its background-activity entry — and then dispatches a fresh turn as normal.
 
 `WARN` is a terminal status for work that may have completed but did not produce the required audit record, usually because the scheduled agent finished without a background activity summary or the audit write failed.
 
@@ -89,9 +89,9 @@ INTERRUPTED ──┘
 
 `TIMEOUT` vs `MAX_TURNS` — two distinct outcomes that both look like "the turn stopped early":
 
-- **`TIMEOUT`** — the server-side hard timeout (default 10 min) elapsed before the pool reported a terminal status. The pool process may still be running; work often lands eventually. `last_duration_seconds` is capped at the hard timeout, not the real run time. Response: keep waiting — follow the workarounds in [[help-heartbeat]] and the SKILL notes.
+- **`TIMEOUT`** — the server-side hard timeout (default 10 min) elapsed before the AG-UI run finished, cancelling the outbound HTTP request. `last_duration_seconds` is capped at the hard timeout.
 
-- **`MAX_TURNS`** — the pool actively cancelled the turn because it hit the per-schedule `max_turns` budget. The agent is definitively stopped. `last_duration_seconds` reflects the actual observed run time. `last_error_message` contains the counted-unit total and duration. **The unit is streamed agent chunks, not conversational turns:** the pi ACP client does not populate `messageId` on `AgentMessageChunk`, so the `ToolCall` fallback stays active and every streamed text/thinking delta consumes one unit. Measured on the `ai_assistant` heartbeat: ~10.7 chunks per assistant message, so a budget of 750 is roughly 70 real assistant messages. Size budgets in chunks accordingly (see [#1493](https://github.com/brendanjerwin/simple_wiki/issues/1493)). Response: the run is dead; schedule a recovery run or raise the chunk budget.
+- **`MAX_TURNS`** — the wiki cancelled the AG-UI run because it hit the per-schedule `max_turns` budget (`TEXT_MESSAGE_START`, or `TOOL_CALL_START` when tool calls precede text). The agent is definitively stopped. `last_duration_seconds` reflects the actual observed run time, and `last_error_message` includes the observed message/tool/chunk counts and duration. Response: schedule a recovery run or raise `max_turns`.
 
 ## Background activity log
 
@@ -164,7 +164,7 @@ The command reads `AgentMetadataService/ListSchedules` and fails when the schedu
 ## Operational notes
 
 - Concurrency is shared across all schedules: by default 2 turns can run simultaneously across the whole wiki (`--agent-schedule-concurrency`). Backlog capacity is 256 (`--agent-schedule-queue-capacity`).
-- Wall-clock hard timeout defaults to 10m and is configurable with `--agent-turn-hard-timeout`; when it elapses the wiki records `SCHEDULE_STATUS_TIMEOUT` for that run. If the pool later reports that the run was cancelled by `max_turns`, the wiki overrides the provisional `TIMEOUT` with `SCHEDULE_STATUS_MAX_TURNS` and the actual duration (within a 4× hard-timeout window). To give a specific schedule a longer (or shorter) budget, set `timeout_seconds` on the schedule via `UpsertSchedule`; `0` inherits the server default. The server enforces a ceiling (`--agent-turn-max-timeout`, default 60m) so long-timeout schedules cannot block the reclaim window indefinitely.
+- Wall-clock hard timeout defaults to 10m and is configurable with `--agent-turn-hard-timeout`; when it elapses the wiki cancels the outbound AG-UI request and records `SCHEDULE_STATUS_TIMEOUT` for that run. To give a specific schedule a longer (or shorter) budget, set `timeout_seconds` on the schedule via `UpsertSchedule`; `0` inherits the server default. The server enforces a ceiling (`--agent-turn-max-timeout`, default 60m) so long-timeout schedules cannot block the reclaim window indefinitely.
 - Zombie reclaim threshold is twice the hard timeout (20m by default). A schedule stuck in `RUNNING` longer than this is automatically reclaimed on the next cron fire: the wiki records `TIMEOUT` for the zombie run and dispatches a fresh one.
-- The pool spawns a new short-lived ACP agent per fire, in a unique systemd unit. Per-turn journal logs are available there.
-- If the pool is not running when a cron fires, dispatch is retried with exponential backoff (1 s, 2 s, 4 s, then every 5 s) for up to 90 seconds — the same `request_id` is reused on every attempt, so a subscriber that connects mid-retry cannot create a duplicate turn. Only if no subscriber connects within that window does the schedule transition to `ERROR` with a "dispatch failed" message. Any other dispatch failure (for example a turn already in flight) is recorded immediately without retrying. Restart the pool and the next fire will proceed.
+- Scheduled turns pass `forwardedProps: {"headless": true, "ephemeral": true, "allowedTools": [...]}` to the AG-UI host: `wiki-cli acp-adapter` evaluates `allowedTools` wildcards without suspending for human approval and evicts the ephemeral ACP session immediately when the run finishes. If a remote AG-UI agent finishes without calling `AppendBackgroundActivitySummary`, the wiki automatically records a bounded fallback summary from its final assistant reply.
+- If no AG-UI agent is transiently reachable when a cron fires (e.g. during an adapter restart), the job retries with jittered exponential backoff (base 1 s, 2 s, 4 s, then 5 s) for up to 90 seconds before recording `ERROR`.

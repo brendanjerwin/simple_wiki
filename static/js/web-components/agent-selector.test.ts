@@ -2,7 +2,7 @@ import { html, fixture, expect, waitUntil } from '@open-wc/testing';
 import sinon from 'sinon';
 import { create } from '@bufbuild/protobuf';
 import { ConnectError, Code } from '@connectrpc/connect';
-import { AgentSelector, type AgentsLoadedEventDetail } from './agent-selector.js';
+import { AgentSelector, type AgentsLoadedEventDetail, type AgentSelectedEventDetail } from './agent-selector.js';
 import {
   AgentInfoSchema,
   AgentProtocol,
@@ -255,8 +255,10 @@ describe('AgentSelector', () => {
     });
   });
 
-  describe('when the desired agent is unavailable', () => {
+  describe('when the desired agent is unavailable in inventory (standalone)', () => {
     let fakeClient: FakeInventoryClient;
+    let hintEl: Element | null;
+    let triggerDot: Element | null;
 
     beforeEach(async () => {
       el = await Promise.race([
@@ -282,12 +284,131 @@ describe('AgentSelector', () => {
       el.page = 'test-page';
       await waitUntil(() => !el['_loading'], 'still loading', { timeout: 1000 });
       await el.updateComplete;
+      hintEl = el.shadowRoot?.querySelector('.desired-unavailable-hint') ?? null;
+      triggerDot = el.shadowRoot?.querySelector('.current-agent .availability-dot') ?? null;
     });
 
-    it('should show the unavailable hint under the trigger', () => {
-      const hint = el.shadowRoot?.querySelector('.desired-unavailable-hint');
-      expect(hint).to.exist;
-      expect(hint?.textContent).to.include('bound agent unavailable');
+    it('should not render the redundant bound agent unavailable note', () => {
+      expect(hintEl).to.not.exist;
+    });
+
+    it('should fall back to inventory availability for the trigger dot', () => {
+      expect(triggerDot?.classList.contains('unavailable')).to.equal(true);
+    });
+  });
+
+  describe('when live thread status reports agentConnected=true while inventory says unavailable', () => {
+    let fakeClient: FakeInventoryClient;
+    let hintEl: Element | null;
+    let triggerDot: Element | null;
+    let optionDot: Element | null;
+    let optionText: string;
+
+    beforeEach(async () => {
+      el = await Promise.race([
+        fixture<AgentSelector>(html`<agent-selector></agent-selector>`),
+        timeout(5000, 'Component fixture timed out'),
+      ]);
+
+      fakeClient = buildFakeClient();
+      fakeClient.listAgents.resolves(
+        create(ListAgentsResponseSchema, {
+          agents: [makeAgent({ id: 'local-acp', available: false, displayName: 'Local Agent' })],
+        })
+      );
+      fakeClient.getPageAgent.resolves(
+        create(GetPageAgentResponseSchema, {
+          agent: makeAgent({ id: 'local-acp', available: false, displayName: 'Local Agent' }),
+          explicitlySet: false,
+        })
+      );
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- injecting fake client for tests
+      el.client = fakeClient as unknown as AgentSelector['client'];
+
+      el.agentConnected = true;
+      el.effectiveAgentId = 'local-acp';
+      el.page = 'test-page';
+      await waitUntil(() => !el['_loading'], 'still loading', { timeout: 1000 });
+      await el.updateComplete;
+
+      const btn = el.shadowRoot?.querySelector<HTMLButtonElement>('.current-agent');
+      btn?.click();
+      await el.updateComplete;
+
+      hintEl = el.shadowRoot?.querySelector('.desired-unavailable-hint') ?? null;
+      triggerDot = el.shadowRoot?.querySelector('.current-agent .availability-dot') ?? null;
+      optionDot = el.shadowRoot?.querySelector('.agent-option .availability-dot') ?? null;
+      optionText = el.shadowRoot?.querySelector('.agent-option')?.textContent ?? '';
+    });
+
+    it('should not render any unavailable hint under the selector', () => {
+      expect(hintEl).to.not.exist;
+    });
+
+    it('should show an available dot on the trigger derived from live thread status', () => {
+      expect(triggerDot?.classList.contains('available')).to.equal(true);
+    });
+
+    it('should show the active agent as available in the dropdown without Not connected', () => {
+      expect(optionDot?.classList.contains('available')).to.equal(true);
+      expect(optionText).to.not.include('Not connected');
+    });
+  });
+
+  describe('when live thread status reports agentConnected=false while inventory says available', () => {
+    let fakeClient: FakeInventoryClient;
+    let hintEl: Element | null;
+    let triggerDot: Element | null;
+    let optionDot: Element | null;
+    let optionText: string;
+
+    beforeEach(async () => {
+      el = await Promise.race([
+        fixture<AgentSelector>(html`<agent-selector></agent-selector>`),
+        timeout(5000, 'Component fixture timed out'),
+      ]);
+
+      fakeClient = buildFakeClient();
+      fakeClient.listAgents.resolves(
+        create(ListAgentsResponseSchema, {
+          agents: [makeAgent({ id: 'local-acp', available: true, displayName: 'Local Agent' })],
+        })
+      );
+      fakeClient.getPageAgent.resolves(
+        create(GetPageAgentResponseSchema, {
+          agent: makeAgent({ id: 'local-acp', available: true, displayName: 'Local Agent' }),
+        })
+      );
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- injecting fake client for tests
+      el.client = fakeClient as unknown as AgentSelector['client'];
+
+      el.agentConnected = false;
+      el.effectiveAgentId = 'local-acp';
+      el.page = 'test-page';
+      await waitUntil(() => !el['_loading'], 'still loading', { timeout: 1000 });
+      await el.updateComplete;
+
+      const btn = el.shadowRoot?.querySelector<HTMLButtonElement>('.current-agent');
+      btn?.click();
+      await el.updateComplete;
+
+      hintEl = el.shadowRoot?.querySelector('.desired-unavailable-hint') ?? null;
+      triggerDot = el.shadowRoot?.querySelector('.current-agent .availability-dot') ?? null;
+      optionDot = el.shadowRoot?.querySelector('.agent-option .availability-dot') ?? null;
+      optionText = el.shadowRoot?.querySelector('.agent-option')?.textContent ?? '';
+    });
+
+    it('should not render a duplicate unavailable hint', () => {
+      expect(hintEl).to.not.exist;
+    });
+
+    it('should show an unavailable dot on the trigger derived from live thread status', () => {
+      expect(triggerDot?.classList.contains('unavailable')).to.equal(true);
+    });
+
+    it('should show the active agent as unavailable in the dropdown with Not connected', () => {
+      expect(optionDot?.classList.contains('unavailable')).to.equal(true);
+      expect(optionText).to.include('Not connected');
     });
   });
 
@@ -584,6 +705,7 @@ describe('AgentSelector', () => {
 
   describe('when an agent option is clicked', () => {
     let fakeClient: FakeInventoryClient;
+    let selectedDetails: AgentSelectedEventDetail[];
     const secondAgent = makeAgent({
       id: 'agent-2',
       displayName: 'Second Agent',
@@ -591,10 +713,14 @@ describe('AgentSelector', () => {
     });
 
     beforeEach(async () => {
+      selectedDetails = [];
       el = await Promise.race([
         fixture<AgentSelector>(html`<agent-selector></agent-selector>`),
         timeout(5000, 'Component fixture timed out'),
       ]);
+      el.addEventListener('agent-selected', (e) => {
+        selectedDetails.push((e as CustomEvent<AgentSelectedEventDetail>).detail);
+      });
 
       fakeClient = buildFakeClient();
       fakeClient.listAgents.resolves(
@@ -638,6 +764,10 @@ describe('AgentSelector', () => {
 
     it('should update the current agent id to the selected agent', () => {
       expect(el['_currentAgentId']).to.equal('agent-2');
+    });
+
+    it('should dispatch agent-selected with the chosen agent id', () => {
+      expect(selectedDetails).to.deep.equal([{ agentId: 'agent-2' }]);
     });
   });
 

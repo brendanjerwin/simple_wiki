@@ -52,10 +52,10 @@ type AgentInventoryServiceClient interface {
 	// agent if no binding has been set yet.
 	GetPageAgent(ctx context.Context, in *GetPageAgentRequest, opts ...grpc.CallOption) (*GetPageAgentResponse, error)
 	// SetPageAgent binds an agent to a page. The binding is written into the
-	// agent.chat_agent frontmatter subtree (with attribution), survives pool
-	// restarts, applies to all participants, and emits a ChatAgentChanged chat
-	// event. Bindings to currently-unavailable agents are accepted (desired
-	// state); only unknown agent IDs are rejected.
+	// agent.chat_agent frontmatter subtree (with attribution), survives restarts,
+	// applies to all participants, and broadcasts an agent_changed AG-UI custom
+	// event on the page room. Bindings to currently-unavailable agents are
+	// accepted (desired state); only unknown agent IDs are rejected.
 	SetPageAgent(ctx context.Context, in *SetPageAgentRequest, opts ...grpc.CallOption) (*SetPageAgentResponse, error)
 	// RegisterPoolAgent registers a pool daemon's local agent descriptor.
 	// Called by the pool at startup and on every reconnect; idempotent upsert.
@@ -137,10 +137,10 @@ type AgentInventoryServiceServer interface {
 	// agent if no binding has been set yet.
 	GetPageAgent(context.Context, *GetPageAgentRequest) (*GetPageAgentResponse, error)
 	// SetPageAgent binds an agent to a page. The binding is written into the
-	// agent.chat_agent frontmatter subtree (with attribution), survives pool
-	// restarts, applies to all participants, and emits a ChatAgentChanged chat
-	// event. Bindings to currently-unavailable agents are accepted (desired
-	// state); only unknown agent IDs are rejected.
+	// agent.chat_agent frontmatter subtree (with attribution), survives restarts,
+	// applies to all participants, and broadcasts an agent_changed AG-UI custom
+	// event on the page room. Bindings to currently-unavailable agents are
+	// accepted (desired state); only unknown agent IDs are rejected.
 	SetPageAgent(context.Context, *SetPageAgentRequest) (*SetPageAgentResponse, error)
 	// RegisterPoolAgent registers a pool daemon's local agent descriptor.
 	// Called by the pool at startup and on every reconnect; idempotent upsert.

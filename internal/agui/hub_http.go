@@ -1,7 +1,7 @@
 package agui
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/brendanjerwin/simple_wiki/pkg/agui"
+	"github.com/brendanjerwin/simple_wiki/tailscale"
 )
 
 const (
+	maxRunInputBytes       = 2 * 1024 * 1024
 	routeRunPath           = "/api/agui/run"
 	routeThreadsPrefix     = "/api/agui/threads/"
 	suffixEvents           = "/events"
@@ -32,24 +34,18 @@ const (
 //   - POST /api/agui/threads/{page}/cancel
 //   - DELETE /api/agui/threads/{page}
 //   - GET  /api/agui/threads/{page}/status
-//
-// When a page's bound/default agent has no direct AG-UI endpoint configured,
-// POST /api/agui/run transparently delegates to legacyFallback (if provided).
 type RoomEndpoints struct {
 	hub            *RoomHub
-	legacyFallback http.Handler
 	keepaliveEvery time.Duration
 }
 
-// NewRoomEndpoints constructs RoomEndpoints backed by hub and an optional
-// legacy POST /api/agui/run fallback handler.
-func NewRoomEndpoints(hub *RoomHub, legacyFallback http.Handler) (*RoomEndpoints, error) {
+// NewRoomEndpoints constructs RoomEndpoints backed by hub.
+func NewRoomEndpoints(hub *RoomHub) (*RoomEndpoints, error) {
 	if hub == nil {
 		return nil, errors.New("agui http: room hub cannot be nil")
 	}
 	return &RoomEndpoints{
 		hub:            hub,
-		legacyFallback: legacyFallback,
 		keepaliveEvery: defaultKeepaliveEvery,
 	}, nil
 }
@@ -74,19 +70,12 @@ func (e *RoomEndpoints) serveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawBody, input, ok := readAndDecodeRunInput(w, r)
+	input, ok := readAndDecodeRunInput(w, r)
 	if !ok {
 		return
 	}
 
 	if !e.hub.CanRouteThread(input.ThreadID, input.Resume) {
-		if e.legacyFallback != nil {
-			cloned := r.Clone(r.Context())
-			cloned.Body = io.NopCloser(bytes.NewReader(rawBody))
-			cloned.ContentLength = int64(len(rawBody))
-			e.legacyFallback.ServeHTTP(w, cloned)
-			return
-		}
 		http.Error(w, "no AG-UI agent configured for thread", http.StatusServiceUnavailable)
 		return
 	}
@@ -286,23 +275,34 @@ func (e *RoomEndpoints) drainSSEStream(r *http.Request, sse *agui.SSEWriter, ch 
 	}
 }
 
-func readAndDecodeRunInput(w http.ResponseWriter, r *http.Request) ([]byte, agui.RunAgentInput, bool) {
+func readAndDecodeRunInput(w http.ResponseWriter, r *http.Request) (agui.RunAgentInput, bool) {
 	limited := http.MaxBytesReader(w, r.Body, maxRunInputBytes)
 	rawBody, err := io.ReadAll(limited)
 	if err != nil {
 		http.Error(w, "failed to read AG-UI RunAgentInput body", http.StatusBadRequest)
-		return nil, agui.RunAgentInput{}, false
+		return agui.RunAgentInput{}, false
 	}
 	var input agui.RunAgentInput
 	if err := json.Unmarshal(rawBody, &input); err != nil {
 		http.Error(w, "invalid AG-UI RunAgentInput JSON", http.StatusBadRequest)
-		return nil, agui.RunAgentInput{}, false
+		return agui.RunAgentInput{}, false
 	}
 	if strings.TrimSpace(input.ThreadID) == "" {
 		http.Error(w, "threadId is required", http.StatusBadRequest)
-		return nil, agui.RunAgentInput{}, false
+		return agui.RunAgentInput{}, false
 	}
-	return rawBody, input, true
+	return input, true
+}
+
+func identityNameFromContext(ctx context.Context) string {
+	ident := tailscale.IdentityFromContext(ctx)
+	if ident == nil {
+		return ""
+	}
+	if login := ident.LoginName(); login != "" {
+		return login
+	}
+	return ident.DisplayName()
 }
 
 func wantsJSONResponse(acceptHeader string) bool {

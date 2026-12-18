@@ -39,15 +39,14 @@ service AgentInventoryService {
     option (api.v1.description) =
         "Return the agent currently bound to a page (the DESIRED agent). "
         "Falls back to the default agent if no per-page binding exists. "
-        "Compare with ChatService.GetChatStatus for the effective agent the "
-        "pool actually has attached.";
+        "Compare with GET /api/agui/threads/{page}/status for live room state.";
   }
 
   // SetPageAgent binds an agent to a page. The binding is written into the
-  // agent.chat_agent frontmatter subtree (with attribution), survives pool
-  // restarts, applies to all participants, and emits a ChatAgentChanged chat
-  // event. Bindings to currently-unavailable agents are accepted (desired
-  // state); only unknown agent IDs are rejected.
+  // agent.chat_agent frontmatter subtree (with attribution), survives restarts,
+  // applies to all participants, and broadcasts an agent_changed AG-UI custom
+  // event on the page room. Bindings to currently-unavailable agents are
+  // accepted (desired state); only unknown agent IDs are rejected.
   rpc SetPageAgent(SetPageAgentRequest) returns (SetPageAgentResponse) {
     option (api.v1.description) =
         "Bind an agent to a page. Persistent to the page; all participants "

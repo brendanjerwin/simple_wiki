@@ -30,7 +30,6 @@ import (
 	grpcapi "github.com/brendanjerwin/simple_wiki/internal/grpc/api/v1"
 	wikimcp "github.com/brendanjerwin/simple_wiki/internal/mcp"
 	"github.com/brendanjerwin/simple_wiki/internal/observability"
-	"github.com/brendanjerwin/simple_wiki/pkg/chatbuffer"
 	"github.com/brendanjerwin/simple_wiki/pkg/jobs"
 	"github.com/brendanjerwin/simple_wiki/pkg/ulid"
 	"github.com/brendanjerwin/simple_wiki/server"
@@ -146,22 +145,20 @@ func composeCleanup(first, second func()) func() {
 	}
 }
 
-// drainScheduledTurns returns a cleanup function that drains all in-flight
-// scheduled turns before the process exits. Each pending AgentTurnJob receives
-// an ERROR outcome so it can write a terminal status to the schedule's
-// frontmatter. Without this, a binary-swap restart loses the pending-turn
-// records and the next cron tick stamps SCHEDULE_STATUS_ERROR with no log trace.
+// drainScheduledTurns returns a cleanup function that cancels all in-flight
+// scheduled AG-UI turns before the process exits so each AgentTurnJob stamps
+// SCHEDULE_STATUS_INTERRUPTED with its real elapsed duration.
 //
-// Must run BEFORE stopSiteCron so the cron job workers are still alive to
-// process the terminal outcomes delivered to the completion channels.
+// Must run BEFORE stopSiteCron so the cron job workers remain alive to finish
+// writing their terminal INTERRUPTED status to frontmatter.
 func drainScheduledTurns(site *server.Site) func() {
 	return func() {
-		if site == nil || site.ScheduledTurnDispatcher == nil {
+		if site == nil || site.ScheduledTurnTracker == nil {
 			return
 		}
-		n := site.ScheduledTurnDispatcher.DrainPending("process shutdown")
-		if n > 0 {
-			site.Logger.Info("Drained %d in-flight scheduled turn(s) on shutdown", n)
+		n := site.CancelScheduledTurns("process shutdown")
+		if n > 0 && site.Logger != nil {
+			site.Logger.Info("Cancelled %d in-flight scheduled turn(s) on shutdown", n)
 		}
 	}
 }
@@ -422,11 +419,8 @@ func createMultiplexedHandler(
 	// Create router with middleware already attached (before routes)
 	ginRouter := site.GinRouter(middleware...)
 
-	// Create chat buffer manager shared by gRPC ChatService and the AG-UI HTTP+SSE endpoint.
-	chatBufferMgr := chatbuffer.NewManager()
-
 	connectServer, grpcAPIServer, semanticCleanup, err := setupConnectServer(
-		site, chatBufferMgr, commit, buildTime, identityResolver, identityOptions, counters, logger,
+		site, commit, buildTime, identityResolver, identityOptions, counters, logger,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -435,14 +429,12 @@ func createMultiplexedHandler(
 
 	rpcHandler := BuildConnectHandler(connectServer, ginRouter, buildConnectMountOptions(site.MaxUploadSize)...)
 
-	aguiHandler, roomHub, err := buildAGUIHandler(site, chatBufferMgr, grpcAPIServer)
+	aguiHandler, roomHub, err := buildAGUIHandler(site, grpcAPIServer)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	grpcAPIServer.WithChatAgentChangeNotifier(compositeAgentChangeNotifier{
-		notifiers: []grpcapi.ChatAgentChangeNotifier{chatBufferMgr, roomHub},
-	})
+	grpcAPIServer.WithChatAgentChangeNotifier(roomHub)
 
 	// Only Tailscale Serve proxies /mcp over loopback while preserving the
 	// original Host header; mcp-go's DNS-rebinding guard would 403 every
@@ -492,30 +484,13 @@ func (a pageAgentBinderAdapter) BoundAgentID(page string) string {
 	return binding.AgentID
 }
 
-type compositeAgentChangeNotifier struct {
-	notifiers []grpcapi.ChatAgentChangeNotifier
-}
-
-func (c compositeAgentChangeNotifier) NotifyAgentChanged(page, agentID, agentDisplayName, switchedBy string) {
-	for _, n := range c.notifiers {
-		if n != nil {
-			n.NotifyAgentChanged(page, agentID, agentDisplayName, switchedBy)
-		}
-	}
-}
-
 func buildAGUIHandler(
 	site *server.Site,
-	chatBufferMgr *chatbuffer.Manager,
 	grpcAPIServer *grpcapi.Server,
 ) (http.Handler, *internalagui.RoomHub, error) {
 	var chatCtxReader internalagui.ChatContextReader
 	if site.AgentChatContextStore != nil {
 		chatCtxReader = site.AgentChatContextStore
-	}
-	legacyEndpoint, err := internalagui.NewAgentRunEndpoint(chatBufferMgr, chatBufferMgr, chatCtxReader)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create legacy AG-UI endpoint: %w", err)
 	}
 
 	var binder internalagui.PageAgentBinder
@@ -526,9 +501,11 @@ func buildAGUIHandler(
 	if site.ChatAttachmentStore != nil {
 		attachments = site.ChatAttachmentStore
 	}
+	outboundClient := internalagui.NewOutboundClient(nil)
 	harness := internalagui.NewTurnHarness(grpcAPIServer, chatCtxReader, attachments)
-	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, internalagui.NewOutboundClient(nil), harness)
-	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub, legacyEndpoint)
+	roomHub := internalagui.NewRoomHub(site.AgentRegistry, binder, outboundClient, harness)
+	site.SetScheduledTurnRunner(internalagui.NewScheduledTurnRunner(site.AgentRegistry, binder, outboundClient))
+	roomEndpoints, err := internalagui.NewRoomEndpoints(roomHub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create AG-UI room endpoints: %w", err)
 	}
@@ -803,7 +780,6 @@ func (a *historySearcherAdapter) SearchHistory(filter grpcapi.HistorySearchFilte
 //revive:disable-next-line:function-length
 func setupConnectServer(
 	site *server.Site,
-	chatBufferMgr *chatbuffer.Manager,
 	commit string,
 	buildTime time.Time,
 	identityResolver tailscale.IdentityResolver,
@@ -814,7 +790,7 @@ func setupConnectServer(
 	grpcAPIServer, err := grpcapi.NewServer(
 		grpcapi.BuildInfo{Commit: commit, BuildTime: buildTime},
 		site, site.BleveIndexQueryer, site.FrontmatterIndexQueryer,
-		logger, chatBufferMgr, site,
+		logger, site,
 	)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create gRPC server: %w", err)
@@ -917,17 +893,14 @@ func setupConnectServer(
 		WithMarkdownRenderer(site.MarkdownRenderer).
 		WithTemplateExecutor(server.TemplateExecutor{}).
 		WithFileStorer(site.FileStorer).
-		WithScheduledTurnDispatcher(site.ScheduledTurnDispatcher).
 		WithAgentScheduleStore(site.AgentScheduleStore).
 		WithAgentTurnMaxTimeout(site.AgentTurnMaxTimeout).
 		WithAgentChatContextStore(site.AgentChatContextStore).
 		WithAgentInventory(site.AgentRegistry).
 		WithAgentPageBindingStore(site.AgentPageBindingStore).
-		WithChatAgentChangeNotifier(chatBufferMgr).
 		WithChecklistMutator(checklistMutator).
 		WithMapMutator(mapMutator).
 		WithSurveyMutator(surveyMutator).
-		WithChatAttachmentStore(site.ChatAttachmentStore).
 		WithPageChangeSubscriber(site)
 
 	if keepWiring != nil {

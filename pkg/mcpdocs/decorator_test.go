@@ -277,79 +277,6 @@ var _ = Describe("Decorate for a method declaring (api.v1.long_running)", func()
 	})
 })
 
-// noopChatServer satisfies apiv1mcp.ChatServiceServer. ChatService
-// declares neither (api.v1.service_description) nor any method-level MCP
-// extensions, so it exercises the "no overrides" branches in
-// readServiceDescription, readBoolExtension, and readStringExtension via the
-// real registered service.
-type noopChatServer struct{}
-
-var errChatNoop = errors.New("noopChatServer: not used in this test")
-
-func (*noopChatServer) CancelAgentPrompt(_ context.Context, _ *apiv1.CancelAgentPromptRequest) (*apiv1.CancelAgentPromptResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) ClearChat(_ context.Context, _ *apiv1.ClearChatRequest) (*apiv1.ClearChatResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) EditChatMessage(_ context.Context, _ *apiv1.EditChatMessageRequest) (*apiv1.EditChatMessageResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) GetChatStatus(_ context.Context, _ *apiv1.GetChatStatusRequest) (*apiv1.GetChatStatusResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) GetChatMessages(_ context.Context, _ *apiv1.GetChatMessagesRequest) (*apiv1.GetChatMessagesResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) NotifyAgentAttached(_ context.Context, _ *apiv1.NotifyAgentAttachedRequest) (*apiv1.NotifyAgentAttachedResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) ReactToMessage(_ context.Context, _ *apiv1.ReactToMessageRequest) (*apiv1.ReactToMessageResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) RequestPermissionFromUser(_ context.Context, _ *apiv1.RequestPermissionFromUserRequest) (*apiv1.RequestPermissionFromUserResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) RespondToPermission(_ context.Context, _ *apiv1.RespondToPermissionRequest) (*apiv1.RespondToPermissionResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendChatReply(_ context.Context, _ *apiv1.SendChatReplyRequest) (*apiv1.SendChatReplyResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendMessage(_ context.Context, _ *apiv1.SendChatMessageRequest) (*apiv1.SendChatMessageResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendToolCallNotification(_ context.Context, _ *apiv1.SendToolCallNotificationRequest) (*apiv1.SendToolCallNotificationResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendPlanNotification(_ context.Context, _ *apiv1.SendPlanNotificationRequest) (*apiv1.SendPlanNotificationResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendInjectedMemoriesNotification(_ context.Context, _ *apiv1.SendInjectedMemoriesNotificationRequest) (*apiv1.SendInjectedMemoriesNotificationResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) SendTurnStatus(_ context.Context, _ *apiv1.SendTurnStatusRequest) (*apiv1.SendTurnStatusResponse, error) {
-	return nil, errChatNoop
-}
-
-func (*noopChatServer) GetChatAttachment(_ context.Context, _ *apiv1.GetChatAttachmentRequest) (*apiv1.GetChatAttachmentResponse, error) {
-	return nil, errChatNoop
-}
-
 var _ = Describe("Decorate for a service that declares no service_description", func() {
 	var (
 		server              *mcpserver.MCPServer
@@ -358,29 +285,29 @@ var _ = Describe("Decorate for a service that declares no service_description", 
 
 	BeforeEach(func() {
 		server = mcpserver.NewMCPServer("test", "0", mcpserver.WithToolCapabilities(false))
-		apiv1mcp.RegisterChatServiceHandler(server, &noopChatServer{})
+		apiv1mcp.RegisterFileStorageServiceHandler(server, &noopFileStorageServer{})
 		serviceDescriptions = mcpdocs.Decorate(server)
 	})
 
-	It("should not include the chat service in service descriptions", func() {
+	It("should not include the service in service descriptions", func() {
 		services := []string{}
 		for _, sd := range serviceDescriptions {
 			services = append(services, sd.Service)
 		}
-		Expect(services).NotTo(ContainElement("api.v1.ChatService"))
+		Expect(services).NotTo(ContainElement("api.v1.FileStorageService"))
 	})
 
-	It("should still register the chat tool from the codegen plugin", func() {
-		Expect(server.GetTool("api_v1_ChatService_GetChatStatus")).NotTo(BeNil())
+	It("should still register the tool from the codegen plugin", func() {
+		Expect(server.GetTool("api_v1_FileStorageService_GetFileInfo")).NotTo(BeNil())
 	})
 
-	It("should preserve the codegen description verbatim for chat tools (no override)", func() {
-		tool := server.GetTool("api_v1_ChatService_GetChatStatus")
-		Expect(tool.Tool.Description).To(ContainSubstring("GetChatStatus"))
+	It("should preserve the codegen description verbatim for tools without overrides", func() {
+		tool := server.GetTool("api_v1_FileStorageService_GetFileInfo")
+		Expect(tool.Tool.Description).To(ContainSubstring("GetFileInfo"))
 	})
 
-	It("should not set the read-only annotation on chat tools", func() {
-		tool := server.GetTool("api_v1_ChatService_GetChatStatus")
+	It("should not set the read-only annotation on tools without overrides", func() {
+		tool := server.GetTool("api_v1_FileStorageService_GetFileInfo")
 		Expect(tool.Tool.Annotations.ReadOnlyHint).To(BeNil())
 	})
 })

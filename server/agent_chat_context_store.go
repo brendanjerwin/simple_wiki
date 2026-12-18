@@ -243,6 +243,41 @@ func (s *AgentChatContextStore) AppendBackgroundActivitySummary(page, scheduleID
 // the terminal status. If an OK turn did not attach a summary first, it is
 // recorded as WARN so operators can distinguish "work may have happened, but
 // the audit trail is missing" from a clean success.
+func (s *AgentChatContextStore) AttachFallbackSummaryIfMissing(page, scheduleID, summary string) error {
+	trimmed := strings.Join(strings.Fields(summary), " ")
+	if trimmed == "" {
+		return nil
+	}
+	const maxFallbackSummaryRunes = 280
+	runes := []rune(trimmed)
+	if len(runes) > maxFallbackSummaryRunes {
+		trimmed = string(runes[:maxFallbackSummaryRunes]) + "…"
+	}
+	err := s.pages.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {
+		existing, decErr := decodeChatContext(fm)
+		if decErr != nil {
+			return nil, md, decErr
+		}
+		target := findNewestRunningBackgroundActivity(existing.BackgroundActivity, scheduleID)
+		if target == -1 || existing.BackgroundActivity[target].GetSummary() != "" {
+			return fm, md, nil
+		}
+		existing.BackgroundActivity[target].Summary = trimmed
+		if wErr := writeChatContext(fm, existing); wErr != nil {
+			return nil, md, wErr
+		}
+		return fm, md, nil
+	}, wikipage.AnonymousIdentity)
+	if err != nil {
+		return fmt.Errorf(errWriteFrontmatterFmt, page, err)
+	}
+	return nil
+}
+
+// CompleteBackgroundActivity updates the most recent entry for scheduleID with
+// the terminal status. If an OK turn did not attach a summary first, it is
+// recorded as WARN so operators can distinguish "work may have happened, but
+// the audit trail is missing" from a clean success.
 func (s *AgentChatContextStore) CompleteBackgroundActivity(page, scheduleID string, status apiv1.ScheduleStatus) (apiv1.ScheduleStatus, error) {
 	finalStatus := status
 	err := s.pages.ModifyFrontMatterAndMarkdown(wikipage.PageIdentifier(page), func(fm wikipage.FrontMatter, md wikipage.Markdown) (wikipage.FrontMatter, wikipage.Markdown, error) {

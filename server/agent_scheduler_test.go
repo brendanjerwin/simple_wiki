@@ -70,11 +70,11 @@ func (f *fakeCronRegistrar) Remove(id int) {
 
 var _ = Describe("AgentScheduler.LoadAll", func() {
 	var (
-		pages    *fakePageStore
-		store    *server.AgentScheduleStore
-		idx      *fakeFrontmatterIndex
-		cronReg  *fakeCronRegistrar
-		dispatch *fakeDispatcher
+		pages   *fakePageStore
+		store   *server.AgentScheduleStore
+		idx     *fakeFrontmatterIndex
+		cronReg *fakeCronRegistrar
+		runner  *fakeScheduledTurnRunner
 	)
 
 	BeforeEach(func() {
@@ -82,7 +82,7 @@ var _ = Describe("AgentScheduler.LoadAll", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
+		runner = &fakeScheduledTurnRunner{}
 	})
 
 	Describe("when there are three pages with mixed enabled/disabled and bad cron", func() {
@@ -99,7 +99,7 @@ var _ = Describe("AgentScheduler.LoadAll", func() {
 
 			idx.pages = []wikipage.PageIdentifier{"a", "b", "c"}
 
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
@@ -124,7 +124,7 @@ var _ = Describe("AgentScheduler.LoadAll", func() {
 			})).To(Succeed())
 			idx.pages = []wikipage.PageIdentifier{"p"}
 
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
@@ -137,11 +137,11 @@ var _ = Describe("AgentScheduler.LoadAll", func() {
 
 var _ = Describe("AgentScheduler.UnregisterPage", func() {
 	var (
-		pages    *fakePageStore
-		store    *server.AgentScheduleStore
-		idx      *fakeFrontmatterIndex
-		cronReg  *fakeCronRegistrar
-		dispatch *fakeDispatcher
+		pages   *fakePageStore
+		store   *server.AgentScheduleStore
+		idx     *fakeFrontmatterIndex
+		cronReg *fakeCronRegistrar
+		runner  *fakeScheduledTurnRunner
 	)
 
 	BeforeEach(func() {
@@ -149,7 +149,7 @@ var _ = Describe("AgentScheduler.UnregisterPage", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
+		runner = &fakeScheduledTurnRunner{}
 	})
 
 	Describe("when one page has registered schedules and another also has one", func() {
@@ -168,7 +168,7 @@ var _ = Describe("AgentScheduler.UnregisterPage", func() {
 
 			idx.pages = []wikipage.PageIdentifier{"doomed", "keeper"}
 
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 
 			// Capture entry IDs for the keeper before unregister.
@@ -196,7 +196,7 @@ var _ = Describe("AgentScheduler.UnregisterPage", func() {
 
 	Describe("when called for a page that has no registered schedules", func() {
 		BeforeEach(func() {
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			scheduler.UnregisterPage("never_registered")
 		})
 
@@ -210,7 +210,7 @@ var _ = Describe("AgentScheduler.LoadAll error handling", func() {
 	var (
 		idx        *fakeFrontmatterIndex
 		cronReg    *fakeCronRegistrar
-		dispatch   *fakeDispatcher
+		runner     *fakeScheduledTurnRunner
 		brokenStr  *server.AgentScheduleStore
 		loadAllErr error
 	)
@@ -224,9 +224,9 @@ var _ = Describe("AgentScheduler.LoadAll error handling", func() {
 			brokenStr = server.NewAgentScheduleStore(errStore)
 			idx = &fakeFrontmatterIndex{pages: []wikipage.PageIdentifier{"a"}}
 			cronReg = &fakeCronRegistrar{}
-			dispatch = &fakeDispatcher{}
+			runner = &fakeScheduledTurnRunner{}
 
-			scheduler := server.NewAgentScheduler(brokenStr, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(brokenStr, runner, idx, cronReg, time.Minute)
 			loadAllErr = scheduler.LoadAll()
 		})
 
@@ -242,11 +242,11 @@ var _ = Describe("AgentScheduler.LoadAll error handling", func() {
 
 var _ = Describe("AgentScheduler.Refresh", func() {
 	var (
-		pages    *fakePageStore
-		store    *server.AgentScheduleStore
-		idx      *fakeFrontmatterIndex
-		cronReg  *fakeCronRegistrar
-		dispatch *fakeDispatcher
+		pages   *fakePageStore
+		store   *server.AgentScheduleStore
+		idx     *fakeFrontmatterIndex
+		cronReg *fakeCronRegistrar
+		runner  *fakeScheduledTurnRunner
 	)
 
 	BeforeEach(func() {
@@ -254,7 +254,7 @@ var _ = Describe("AgentScheduler.Refresh", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
+		runner = &fakeScheduledTurnRunner{}
 	})
 
 	Describe("when a previously registered schedule is deleted from the store", func() {
@@ -266,7 +266,7 @@ var _ = Describe("AgentScheduler.Refresh", func() {
 			})).To(Succeed())
 
 			idx.pages = []wikipage.PageIdentifier{"p"}
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 
 			initialEntryIDs = nil
@@ -286,11 +286,11 @@ var _ = Describe("AgentScheduler.Refresh", func() {
 
 var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 	var (
-		pages    *fakePageStore
-		store    *server.AgentScheduleStore
-		idx      *fakeFrontmatterIndex
-		cronReg  *fakeCronRegistrar
-		dispatch *fakeDispatcher
+		pages   *fakePageStore
+		store   *server.AgentScheduleStore
+		idx     *fakeFrontmatterIndex
+		cronReg *fakeCronRegistrar
+		runner  *fakeScheduledTurnRunner
 	)
 
 	BeforeEach(func() {
@@ -298,7 +298,7 @@ var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
+		runner = &fakeScheduledTurnRunner{}
 	})
 
 	Describe("when one page has both an enabled and a disabled schedule", func() {
@@ -311,7 +311,7 @@ var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 			})).To(Succeed())
 
 			idx.pages = []wikipage.PageIdentifier{"p"}
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
@@ -332,7 +332,7 @@ var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 
 			idx.pages = []wikipage.PageIdentifier{"p"}
 			cronReg.scheduleErr = errors.New("cron registrar refused")
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
@@ -347,7 +347,7 @@ var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 		Describe("and Refresh is called for the same page after the registrar recovers", func() {
 			BeforeEach(func() {
 				cronReg.scheduleErr = nil
-				scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, time.Minute)
+				scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, time.Minute)
 				// Use a fresh scheduler so Refresh re-attempts the registration
 				// rather than seeing a tracked entry from the failed first try.
 				Expect(scheduler.Refresh("p")).To(Succeed())
@@ -362,11 +362,11 @@ var _ = Describe("AgentScheduler.loadPage edge cases", func() {
 
 var _ = Describe("AgentScheduler per-schedule timeout", func() {
 	var (
-		pages    *fakePageStore
-		store    *server.AgentScheduleStore
-		idx      *fakeFrontmatterIndex
-		cronReg  *fakeCronRegistrar
-		dispatch *fakeDispatcher
+		pages   *fakePageStore
+		store   *server.AgentScheduleStore
+		idx     *fakeFrontmatterIndex
+		cronReg *fakeCronRegistrar
+		runner  *fakeScheduledTurnRunner
 	)
 
 	BeforeEach(func() {
@@ -374,7 +374,7 @@ var _ = Describe("AgentScheduler per-schedule timeout", func() {
 		store = server.NewAgentScheduleStore(pages)
 		idx = &fakeFrontmatterIndex{}
 		cronReg = &fakeCronRegistrar{}
-		dispatch = &fakeDispatcher{}
+		runner = &fakeScheduledTurnRunner{}
 	})
 
 	Describe("when a schedule has timeout_seconds == 0", func() {
@@ -386,7 +386,7 @@ var _ = Describe("AgentScheduler per-schedule timeout", func() {
 			})).To(Succeed())
 			idx.pages = []wikipage.PageIdentifier{"p"}
 
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, 15*time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, 15*time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
@@ -410,7 +410,7 @@ var _ = Describe("AgentScheduler per-schedule timeout", func() {
 			})).To(Succeed())
 			idx.pages = []wikipage.PageIdentifier{"p"}
 
-			scheduler := server.NewAgentScheduler(store, dispatch, idx, cronReg, 10*time.Minute)
+			scheduler := server.NewAgentScheduler(store, runner, idx, cronReg, 10*time.Minute)
 			Expect(scheduler.LoadAll()).To(Succeed())
 		})
 
