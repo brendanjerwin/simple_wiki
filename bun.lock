@@ -25,7 +25,7 @@
       "dependencies": {
         "@bufbuild/protobuf": "^2.17.0",
         "@connectrpc/connect": "^2.1.0",
-        "@connectrpc/connect-web": "^2.1.0",
+        "@connectrpc/connect-web": "^2.4.1",
         "lit": "^3.3.3",
       },
       "devDependencies": {
@@ -43,7 +43,7 @@
       "dependencies": {
         "@bufbuild/protobuf": "^2.17.0",
         "@connectrpc/connect": "^2.3.0",
-        "@connectrpc/connect-web": "^2.1.0",
+        "@connectrpc/connect-web": "^2.4.1",
         "@openuidev/lang-core": "^1.0.1",
         "dompurify": "^3.5.0",
         "leaflet": "^1.9.4",
@@ -102,7 +102,7 @@
 
     "@connectrpc/connect": ["@connectrpc/connect@2.4.0", "", { "peerDependencies": { "@bufbuild/protobuf": "^2.7.0" } }, "sha512-Ta/h9usgJ0HIY77QjbDQvclu/m7amLJKEKoNulrvF5e6ocxClQXpy6byeSOWwcodSFi6a4CSSz3Edup4FcOEQg=="],
 
-    "@connectrpc/connect-web": ["@connectrpc/connect-web@2.4.0", "", { "peerDependencies": { "@bufbuild/protobuf": "^2.7.0", "@connectrpc/connect": "2.4.0" } }, "sha512-RZv4wxlNTkcGwmDUTJMD5U8eCOCtIlyZwlrASqItSMyEwF76yU4+2coqzRfSyFdfXjXh2Stht026QC76v/7QlA=="],
+    "@connectrpc/connect-web": ["@connectrpc/connect-web@2.4.1", "", { "peerDependencies": { "@bufbuild/protobuf": "^2.7.0", "@connectrpc/connect": "2.4.1" } }, "sha512-qN6zu6WfL4rGUf+1EoMzU+TwV8UlBq2HDhXw/5DKAzmTQn1uLcPWBH29gi1wfB7Q17Yu3Lj+fAPXkjw6dsvD2Q=="],
 
     "@emnapi/core": ["@emnapi/core@1.4.5", "", { "dependencies": { "@emnapi/wasi-threads": "1.0.4", "tslib": "^2.4.0" } }, "sha512-XsLw1dEOpkSX/WucdqUhPWP7hDxSvZiY+fsUC14h+FtQ2Ifni4znbBt8punRX+Uj2JG/uDb8nEHVKvrVlvdZ5Q=="],
 
