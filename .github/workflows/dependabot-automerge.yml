@@ -122,6 +122,7 @@ jobs:
    # non-success gate is a SKIP with a notice, because a red `automerge`
    # duplicates the genuinely failing check and masks it (issue #1536).
    - name: Require curated gate suite green on head
+     id: gates
      if: steps.eligibility.outputs.eligible == 'true'
      timeout-minutes: 25
      env:
@@ -129,7 +130,7 @@ jobs:
      run: |
       set -euo pipefail
       sha="${{ github.event.pull_request.head.sha }}"
-      gates=(sonarcloud lint test build-tests generate-matrix opengrep e2e CodeQL \
+      gates=(sonarcloud lint build-tests generate-matrix opengrep e2e CodeQL \
              "Build and Release Go Binary (darwin, amd64)" \
              "Build and Release Go Binary (darwin, arm64)" \
              "Build and Release Go Binary (linux, amd64)" \
@@ -151,8 +152,18 @@ jobs:
           conc=$(echo "$results" | jq -r --arg g "$gate" '[.[] | select(.name == $g)][0] | .conclusion // "none"' 2>/dev/null)
           if [ "$conc" != "success" ]; then failed="$failed $gate($conc)"; fi
         done
+        # The Go matrix jobs are named "test (group-N, <package list>)" and the
+        # package list varies per PR, so no exact name can match. Require at
+        # least one reported group and every reported group to be green.
+        groups=$(echo "$results" | jq -c '[.[] | select(.name | startswith("test (group-"))]')
+        if [ "$(echo "$groups" | jq 'length')" -eq 0 ]; then
+          missing="$missing test(group-*)"
+        fi
+        group_bad=$(echo "$groups" | jq -r '[.[] | select(.conclusion != "success") | .name] | join(", ")')
+        if [ -n "$group_bad" ]; then failed="$failed test-groups($group_bad)"; fi
         if [ -z "$missing" ] && [ -z "$failed" ] && { [ -z "$pending" ] || [ "$pending" = "0" ]; }; then
           echo "All ${#gates[@]} gates green on ${sha}."
+          echo "green=true" >> "$GITHUB_OUTPUT"
           break
         fi
         if [ -n "$failed" ]; then
@@ -173,7 +184,7 @@ jobs:
       done
 
    - name: Arm auto-merge
-     if: steps.eligibility.outputs.eligible == 'true'
+     if: steps.eligibility.outputs.eligible == 'true' && steps.gates.outputs.green == 'true'
      run: gh pr merge --auto --squash "${{ github.event.pull_request.html_url }}"
      env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

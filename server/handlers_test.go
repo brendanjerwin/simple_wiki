@@ -28,15 +28,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// writeCloserBuffer wraps a bytes.Buffer to implement io.WriteCloser
-type writeCloserBuffer struct {
-	*bytes.Buffer
-}
-
-func (*writeCloserBuffer) Close() error {
-	return nil
-}
-
 type cliBinaryTestFile struct {
 	name string
 	size int64
@@ -225,7 +216,7 @@ var _ = Describe("Handlers", func() {
 			var response map[string]any
 			var pageName string
 			var originalMode os.FileMode
-			var logBuffer *bytes.Buffer
+			var logBuffer *syncLogBuffer
 			var customSite *server.Site
 			var customRouter *gin.Engine
 			var logOutput string
@@ -235,8 +226,8 @@ var _ = Describe("Handlers", func() {
 				newText := "new content"
 
 				// Create a custom logger that writes to a buffer for this test
-				logBuffer = &bytes.Buffer{}
-				customLogger := lumber.NewBasicLogger(&writeCloserBuffer{logBuffer}, lumber.TRACE)
+				logBuffer = &syncLogBuffer{}
+				customLogger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 				var err error
 				customSite, err = server.NewSite(tmpDir, "testpage", 0, "secret", customLogger)
 				Expect(err).NotTo(HaveOccurred())
@@ -601,7 +592,7 @@ var _ = Describe("handlePageRequest directory listing", func() {
 var _ = Describe("handleUpload Audit Logging", func() {
 	var (
 		tmpDir    string
-		logBuffer *bytes.Buffer
+		logBuffer *syncLogBuffer
 		router    *gin.Engine
 	)
 
@@ -610,8 +601,8 @@ var _ = Describe("handleUpload Audit Logging", func() {
 		tmpDir, err = os.MkdirTemp("", "simple_wiki_audit_test")
 		Expect(err).NotTo(HaveOccurred())
 
-		logBuffer = &bytes.Buffer{}
-		logger := lumber.NewBasicLogger(&handlerTestWriteCloser{logBuffer}, lumber.TRACE)
+		logBuffer = &syncLogBuffer{}
+		logger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 		site, err := server.NewSite(tmpDir, "testpage", 0, "secret", logger)
 		Expect(err).NotTo(HaveOccurred())
 		site.Fileuploads = true
@@ -692,7 +683,7 @@ var _ = Describe("handleUpload Audit Logging", func() {
 })
 
 var _ = Describe("Session Logging Functions", func() {
-	var logBuffer *bytes.Buffer
+	var logBuffer *syncLogBuffer
 	var logger *lumber.ConsoleLogger
 	var site *server.Site
 	var router *gin.Engine
@@ -704,8 +695,8 @@ var _ = Describe("Session Logging Functions", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// Create a buffer-backed logger to capture log output
-		logBuffer = &bytes.Buffer{}
-		logger = lumber.NewBasicLogger(&handlerTestWriteCloser{logBuffer}, lumber.ERROR)
+		logBuffer = &syncLogBuffer{}
+		logger = lumber.NewBasicLogger(logBuffer, lumber.ERROR)
 
 		site, err = server.NewSite(tmpDir, "testpage", 0, "secret", logger)
 		Expect(err).NotTo(HaveOccurred())
@@ -1388,15 +1379,6 @@ var _ = Describe("serveCLIBinary", func() {
 		})
 	})
 })
-
-// handlerTestWriteCloser wraps a buffer to implement io.WriteCloser for logger testing
-type handlerTestWriteCloser struct {
-	*bytes.Buffer
-}
-
-func (*handlerTestWriteCloser) Close() error {
-	return nil
-}
 
 // failingSessionStore is a mock session store that fails on Save operations
 type failingSessionStore struct {

@@ -2,7 +2,6 @@
 package v1_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -668,13 +667,6 @@ func mustNewServerFull(
 	}
 	return server
 }
-
-// logWriteCloser wraps a bytes.Buffer to implement io.WriteCloser for capturing log output in tests.
-type logWriteCloser struct {
-	*bytes.Buffer
-}
-
-func (*logWriteCloser) Close() error { return nil }
 
 // mustNewServerWithLogger creates a server with the given logger (for capturing log output).
 func mustNewServerWithLogger(
@@ -2233,18 +2225,18 @@ var _ = Describe("Server", func() {
 
 	Describe("Audit logging for destructive operations", func() {
 		var (
-			logBuffer *bytes.Buffer
+			logBuffer *syncLogBuffer
 			logOutput string
 		)
 
 		BeforeEach(func() {
-			logBuffer = &bytes.Buffer{}
+			logBuffer = &syncLogBuffer{}
 		})
 
 		Describe("DeletePage audit log", func() {
 			When("called with an authenticated Tailscale identity", func() {
 				BeforeEach(func() {
-					logger := lumber.NewBasicLogger(&logWriteCloser{logBuffer}, lumber.TRACE)
+					logger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 					srv := mustNewServerWithLogger(&MockPageReaderMutator{}, nil, logger)
 					identity := tailscale.NewIdentity("user@example.com", "User Name", "device-name")
 					identCtx := tailscale.ContextWithIdentity(ctx, identity)
@@ -2267,7 +2259,7 @@ var _ = Describe("Server", func() {
 
 			When("called with no identity (anonymous)", func() {
 				BeforeEach(func() {
-					logger := lumber.NewBasicLogger(&logWriteCloser{logBuffer}, lumber.TRACE)
+					logger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 					srv := mustNewServerWithLogger(&MockPageReaderMutator{}, nil, logger)
 					_, _ = srv.DeletePage(ctx, &apiv1.DeletePageRequest{Page: "anon-page"})
 					logOutput = logBuffer.String()
@@ -2282,7 +2274,7 @@ var _ = Describe("Server", func() {
 		Describe("StartPageImportJob audit log", func() {
 			When("called with an authenticated Tailscale identity", func() {
 				BeforeEach(func() {
-					logger := lumber.NewBasicLogger(&logWriteCloser{logBuffer}, lumber.TRACE)
+					logger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 					mockCoordinator := &MockJobQueueCoordinator{}
 					srv := mustNewServerWithLogger(&MockPageReaderMutator{Err: os.ErrNotExist}, mockCoordinator.AsCoordinator(), logger)
 					identity := tailscale.NewIdentity("importer@example.com", "Importer", "import-device")
@@ -2304,7 +2296,7 @@ var _ = Describe("Server", func() {
 
 			When("called with no identity (anonymous)", func() {
 				BeforeEach(func() {
-					logger := lumber.NewBasicLogger(&logWriteCloser{logBuffer}, lumber.TRACE)
+					logger := lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 					mockCoordinator := &MockJobQueueCoordinator{}
 					srv := mustNewServerWithLogger(&MockPageReaderMutator{Err: os.ErrNotExist}, mockCoordinator.AsCoordinator(), logger)
 					_, _ = srv.StartPageImportJob(ctx, &apiv1.StartPageImportJobRequest{
