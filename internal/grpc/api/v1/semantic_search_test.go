@@ -2,7 +2,6 @@
 package v1_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,12 +20,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
-
-type bufferWriteCloser struct {
-	bytes.Buffer
-}
-
-func (*bufferWriteCloser) Close() error { return nil }
 
 // stubSemanticSearcher is a controllable test double for v1.SemanticSearcher.
 type stubSemanticSearcher struct {
@@ -140,9 +133,7 @@ func (m *mapPageReader) ReadMarkdown(id wikipage.PageIdentifier) (wikipage.PageI
 }
 
 var _ = Describe("SemanticSearch RPC", func() {
-	var (
-		ctx context.Context
-	)
+	var ctx context.Context
 
 	BeforeEach(func() {
 		ctx = context.Background()
@@ -162,9 +153,7 @@ var _ = Describe("SemanticSearch RPC", func() {
 	})
 
 	Describe("request validation", func() {
-		var (
-			server *v1.Server
-		)
+		var server *v1.Server
 
 		BeforeEach(func() {
 			stub := &stubSemanticSearcher{ready: true}
@@ -209,7 +198,8 @@ var _ = Describe("SemanticSearch RPC", func() {
 	})
 
 	Describe("upstream error mapping", func() {
-		DescribeTable("maps semantic sentinel errors to explicit gRPC status codes",
+		DescribeTable(
+			"maps semantic sentinel errors to explicit gRPC status codes",
 			func(upstreamErr error, expectedCode codes.Code) {
 				stub := &stubSemanticSearcher{ready: true, errs: []error{upstreamErr}}
 				s := mustNewServer(&MockPageReaderMutator{}, nil, nil).WithSemanticSearcher(stub)
@@ -675,7 +665,7 @@ var _ = Describe("SemanticSearch RPC", func() {
 			)
 
 			BeforeEach(func() {
-				logBuf := &bufferWriteCloser{}
+				logBuf := &syncLogBuffer{}
 				logger := lumber.NewBasicLogger(logBuf, lumber.WARN)
 				mock := &MockPageReaderMutator{
 					FrontmatterByID: map[string]map[string]any{

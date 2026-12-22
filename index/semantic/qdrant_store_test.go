@@ -1218,7 +1218,8 @@ var _ = Describe("QdrantStore gRPC client", func() {
 		})
 
 		When("upstream RPCs fail during EnsureCollection", func() {
-			DescribeTable("maps Qdrant failures cleanly",
+			DescribeTable(
+				"maps Qdrant failures cleanly",
 				func(setup func(), expectedErr error) {
 					setup()
 					err := store.EnsureCollection(context.Background(), semantic.EmbeddingModeMultiVector, testMultiVectorDim)
@@ -2034,7 +2035,7 @@ var _ = Describe("QdrantStore gRPC client", func() {
 			})
 		})
 
-		When("QueryGroups retries exceed the overall query deadline budget", func() {
+		When("QueryGroups outlives the overall query deadline budget", func() {
 			var err error
 
 			BeforeEach(func() {
@@ -2045,7 +2046,7 @@ var _ = Describe("QdrantStore gRPC client", func() {
 				DeferCleanup(func() { Expect(shortStore.Close()).To(Succeed()) })
 
 				fake.queryGroupsErr = status.Error(codes.Unavailable, "slowly failing")
-				fake.queryGroupsDelay = 45 * time.Millisecond
+				fake.queryGroupsDelay = 200 * time.Millisecond
 
 				_, err = shortStore.QueryGroups(context.Background(), semantic.VectorQuery{
 					Embedding: semantic.Embedding{
@@ -2057,6 +2058,38 @@ var _ = Describe("QdrantStore gRPC client", func() {
 
 			It("should return ErrDeadlineExceeded", func() {
 				Expect(err).To(MatchError(semantic.ErrDeadlineExceeded))
+			})
+		})
+
+		// The client's backoff is fully jittered (uniform in [0, base*2^attempt)),
+		// so whether the next retry fits a tight budget is random and cannot be
+		// asserted. What is deterministic: MaxRetries bounds the attempts, and a
+		// budget far larger than the total backoff leaves the call context live
+		// when the retries run out. The store must keep the retryable
+		// classification there instead of inventing a deadline.
+		When("QueryGroups exhausts its retries while the query budget is still live", func() {
+			var err error
+
+			BeforeEach(func() {
+				shortStore, createErr := semantic.NewQdrantStore(
+					serverAddr, "", false, testCollectionName, 5*time.Second, time.Second,
+				)
+				Expect(createErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(shortStore.Close()).To(Succeed()) })
+
+				fake.queryGroupsErr = status.Error(codes.Unavailable, "slowly failing")
+				fake.queryGroupsDelay = 10 * time.Millisecond
+
+				_, err = shortStore.QueryGroups(context.Background(), semantic.VectorQuery{
+					Embedding: semantic.Embedding{
+						Mode:  semantic.EmbeddingModeMultiVector,
+						Multi: [][]float32{{1, 0}},
+					},
+				})
+			})
+
+			It("should return ErrUpstreamUnavailable", func() {
+				Expect(err).To(MatchError(semantic.ErrUpstreamUnavailable))
 			})
 		})
 	})

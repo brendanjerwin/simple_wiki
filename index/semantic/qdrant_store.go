@@ -1365,6 +1365,11 @@ func payloadStringList(payload map[string]*qdrant.Value, key string) []string {
 // alone, a call that spent its whole budget reports "upstream unavailable", which
 // tells a caller to retry later instead of giving up. Caller cancellation is left to
 // wrapQdrantError: only an expired budget is reclassified.
+//
+// The client also abandons a retry whose backoff cannot fit in the remaining
+// deadline, surfacing the last attempt's error while the call context is still
+// live. That is not an expired budget — the call returned early — so it keeps the
+// retryable classification.
 func wrapQdrantCallError(callCtx context.Context, op string, err error) error {
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf(qdrantErrFormat, ErrDeadlineExceeded, op, errors.Join(err, callCtx.Err()))

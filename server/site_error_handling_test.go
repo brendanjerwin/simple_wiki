@@ -1,4 +1,5 @@
 //revive:disable:dot-imports
+//revive:disable:confusing-naming
 package server
 
 import (
@@ -23,20 +24,38 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// writeCloserBuffer wraps a bytes.Buffer to implement io.WriteCloser for capturing logs
-type logWriteCloser struct {
-	*bytes.Buffer
+// syncLogBuffer is a concurrency-safe sink for the lumber logger. Indexing
+// job workers log from goroutines the test goroutine does not join before
+// reading, so a bare bytes.Buffer both races and corrupts its slice (the
+// observed panic was "slice bounds out of range" inside bytes.Buffer.grow).
+// This file lives in package server and log_buffer_test.go lives in package
+// server_test, so the io.WriteCloser adapter cannot be shared; revive's
+// confusing-naming therefore fires on the identical method set (file-level
+// disable above).
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-func (*logWriteCloser) Close() error {
-	return nil
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (*syncLogBuffer) Close() error { return nil }
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 var _ = Describe("Site error handling", func() {
 	var (
 		s          *Site
 		tempDir    string
-		logBuffer  *bytes.Buffer
+		logBuffer  *syncLogBuffer
 		testLogger *lumber.ConsoleLogger
 	)
 
@@ -45,8 +64,8 @@ var _ = Describe("Site error handling", func() {
 		tempDir, err = os.MkdirTemp("", "site-error-test")
 		Expect(err).NotTo(HaveOccurred())
 
-		logBuffer = &bytes.Buffer{}
-		testLogger = lumber.NewBasicLogger(&logWriteCloser{logBuffer}, lumber.TRACE)
+		logBuffer = &syncLogBuffer{}
+		testLogger = lumber.NewBasicLogger(logBuffer, lumber.TRACE)
 
 		s = &Site{
 			Logger:           testLogger,

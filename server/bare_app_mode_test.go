@@ -2,7 +2,6 @@
 package server_test
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,13 +14,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// bufferWriteCloser adapts a bytes.Buffer to io.WriteCloser for the lumber logger.
-type bufferWriteCloser struct {
-	*bytes.Buffer
-}
-
-func (*bufferWriteCloser) Close() error { return nil }
-
 var _ = Describe("BareAppMode", func() {
 	var (
 		site   *server.Site
@@ -29,11 +21,10 @@ var _ = Describe("BareAppMode", func() {
 		w      *httptest.ResponseRecorder
 		tmpDir string
 	)
-
 	createSite := func(pages map[string]string) {
 		GinkgoHelper()
 		var err error
-		logger := lumber.NewBasicLogger(&bufferWriteCloser{Buffer: bytes.NewBuffer(nil)}, lumber.ERROR)
+		logger := lumber.NewBasicLogger(&syncLogBuffer{}, lumber.ERROR)
 		site, err = server.NewSite(tmpDir, "testpage", 0, "secret", logger)
 		Expect(err).NotTo(HaveOccurred())
 		router = site.GinRouter()

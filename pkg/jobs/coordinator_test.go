@@ -1,6 +1,7 @@
 package jobs_test
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/jcelliott/lumber"
@@ -124,23 +125,23 @@ var _ = Describe("JobQueueCoordinator", func() {
 
 	Describe("EnqueueJobWithCompletion", func() {
 		Describe("when job completes successfully", func() {
-			var callbackCalled bool
+			var callbackCalled atomic.Bool
 			var callbackError error
 			var enqueueErr error
 
 			BeforeEach(func() {
-				callbackCalled = false
+				callbackCalled.Store(false)
 				callbackError = nil
 
 				job := &jobs.MockJob{Name: "CompletionTestQueue", Err: nil}
 				enqueueErr = coordinator.EnqueueJobWithCompletion(job, func(err error) {
-					callbackCalled = true
 					callbackError = err
+					callbackCalled.Store(true)
 				})
 
 				// Wait for job and callback to complete
 				Eventually(func() bool {
-					return callbackCalled
+					return callbackCalled.Load()
 				}).Should(BeTrue())
 			})
 
@@ -149,7 +150,7 @@ var _ = Describe("JobQueueCoordinator", func() {
 			})
 
 			It("should call the completion callback", func() {
-				Expect(callbackCalled).To(BeTrue())
+				Expect(callbackCalled.Load()).To(BeTrue())
 			})
 
 			It("should pass nil error to callback", func() {
@@ -158,25 +159,25 @@ var _ = Describe("JobQueueCoordinator", func() {
 		})
 
 		Describe("when job fails with error", func() {
-			var callbackCalled bool
+			var callbackCalled atomic.Bool
 			var callbackError error
 			var expectedErr error
 			var enqueueErr error
 
 			BeforeEach(func() {
-				callbackCalled = false
+				callbackCalled.Store(false)
 				callbackError = nil
 				expectedErr = &testError{msg: "job failed"}
 
 				job := &jobs.MockJob{Name: "ErrorTestQueue", Err: expectedErr}
 				enqueueErr = coordinator.EnqueueJobWithCompletion(job, func(err error) {
-					callbackCalled = true
 					callbackError = err
+					callbackCalled.Store(true)
 				})
 
 				// Wait for job and callback to complete
 				Eventually(func() bool {
-					return callbackCalled
+					return callbackCalled.Load()
 				}).Should(BeTrue())
 			})
 
@@ -185,7 +186,7 @@ var _ = Describe("JobQueueCoordinator", func() {
 			})
 
 			It("should call the completion callback", func() {
-				Expect(callbackCalled).To(BeTrue())
+				Expect(callbackCalled.Load()).To(BeTrue())
 			})
 
 			It("should pass the error to callback", func() {
