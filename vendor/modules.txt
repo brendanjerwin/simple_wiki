@@ -205,7 +205,7 @@ github.com/gabriel-vasile/mimetype/internal/magic
 github.com/gabriel-vasile/mimetype/internal/markup
 github.com/gabriel-vasile/mimetype/internal/mp3
 github.com/gabriel-vasile/mimetype/internal/scan
-# github.com/gin-contrib/multitemplate v1.1.6
+# github.com/gin-contrib/multitemplate v1.1.7
 ## explicit; go 1.26.10
 github.com/gin-contrib/multitemplate
 # github.com/gin-contrib/sessions v1.1.6
