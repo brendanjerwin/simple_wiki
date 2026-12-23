@@ -20,7 +20,7 @@
     "affected:build": "bun run tools/nx-plugin/cli.ts affected --target=build"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "nx": "^24.1.1",
     "typescript": "^7.0.2"
