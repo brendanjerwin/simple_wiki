@@ -1,3 +1,4 @@
+//revive:disable:confusing-naming
 package server_test
 
 import (
@@ -9,6 +10,12 @@ import (
 // log from goroutines the test goroutine does not join before reading, so a
 // bare bytes.Buffer both races and corrupts its slice (the observed panic was
 // "slice bounds out of range" inside bytes.Buffer.grow).
+//
+// site_error_handling_test.go declares the same adapter in package server, and
+// the external test package cannot reach that unexported declaration, so the
+// duplicate is unavoidable; Write/Close/String are fixed by io.WriteCloser.
+// Revive's confusing-naming compares identifiers across every file in the
+// directory, so this file disables it too (see the file-level disable above).
 type syncLogBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
