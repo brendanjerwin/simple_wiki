@@ -12,21 +12,21 @@ require (
 	github.com/cenkalti/backoff/v7 v7.0.3
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608
-	github.com/gabriel-vasile/mimetype v1.4.16
+	github.com/gabriel-vasile/mimetype v1.4.17
 	github.com/gin-contrib/multitemplate v1.1.7
 	github.com/gin-contrib/sessions v1.1.6
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/sessions v1.4.0
 	github.com/jcelliott/lumber v0.0.0-20160324203708-dd349441af25
 	github.com/k3a/html2text v1.5.2
 	github.com/karalabe/usb v0.0.2
-	github.com/mark3labs/mcp-go v1.9.0
+	github.com/mark3labs/mcp-go v1.10.0
 	github.com/mborders/artifex v0.5.1
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/onsi/ginkgo/v2 v2.39.0
-	github.com/onsi/gomega v1.45.0
+	github.com/onsi/gomega v1.47.5
 	github.com/paulmach/orb v0.14.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/qdrant/go-client v1.20.5
@@ -35,7 +35,7 @@ require (
 	github.com/stoewer/go-strcase v1.4.0
 	github.com/tailscale/tscert v0.0.0-20251216020129-aea342f6d747
 	github.com/tkrajina/gpxgo v1.5.1
-	github.com/yuin/goldmark v1.8.7
+	github.com/yuin/goldmark v1.8.8
 	github.com/yuin/goldmark-emoji v1.0.6
 	go.abhg.dev/goldmark/mermaid v0.6.0
 	go.abhg.dev/goldmark/wikilink v0.6.0
