@@ -12,7 +12,7 @@ require (
 	github.com/cenkalti/backoff/v7 v7.0.3
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608
-	github.com/gabriel-vasile/mimetype v1.4.16
+	github.com/gabriel-vasile/mimetype v1.4.17
 	github.com/gin-contrib/multitemplate v1.1.7
 	github.com/gin-contrib/sessions v1.1.6
 	github.com/gin-gonic/gin v1.12.0
