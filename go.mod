@@ -26,7 +26,7 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/onsi/ginkgo/v2 v2.39.0
-	github.com/onsi/gomega v1.45.0
+	github.com/onsi/gomega v1.47.5
 	github.com/paulmach/orb v0.14.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/qdrant/go-client v1.20.5
